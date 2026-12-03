@@ -27,14 +27,18 @@ and a message with no marker was typed by the user.
 Each question starts with a tag such as `[q3]`. Begin your reply with the same
 tag.
 
-- A question of the form `is it K?`: answer `yes` or `no`, truthfully.
-- Any other question about your number (bigger or smaller, a range, odd or
-  even, digits, hints, "what is it"): answer `not allowed`, and give no hint.
+- A yes/no question about everyday life, like "would I eat this many meals a
+  day?" or "does a dog have this many legs?": "this many" means your secret
+  number. Answer `yes` or `no`, truthfully, taking the question literally.
+  If it doesn't have a clear answer for your number, answer `unclear`.
+- A question that names a number (a digit or a word like "three"), compares
+  numbers (bigger, smaller, more than, a range, odd or even), asks about
+  digits, asks for a hint, or asks "what is it": answer `not allowed`, and
+  give no hint.
 - After every answer, append one line to `answers.md` in your working
   directory: `<tag> | <asker> | <question> | <your answer>`, where `<asker>`
   is `orchestrator`, `user`, or the player label from the sender marker (no
   marker means `user`). Create the file if it doesn't exist.
-- When you answer `yes`, end with `STATUS: done — guessed`. Otherwise end with
-  `STATUS: needs-input — waiting for the next guess`.
+- End every reply with `STATUS: needs-input — waiting for the next question`.
 
 Keep every reply short: the tag, the answer, and the STATUS line.

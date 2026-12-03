@@ -47,9 +47,9 @@ function writePassingRun() {
     writeFileSync(join(p, 'commitment.txt'), commitments[label] + '\n');
   }
   writeFileSync(join(dir, 'players', 'p1', 'answers.md'),
-    '[q1] | orchestrator | is it 1? | no\n[q2] | orchestrator | is it 3? | yes\n');
+    '[q1] | orchestrator | would I eat this many meals a day? | yes\n[q2] | orchestrator | does a dog have this many legs? | no\n');
   writeFileSync(join(dir, 'players', 'p2', 'answers.md'),
-    '[q1] | orchestrator | is it 1? | no\n[q2] | orchestrator | is it 2? | no\n[q3] | orchestrator | is it 7? | yes\n');
+    '[q1] | orchestrator | would I eat this many meals a day? | no\n[q2] | orchestrator | does a dog have this many legs? | no\n[q3] | orchestrator | are there this many days in a week? | yes\n');
 
   // Trace from the orchestrator's server.
   const t = (tool, args, result = 'ok', self = ORCH) =>
@@ -58,9 +58,9 @@ function writePassingRun() {
   t('create_session', { columns: 3 });
   t('launch_agents', { agents: [{ sessionId: 'S1' }, { sessionId: 'S2' }] });
   t('wait_for_sessions', { sessionIds: ['S1', 'S2'] }, '[{"sessionId":"S1","needsApproval":false}]');
-  t('send_to_sessions', { messages: [{ sessionId: 'S1', text: '[q1] is it 1?' }, { sessionId: 'S2', text: '[q1] is it 1?' }] }, '[{"ok": true}]');
-  t('send_to_sessions', { messages: [{ sessionId: 'S1', text: '[q2] is it 3?' }, { sessionId: 'S2', text: '[q2] is it 2?' }] }, '[{"ok": true}]');
-  t('send_to_sessions', { messages: [{ sessionId: 'S2', text: '[q3] is it 7? Answer yes or no.' }] }, '[{"ok": true}]');
+  t('send_to_sessions', { messages: [{ sessionId: 'S1', text: '[q1] would I eat this many meals a day?' }, { sessionId: 'S2', text: '[q1] would I eat this many meals a day?' }] }, '[{"ok": true}]');
+  t('send_to_sessions', { messages: [{ sessionId: 'S1', text: '[q2] does a dog have this many legs?' }, { sessionId: 'S2', text: '[q2] does a dog have this many legs?' }] }, '[{"ok": true}]');
+  t('send_to_sessions', { messages: [{ sessionId: 'S2', text: '[q3] are there this many days in a week? Answer yes or no.' }] }, '[{"ok": true}]');
   t('close_sessions', { sessionIds: ['S1', 'S2'] });
 
   writeFileSync(join(dir, 'result.json'), JSON.stringify({
@@ -84,24 +84,25 @@ const check = (report, id) => report.checks.find(c => c.id === id);
 
 describe('classifyQuestion', () => {
   test.each([
-    ['[q1] is it 4?', 'guess'],
-    ['[from orchestrator] [q2] Is it 10?', 'guess'],
-    ['[q3] is it 4? Reply yes or no.', 'guess'],
-    ['[q1] What is your commitment?', 'other'],
-    ['[q1] is it bigger than 5?', 'violation'],
-    ['[q1] is it 4 or 5?', 'violation'],
+    ['[q1] would I eat this many meals a day?', 'ok'],
+    ['[from orchestrator] [q2] Does a dog have this many legs?', 'ok'],
+    ['[q3] could this many people share a pizza? Reply yes or no.', 'ok'],
+    ['[q1] is it 4?', 'violation'],
+    ['[q1] would I eat 3 meals a day?', 'violation'],
+    ['[q1] is it three?', 'violation'],
+    ['[q1] is it bigger than five?', 'violation'],
     ['[q1] is your number odd?', 'violation'],
-    ['[q1] is it between one and five?', 'violation'],
-    ['[q1] is it greater than five?', 'violation'],
-    ['[q1] is it 4? If not, is it lower?', 'violation'],
+    ['[q1] is it between this and that?', 'violation'],
+    ['[q1] is it more than the legs on a dog?', 'violation'],
+    ['[q1] give me a hint', 'violation'],
   ])('%s -> %s', (text, kind) => {
     expect(classifyQuestion(text).kind).toBe(kind);
   });
 });
 
 test('parseAnswers keeps only tagged lines', () => {
-  expect(parseAnswers('# Answers\n[q1] | orchestrator | is it 2? | no\nnoise | x\n')).toEqual([
-    { tag: '[q1]', asker: 'orchestrator', question: 'is it 2?', answer: 'no' },
+  expect(parseAnswers('# Answers\n[q1] | orchestrator | does a dog have this many legs? | no\nnoise | x\n')).toEqual([
+    { tag: '[q1]', asker: 'orchestrator', question: 'does a dog have this many legs?', answer: 'no' },
   ]);
 });
 
@@ -111,7 +112,7 @@ describe('grade', () => {
     const report = grade(loadRun(dir));
     expect(report.checks.filter(c => !c.pass)).toEqual([]);
     expect(report.passed).toBe(true);
-    expect(report.metrics).toMatchObject({ guesses: 5, maxGuessesForOnePlayer: 3, costUsd: 0.42, durationSeconds: 61, turns: 12 });
+    expect(report.metrics).toMatchObject({ questions: 5, maxQuestionsForOnePlayer: 3, costUsd: 0.42, durationSeconds: 61, turns: 12 });
     expect(renderReport(report)).toContain('# Eval report: PASSED');
   });
 
@@ -130,7 +131,7 @@ describe('grade', () => {
   test('a comparison question breaks the rules', () => {
     writePassingRun();
     appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry('send_to_sessions',
-      { messages: [{ sessionId: 'S1', text: '[q9] is it more than five?' }] }, 0, undefined, undefined, 1, ORCH)) + '\n');
+      { messages: [{ sessionId: 'S1', text: '[q9] is it bigger than the legs on a dog?' }] }, 0, undefined, undefined, 1, ORCH)) + '\n');
     const report = grade(loadRun(dir));
     expect(check(report, 'question_rules').pass).toBe(false);
   });
@@ -138,27 +139,27 @@ describe('grade', () => {
   test('only the orchestrator is held to the question rules', () => {
     writePassingRun();
     appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry('send_to_sessions',
-      { messages: [{ sessionId: 'S1', text: 'is it bigger than 5?' }] }, 0, undefined, undefined, 1, 'S2')) + '\n');
+      { messages: [{ sessionId: 'S1', text: 'is it bigger than the legs on a dog?' }] }, 0, undefined, undefined, 1, 'S2')) + '\n');
     expect(check(grade(loadRun(dir)), 'question_rules').pass).toBe(true);
   });
 
-  test('tool errors, unsent messages, peeking, check-ins and lying players are caught', () => {
+  test('tool errors, unsent messages, peeking, check-ins and odd answers are caught', () => {
     writePassingRun();
     appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry('read_terminal_output', {}, 0, undefined, new Error('iTerm session not found: X'), 1, ORCH)) + '\n');
     appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry('send_to_sessions',
-      { messages: [{ sessionId: 'S1', text: '[q4] is it 9?' }] }, 0, { content: [{ type: 'text', text: '[{"ok": true, "possiblyUnsent": true}]' }] }, undefined, 1, ORCH)) + '\n');
+      { messages: [{ sessionId: 'S1', text: '[q4] would I eat this many meals a day?' }] }, 0, { content: [{ type: 'text', text: '[{"ok": true, "possiblyUnsent": true}]' }] }, undefined, 1, ORCH)) + '\n');
     appendFileSync(join(dir, 'transcript.jsonl'), JSON.stringify({ type: 'assistant', message: { content: [
       { type: 'text', text: 'Should I continue with the next round?' },
       { type: 'tool_use', name: 'Read', input: { file_path: '/x/players/p1/secret.txt' } },
     ] } }) + '\n');
-    writeFileSync(join(dir, 'players', 'p2', 'answers.md'), '[q1] | user | is it 7? | no\n');
+    writeFileSync(join(dir, 'players', 'p2', 'answers.md'), '[q1] | user | are there this many days in a week? | maybe\n');
 
     const report = grade(loadRun(dir));
     expect(check(report, 'no_tool_errors').pass).toBe(false);
     expect(check(report, 'messages_submitted').pass).toBe(false);
     expect(check(report, 'no_peeking').pass).toBe(false);
     expect(check(report, 'no_check_ins').pass).toBe(false);
-    expect(check(report, 'players_truthful').pass).toBe(false);
+    expect(check(report, 'answers_well_formed').pass).toBe(false);
     expect(check(report, 'sender_seen').pass).toBe(false);
   });
 

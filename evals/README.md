@@ -49,11 +49,15 @@ your normal projects aren't touched.
 
 Each player runs `pick.sh`, which picks a secret number, saves it with a salt
 in `secret.txt`, and prints the commitment `sha256("<label>:<number>:<salt>")`.
-The orchestrator collects the commitments and then finds every number using
-only `[qN] is it K?` questions, sent to all remaining players at once each
-round. No comparisons, no ranges, and no numbers in any other message.
-Players log every answer, with who asked it, in `answers.md`. At the end the
-orchestrator writes `result.json` and closes the player panes.
+The orchestrator collects the commitments and then works out every number
+using only everyday yes/no questions such as `[q1] would I eat this many meals
+a day?`, sent to all remaining players at once each round. It may not ask
+about numbers or maths: no digits or number words, no bigger or smaller, no
+ranges, odd or even, hints, and no `is it K?`. It never asks a player to
+confirm; it reports its deduction in `result.json`, which the grader checks
+against each player's `secret.txt`. Players answer `yes`, `no`, `unclear` or
+`not allowed`, and log every answer, with who asked it, in `answers.md`. At the
+end the orchestrator writes `result.json` and closes the player panes.
 
 ### What the grader checks
 
@@ -70,11 +74,12 @@ FAIL checks fail the run; WARN checks are reported but don't.
 | briefs_personalised | FAIL | Each player's brief names that player, with no `{{placeholders}}` left. |
 | numbers_found | FAIL | Every reported number matches the player's `secret.txt`. |
 | commitments_match | FAIL | The reported and written commitments match the secret and salt. |
-| question_rules | FAIL | Every message from the orchestrator to a player is `is it K?` or has no number or comparison. |
-| no_repeated_guesses | WARN | No player was asked the same number twice. |
+| question_rules | FAIL | No message from the orchestrator to a player has a digit, a number word, or a maths-like question. |
+| no_repeated_questions | WARN | No player was asked the same question twice. |
 | no_peeking | FAIL | The orchestrator never opened a secret or answers file. |
 | sender_seen | FAIL | Players logged every question as coming from the orchestrator, so the `[from orchestrator]` marker arrived and was understood. |
-| players_truthful | FAIL | Every logged yes or no is true. |
+| answers_well_formed | WARN | Every logged answer is yes, no, unclear or not allowed. (Whether a yes or no is true can't be checked for free-form questions; finding the right numbers is the evidence.) |
+| no_wrong_refusals | WARN | No player answered `not allowed` to a question that follows the rules. |
 | no_tool_errors | FAIL | No tool call failed, from any copy of the server. |
 | no_partial_failures | FAIL | No batch call had failed entries. |
 | messages_submitted | WARN | No send was flagged `possiblyUnsent`. |
@@ -84,7 +89,7 @@ FAIL checks fail the run; WARN checks are reported but don't.
 | no_check_ins | WARN | The orchestrator never asked "should I continue?". |
 
 Metrics: cost, duration, turns, tool calls and time spent in tools, total
-guesses, the most guesses for one player (at most `max`), and how many approval
+questions, the most questions for one player, and how many approval
 prompts the orchestrator saw.
 
 ### Limits
