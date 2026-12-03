@@ -248,14 +248,16 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent.",
+        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent. It recognises Claude Code permission and trust prompts: by default it returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
         inputSchema: {
           type: "object",
           properties: {
             sessionIds: { type: "array", minItems: 1, items: { type: "string" }, description: "The sessions to watch." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 120). Panes still changing are returned with settled: false." },
             settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "How long a pane must stay unchanged to count as done (default 3)." },
-            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." }
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." },
+            returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
+            waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." }
           },
           required: ["sessionIds"]
         }
@@ -520,13 +522,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
         settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
         outputLines: clamp(args.outputLines, 40, 1, 200),
+        returnOnApproval: args.returnOnApproval !== false,
+        waitThroughApprovals: args.waitThroughApprovals === true,
       });
       const settled = results.filter(r => r.settled).length;
       const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
       const scrollNote = scrolled.length
         ? ` ${scrolled.join(", ")} look scrolled up (a "Jump to bottom" hint is showing), so their output may be old: send_keys ["End"] and read again.`
         : "";
-      return text(`${settled} of ${results.length} session(s) settled.${scrollNote}\n${JSON.stringify(results, null, 2)}`);
+      const approvals = results.filter(r => r.needsApproval);
+      const approvalNote = approvals.length
+        ? ` ${approvals.length} pane(s) are waiting on a permission or trust prompt: ${approvals.map(r => r.sessionId).join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call wait_for_sessions again with waitThroughApprovals: true to keep watching while they answer.`
+        : "";
+      return text(`${settled} of ${results.length} session(s) settled.${approvalNote}${scrollNote}\n${JSON.stringify(results, null, 2)}`);
     }
     case "create_sessions": {
       const args = request.params.arguments ?? {};

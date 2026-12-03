@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SessionIO, { keyExpression, looksUnsent, looksScrolled } from '../../src/SessionIO.js';
+import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt } from '../../src/SessionIO.js';
 
 const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
 
@@ -167,5 +167,85 @@ describe('looksScrolled', () => {
     const runner = jest.fn().mockResolvedValue('3:19 old reply\n  Jump to bottom (click)\n');
     const [result] = await new SessionIO(runner).wait({ sessionIds: ['A'], pollMs: 5, settleMs: 10, timeoutMs: 100 });
     expect(result).toMatchObject({ settled: true, looksScrolled: true });
+  });
+});
+
+const PERMISSION = [
+  '⏺ Bash(jot -r 1 1 10 > ~/iterm-game/secret-p2.txt)',
+  '',
+  '╭──────────────────────────────────────────╮',
+  '│ Bash command                             │',
+  '│   jot -r 1 1 10 > ~/iterm-game/secret-p2 │',
+  '│ Do you want to proceed?                  │',
+  '│ ❯ 1. Yes                                 │',
+  '│   2. Yes, and don\'t ask again for jot    │',
+  '│   3. No, and tell Claude what to do differently (esc) │',
+  '╰──────────────────────────────────────────╯',
+].join('\n');
+const TRUST = 'Do you trust the files in this folder?\n\n/Users/me/iterm-game\n\n❯ 1. Yes, proceed\n  2. No, exit\n';
+
+describe('detectApprovalPrompt', () => {
+  test('recognises permission and trust prompts and returns their lines', () => {
+    const prompt = detectApprovalPrompt(PERMISSION);
+    expect(prompt).toContain('Do you want to proceed?');
+    expect(prompt).toContain('1. Yes');
+    expect(detectApprovalPrompt(TRUST)).toContain('Do you trust the files in this folder?');
+  });
+
+  test('ignores ordinary output, and prompts that scrolled far up', () => {
+    expect(detectApprovalPrompt('[q2] yes\n\n> \n  ? for shortcuts\n')).toBeNull();
+    expect(detectApprovalPrompt(PERMISSION + '\n' + 'done\n'.repeat(40))).toBeNull();
+  });
+});
+
+describe('SessionIO.wait with approvals', () => {
+  test('returns as soon as one pane needs approval, interrupting the others', async () => {
+    const runner = jest.fn(async (script) => {
+      const id = idIn(script);
+      if (id === 'P2') return PERMISSION;
+      return `working ${Math.random()}`; // never settles
+    });
+    const started = Date.now();
+    const results = await new SessionIO(runner).wait({
+      sessionIds: ['P1', 'P2', 'P3'], pollMs: 5, settleMs: 50, timeoutMs: 5000,
+    });
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(results[1]).toMatchObject({ sessionId: 'P2', needsApproval: true, settled: false });
+    expect(results[1].approvalPrompt).toContain('Do you want to proceed?');
+    expect(results[0]).toMatchObject({ sessionId: 'P1', interrupted: true, settled: false });
+    expect(results[2]).toMatchObject({ sessionId: 'P3', interrupted: true });
+  });
+
+  test('with returnOnApproval false, other panes keep being watched', async () => {
+    let n = 0;
+    const runner = jest.fn(async (script) => (idIn(script) === 'P2' ? PERMISSION : (++n < 4 ? `w${n}` : 'done')));
+    const results = await new SessionIO(runner).wait({
+      sessionIds: ['P1', 'P2'], pollMs: 5, settleMs: 20, timeoutMs: 2000, returnOnApproval: false,
+    });
+    expect(results[0]).toMatchObject({ sessionId: 'P1', settled: true });
+    expect(results[1]).toMatchObject({ sessionId: 'P2', needsApproval: true });
+  });
+
+  test('waitThroughApprovals keeps watching until the prompt is answered', async () => {
+    let reads = 0;
+    const runner = jest.fn(async () => {
+      reads++;
+      if (reads <= 5) return PERMISSION;          // user hasn't answered yet
+      if (reads <= 8) return `running ${reads}`;   // answered; agent working
+      return '[q1] ready\n\n> \n';                // settled
+    });
+    const [result] = await new SessionIO(runner).wait({
+      sessionIds: ['P2'], pollMs: 5, settleMs: 20, timeoutMs: 3000, waitThroughApprovals: true,
+    });
+    expect(result).toMatchObject({ settled: true, approvalAnswered: true });
+    expect(result.output).toContain('[q1] ready');
+  });
+
+  test('waitThroughApprovals reports a prompt still unanswered at the timeout', async () => {
+    const runner = jest.fn().mockResolvedValue(TRUST);
+    const [result] = await new SessionIO(runner).wait({
+      sessionIds: ['P1'], pollMs: 5, settleMs: 10, timeoutMs: 60, waitThroughApprovals: true,
+    });
+    expect(result).toMatchObject({ settled: false, needsApproval: true });
   });
 });

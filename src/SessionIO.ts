@@ -109,11 +109,29 @@ export interface WaitOptions {
   pollMs?: number;
   /** Lines of output to return per pane. */
   outputLines?: number;
+  /**
+   * Stop watching every pane as soon as any pane is waiting on an approval
+   * (permission or trust prompt), so the caller can tell the user. Default true.
+   */
+  returnOnApproval?: boolean;
+  /**
+   * Keep watching panes that show an approval prompt until the user has
+   * answered it and the pane settles again (or the timeout). Default false.
+   */
+  waitThroughApprovals?: boolean;
 }
 
 export interface WaitResult {
   sessionId: string;
   settled: boolean;
+  /** The pane is waiting on a permission or trust prompt only a person should answer. */
+  needsApproval?: boolean;
+  /** The lines of that prompt. */
+  approvalPrompt?: string;
+  /** With waitThroughApprovals: an approval prompt appeared and was answered while waiting. */
+  approvalAnswered?: boolean;
+  /** Watching stopped early because another pane needs approval. */
+  interrupted?: boolean;
   /**
    * The pane shows Claude Code's "Jump to bottom" hint, so its view is
    * scrolled up and the output may be old. Only detects that hint.
@@ -122,6 +140,31 @@ export interface WaitResult {
   waitedMs: number;
   output?: string;
   error?: string;
+}
+
+const APPROVAL_PATTERNS = [
+  /do you want to (proceed|make this edit|create|run|allow|use|fetch|delete|overwrite)/i,
+  /do you trust the files in this folder/i,
+  /yes, and don'?t ask again/i,
+  /no, and tell claude what to do differently/i,
+  /^\s*[❯>]\s*1\.\s*yes\b/im,
+];
+
+/**
+ * If the bottom of the screen shows a Claude Code approval prompt (a
+ * permission request or the folder-trust question), return its lines.
+ * A heuristic based on the prompt wording.
+ */
+export function detectApprovalPrompt(screen: string): string | null {
+  const lines = screen.replace(/\s+$/, '').split('\n');
+  const bottom = lines.slice(-30);
+  const hit = bottom.findIndex(line => APPROVAL_PATTERNS.some(p => p.test(line)));
+  if (hit === -1) return null;
+  const from = Math.max(0, hit - 6);
+  return bottom.slice(from, Math.min(bottom.length, hit + 8))
+    .map(l => l.replace(/[\u2500-\u257F]/g, ' ').replace(/\s+$/, ''))
+    .filter(l => l.trim() !== '')
+    .join('\n');
 }
 
 /** Does the screen show Claude Code's hint that its view is scrolled up? */
@@ -228,7 +271,19 @@ export default class SessionIO {
     const settleMs = options.settleMs ?? 3_000;
     const pollMs = options.pollMs ?? 1_000;
     const outputLines = options.outputLines ?? 40;
+    const returnOnApproval = options.returnOnApproval !== false;
+    const waitThrough = options.waitThroughApprovals === true;
     const start = this.now();
+    let stopAll = false;
+
+    const snapshot = (id: string, latest: string, extra: Partial<WaitResult>): WaitResult => ({
+      sessionId: id,
+      settled: false,
+      waitedMs: this.now() - start,
+      output: lastLines(latest, outputLines),
+      ...(looksScrolled(latest) ? { looksScrolled: true } : {}),
+      ...extra,
+    });
 
     return Promise.all(ids.map(async (rawId): Promise<WaitResult> => {
       let id: string;
@@ -241,6 +296,7 @@ export default class SessionIO {
       let previous: string | undefined;
       let stableSince = this.now();
       let latest = '';
+      let sawApproval = false;
       while (true) {
         try {
           latest = await this.readContents(id);
@@ -248,14 +304,30 @@ export default class SessionIO {
           return { sessionId: id, settled: false, waitedMs: this.now() - start, error: (error as Error).message };
         }
         const t = this.now();
+        const approval = detectApprovalPrompt(latest);
+
+        if (approval && !waitThrough) {
+          if (returnOnApproval) stopAll = true;
+          return snapshot(id, latest, { needsApproval: true, approvalPrompt: approval });
+        }
+        if (approval) sawApproval = true;
+
         if (latest !== previous) {
           previous = latest;
           stableSince = t;
-        } else if (t - stableSince >= settleMs) {
-          return { sessionId: id, settled: true, waitedMs: t - start, output: lastLines(latest, outputLines), ...(looksScrolled(latest) ? { looksScrolled: true } : {}) };
+        } else if (!approval && t - stableSince >= settleMs) {
+          // A pane showing an approval prompt never counts as settled.
+          return {
+            ...snapshot(id, latest, {}),
+            settled: true,
+            ...(sawApproval ? { approvalAnswered: true } : {}),
+          };
         }
         if (t - start >= timeoutMs) {
-          return { sessionId: id, settled: false, waitedMs: t - start, output: lastLines(latest, outputLines), ...(looksScrolled(latest) ? { looksScrolled: true } : {}) };
+          return snapshot(id, latest, approval ? { needsApproval: true, approvalPrompt: approval } : {});
+        }
+        if (stopAll) {
+          return snapshot(id, latest, { interrupted: true });
         }
         await sleep(pollMs);
       }

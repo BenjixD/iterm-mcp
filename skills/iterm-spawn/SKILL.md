@@ -33,6 +33,9 @@ Use this for one extra session. For a plan with several action items, use the
    - Shell: `write_to_terminal` with `sessionId` to `cd` and run the command,
      then `add_session_to_project` with `kind: "shell"` if there's a project.
 5. **Check it started.** `wait_for_sessions` on the session with
-   `timeoutSeconds: 30` and `outputLines: 15`. If it's waiting on a trust or permission prompt,
+   `timeoutSeconds: 60` and `outputLines: 15`. If it comes back with
+   `needsApproval` (a trust or permission prompt), tell the user in one line
+   what it's asking and call `wait_for_sessions` again with
+   `waitThroughApprovals: true`, rather than asking whether to continue. If it's waiting on a trust or permission prompt,
    tell the user; don't answer it for them.
 6. **Report** the session id, where it is (window/tab), and what it's doing.

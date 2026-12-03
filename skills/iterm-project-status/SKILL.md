@@ -7,6 +7,25 @@ allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__it
 
 # Project status
 
+## When to stop and ask
+
+Keep the work moving. Stop and ask the user only:
+
+1. Before closing panes or deleting the project.
+2. When a worker needs a decision you can't make from the design doc or the
+   user's instructions.
+3. When something goes wrong that you can't fix: a tool error that persists,
+   or a worker clearly off track.
+
+Everything else, do without asking: waiting, waiting again after a
+timeout, reading panes, answering a worker's question from the design doc, and sending the next step the plan already
+calls for. Don't end a turn with "Should I continue?", "Want me to keep
+waiting?" or "Let me know when…". If you're waiting on the user (for
+example to answer an approval prompt in a worker's pane), say in one line
+what you're waiting for and keep watching.
+
+## Checking status
+
 1. **Find the project.** Use the id in `$ARGUMENTS`. If there isn't one, call
    `list_projects`. If there's only one project, use it; otherwise ask which.
 2. **Read every pane.** `get_project` with `outputLines: 40`. Panes with
@@ -30,6 +49,38 @@ allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__it
    follow-up items that are now unblocked.
 5. **Offer to close finished workers.** If any worker is **done**, follow
    "Closing a finished worker" below.
+
+## Watching a project
+
+Use this after a fan-out, or when the user asks you to keep an eye on the
+workers. Repeat:
+
+1. `wait_for_sessions` on every worker that isn't done, with
+   `timeoutSeconds: 300` and `outputLines: 30`.
+2. Handle what comes back, all in the same turn:
+   - **`needsApproval`**: tell the user in one line per pane which pane (row,
+     column, label) and the prompt's first line, e.g. "p2 (row 1, col 0) is
+     asking to run `jot -r 1 1 10`; answer it in that pane, I'm watching."
+     Never answer it yourself. Then go to step 1 with
+     `waitThroughApprovals: true` and `timeoutSeconds: 600`.
+   - **`STATUS: done`**: note it and stop watching that worker.
+   - **`STATUS: needs-input` or a question**: if the design doc or the user's
+     instructions answer it, send the answer (`send_to_sessions`) and keep
+     watching. Otherwise ask the user; that's a real reason to stop.
+   - **`STATUS: blocked`**: if another worker's output unblocks it, tell it.
+     Otherwise report it to the user.
+   - **Idle with no status line**: send it one nudge, "Continue with your
+     task, and end with a STATUS line." Report it if it's still idle after
+     that.
+   - **Still working at the timeout (`settled: false`)**: nothing to do; go
+     back to step 1.
+3. Every few rounds, or when something changes, post one short progress line
+   (e.g. "p1 done, p2 working, p3 waiting on your approval"). Don't ask
+   whether to continue.
+
+Stop when every worker is done or waiting on the user, or after an hour of
+watching (or the time the user gave). Then give the status table, and offer
+to close the finished workers.
 
 ## Messaging workers
 

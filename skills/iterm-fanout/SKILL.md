@@ -19,6 +19,25 @@ tools: one call for all workers, not one call per worker. To talk to several wor
 later, use `send_to_sessions` plus `wait_for_sessions` (see
 `iterm-project-status`).
 
+## When to stop and ask
+
+Keep the work moving. Stop and ask the user only:
+
+1. To approve the plan, before opening panes.
+2. Before closing panes or deleting the project.
+3. When a worker needs a decision you can't make from the design doc or the
+   user's instructions.
+4. When something goes wrong that you can't fix: a tool error that persists,
+   or a worker clearly off track.
+
+Everything else, do without asking: launching once the plan is approved,
+waiting, waiting again after a timeout, reading panes, answering a worker's
+question from the design doc, and sending the next step the plan already
+calls for. Don't end a turn with "Should I continue?", "Want me to keep
+waiting?" or "Let me know when…". If you're waiting on the user (for
+example to answer an approval prompt in a worker's pane), say in one line
+what you're waiting for and keep watching.
+
 ## 1. Gather the plan
 
 - Find the source: a design doc path from `$ARGUMENTS`, a doc you just wrote in
@@ -156,14 +175,19 @@ Name the macOS-safe command in the brief (e.g. `jot -r 1 1 10`, `shasum -a
 ## 6. Check they started
 
 Call `wait_for_sessions` once with every worker's session id,
-`timeoutSeconds: 30` and `outputLines: 15`. It watches all panes at once. For
-each pane, report whether the worker is running, or stopped at a prompt that needs
-the user (for example "Do you trust the files in this folder?" or a permission
-request). Don't answer trust or permission prompts on the user's behalf.
-Claude Code remembers a trusted folder, so the trust prompt only appears the
-first time workers start in a given directory.
+`timeoutSeconds: 60` and `outputLines: 15`. It watches all panes at once, and
+returns early if any worker stops at an approval prompt (`needsApproval`):
+a permission request, or "Do you trust the files in this folder?".
 
-## 7. Hand over
+If one does, don't answer it and don't ask whether to continue. Tell the user
+in one line per pane which pane (row, column, label) and what it asks, then
+call `wait_for_sessions` again on all workers with
+`waitThroughApprovals: true` and `timeoutSeconds: 600`. That keeps watching
+until they've answered and the workers settle. Claude Code remembers a trusted
+folder, so the trust prompt only appears the first time workers start in a
+given directory.
+
+## 7. Hand over, then watch
 
 Give the user:
 
@@ -171,13 +195,12 @@ Give the user:
   (or in which new window).
 - A table of pane position (row, column), label, repo, task, and session id.
 - Deferred items and which worker they wait on.
-- How to check in later: "ask me for the status of project `<id>`" (the
-  `iterm-project-status` skill), and how to close it (`iterm-project-teardown`).
 
-Before reading worker panes later, see "Reading Claude panes" in
+Then, unless the user said they'll drive alone, keep watching: follow
+"Watching a project" in `iterm-project-status` until every worker is done,
+needs the user, or the watch time runs out. Don't stop after the hand-over to
+ask whether to keep going.
+
+Before reading worker panes, see "Reading Claude panes" in
 `iterm-project-status` (scrolled panes, and grey suggestions that look like
-typed input).
-
-Then stop. Don't poll the workers in a loop; the user drives from here. When
-you later find a worker has finished, you may offer to close its pane (see
-`iterm-project-status`), but only close it once the user says yes.
+typed input). Close finished workers only after the user says yes.

@@ -37,7 +37,7 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
 | `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. About a second later it flags panes where the message may still be sitting unsent (`possiblyUnsent`). |
 | `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
-| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines, whether it settled, and `looksScrolled` if the pane shows Claude Code's "Jump to bottom" hint. |
+| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40), `returnOnApproval?` (default true), `waitThroughApprovals?` (default false) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines, whether it settled, and `looksScrolled` if the pane shows Claude Code's "Jump to bottom" hint. It recognises Claude Code permission and trust prompts: by default it returns as soon as one pane is waiting on one (`needsApproval`, with the prompt's text). With `waitThroughApprovals` it keeps watching until the prompt has been answered and the pane settles. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
 
@@ -136,6 +136,23 @@ yarn install-skills
 ```
 
 The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_session(s)` still ask for permission, unless you allow them in your Claude Code settings.
+
+To keep the orchestrator from stopping for its own permission prompts during a long run, allow the tools it uses in a loop. For example, in `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__iterm-mcp__wait_for_sessions",
+      "mcp__iterm-mcp__read_terminal_output",
+      "mcp__iterm-mcp__get_project",
+      "mcp__iterm-mcp__send_to_sessions"
+    ]
+  }
+}
+```
+
+Allowing `send_to_sessions` lets the orchestrator type into worker panes without asking. Leave `close_session(s)` and `send_keys` on ask.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 
