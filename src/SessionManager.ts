@@ -249,6 +249,38 @@ end tell`;
       });
   }
 
+  /**
+   * Creates several grids in one call. They run one after another, because
+   * "tab" and "current" depend on which window is current, and creating a
+   * window changes that.
+   */
+  async createSessions(layouts: CreateSessionOptions[]): Promise<Array<{ ok: true; result: CreateSessionResult } | { ok: false; error: string }>> {
+    if (!Array.isArray(layouts) || layouts.length === 0) throw new Error('layouts must be a non-empty array');
+    const results: Array<{ ok: true; result: CreateSessionResult } | { ok: false; error: string }> = [];
+    for (const layout of layouts) {
+      try {
+        results.push({ ok: true, result: await this.createSession(layout) });
+      } catch (error) {
+        results.push({ ok: false, error: (error as Error).message });
+      }
+    }
+    return results;
+  }
+
+  /** Closes several sessions concurrently; each succeeds or fails on its own. */
+  async closeSessions(sessionIds: string[]): Promise<Array<{ sessionId: string; ok: boolean; error?: string }>> {
+    if (!Array.isArray(sessionIds) || sessionIds.length === 0) throw new Error('sessionIds must be a non-empty array');
+    const unique = [...new Set(sessionIds.map(String))];
+    return Promise.all(unique.map(async sessionId => {
+      try {
+        await this.closeSession(sessionId);
+        return { sessionId, ok: true };
+      } catch (error) {
+        return { sessionId, ok: false, error: (error as Error).message };
+      }
+    }));
+  }
+
   /** Closes a single session (pane) by id. */
   async closeSession(sessionId: string): Promise<void> {
     const id = validateSessionId(sessionId);

@@ -24,7 +24,7 @@ even if you started this skill yourself because the work looked finished.
 4. **Confirm with the user.** Show which panes are still busy, which repos have
    uncommitted or unpushed work, and ask what to do:
    - close everything and delete the project
-   - close only some panes (`close_session` each, then
+   - close only some panes (one `close_sessions` call, then
      `remove_session_from_project`)
    - keep the panes but delete the project record
 5. **Do it.**

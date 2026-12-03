@@ -50,6 +50,8 @@ The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which 
 | `create_session` | `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | Splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
 | `list_sessions` | none | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. |
 | `close_session` | `sessionId` | Closes one pane. |
+| `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
+| `close_sessions` | `sessionIds` | Closes several panes at once. |
 
 Example `create_session` result for `rows: 1, columns: 2`, splitting the current pane:
 
@@ -68,8 +70,9 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 | `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
 | `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
-| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. Also closes its open panes if `closeSessions` is `true`. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. |
+| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. Labels must be unique within a project, since the brief file is named after the label. |
+| `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
 
@@ -129,7 +132,7 @@ Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current
 yarn install-skills
 ```
 
-The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal`, `send_to_sessions` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_session(s)` still ask for permission, unless you allow them in your Claude Code settings.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 

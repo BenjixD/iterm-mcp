@@ -133,3 +133,55 @@ describe('AgentLauncher', () => {
     expect(runner).not.toHaveBeenCalled();
   });
 });
+
+describe('AgentLauncher.launchMany', () => {
+  test('launches agents concurrently and registers each', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const runner = jest.fn(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(r => setTimeout(r, 30));
+      inFlight--;
+      return '';
+    });
+    const project = store.create({ name: 'P' });
+    const results = await new AgentLauncher(store, runner).launchMany([
+      { sessionId: 'A', workingDirectory: home, label: 'api', prompt: 'brief A', projectId: project.id },
+      { sessionId: 'B', workingDirectory: home, label: 'web', prompt: 'brief B', projectId: project.id },
+      { sessionId: 'C', workingDirectory: home, label: 'db', prompt: 'brief C', projectId: project.id },
+    ]);
+    expect(maxInFlight).toBe(3);
+    expect(results.every(r => r.ok)).toBe(true);
+    expect(store.get(project.id).sessions.map(s => s.label).sort()).toEqual(['api', 'db', 'web']);
+    expect(readFileSync(results[1].result.briefPath, 'utf8')).toBe('brief B\n');
+  });
+
+  test('rejects duplicate sessions and labels in a batch, launching the rest', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const project = store.create({ name: 'P' });
+    const results = await new AgentLauncher(store, runner).launchMany([
+      { sessionId: 'A', workingDirectory: home, label: 'api', projectId: project.id },
+      { sessionId: 'B', workingDirectory: home, label: 'API', projectId: project.id },
+      { sessionId: 'C', workingDirectory: home, label: 'x' },
+      { sessionId: 'C', workingDirectory: home, label: 'y' },
+      { sessionId: 'D', workingDirectory: home, label: 'ok' },
+      { sessionId: 'E', workingDirectory: join(home, 'missing'), label: 'bad' },
+    ]);
+    expect(results.map(r => r.ok)).toEqual([false, false, false, false, true, false]);
+    expect(results[0].error).toContain('label "api" appears more than once');
+    expect(results[2].error).toContain('same sessionId appears more than once');
+    expect(results[5].error).toContain('does not exist');
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects a label already used by another session in the project', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const project = store.create({ name: 'P' });
+    store.addSession(project.id, { sessionId: 'OLD', label: 'api' });
+    await expect(new AgentLauncher(store, runner).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
+      .rejects.toThrow('already used');
+    // Relaunching in the same session with its own label is fine.
+    await new AgentLauncher(store, runner).launch({ sessionId: 'OLD', workingDirectory: home, label: 'api', projectId: project.id });
+  });
+});

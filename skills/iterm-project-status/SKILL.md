@@ -81,7 +81,8 @@ this conversation. Closing the pane ends that Claude session.
    Treat anything other than a clear yes for a given worker as no. A yes
    for one worker doesn't cover the others, and an earlier yes doesn't cover
    a later check-in.
-3. **Close only what they approved.** `close_session` with its `sessionId`.
+3. **Close only what they approved**, all in one `close_sessions` call with
+   their session ids.
    Leave it in the project, so `get_project` shows it as closed (`alive:
    false`) and the record of who did what stays.
 4. **Report** which panes you closed and which you left open.

@@ -13,8 +13,9 @@ will watch and steer the workers directly, so your job is a clean start: the
 right split, a good brief for each worker, and a clear map of who is where.
 
 This skill uses the `iterm-mcp` MCP server tools: `create_project`,
-`create_session`, `launch_agent`, `wait_for_sessions`, `get_project`,
-`add_session_to_project`, `close_session`. To talk to several workers at once
+`create_session` / `create_sessions`, `launch_agents`, `wait_for_sessions`,
+`get_project`, `add_session_to_project`, `close_sessions`. Prefer the batch
+tools: one call for all workers, not one call per worker. To talk to several workers at once
 later, use `send_to_sessions` plus `wait_for_sessions` (see
 `iterm-project-status`).
 
@@ -79,11 +80,13 @@ Adjust if they push back.
 1. `create_project` with a clear `name`, a one-line `description`, and
    `designDoc` set to the doc's absolute path.
 2. `create_session` with the chosen `rows`/`columns`. Leave `location` unset
-   (it defaults to `"current"`, splitting your own pane). Keep the returned
-   session ids. The session with `isOriginal: true` (row 0, column 0) is
+   (it defaults to `"current"`, splitting your own pane). If you need more than
+   one grid (over 12 panes, or your pane plus a separate window), make them all
+   in one `create_sessions` call. Keep the returned session ids. The session with `isOriginal: true` (row 0, column 0) is
    **you**: never `launch_agent` or `write_to_terminal` into it. Assign the
    other panes to workers in row-major order.
-3. For each worker, call `launch_agent` with:
+3. Write every brief first (section 5), then start all workers with **one**
+   `launch_agents` call, one entry per worker:
    - `sessionId`: its pane
    - `workingDirectory`: the repo root
    - `label`: short kebab-case name, e.g. `api-auth`
@@ -91,8 +94,12 @@ Adjust if they push back.
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
      `--permission-mode plan`
-4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label. If a
-   pane is unused, `close_session` it.
+
+   They start concurrently. Labels must be unique within the project. If some
+   entries fail, fix those and send just them again.
+4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
+   Close any unused panes with one `close_sessions` call (they are new and
+   empty, so this needs no confirmation).
 
 ## 5. Write each brief
 

@@ -180,3 +180,43 @@ describe('ItermScript', () => {
     expect(() => normalizeSessionId("a'b")).toThrow('Invalid session id');
   });
 });
+
+describe('SessionManager batch operations', () => {
+  test('closeSessions closes concurrently, de-duplicates, and reports failures', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const runner = jest.fn(async (script) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(r => setTimeout(r, 20));
+      inFlight--;
+      if (script.includes('"GONE"')) throw new Error('iTerm session not found: GONE');
+      return '';
+    });
+    const results = await new SessionManager(runner).closeSessions(['A', 'B', 'A', 'GONE']);
+    expect(maxInFlight).toBe(3);
+    expect(results).toEqual([
+      { sessionId: 'A', ok: true },
+      { sessionId: 'B', ok: true },
+      { sessionId: 'GONE', ok: false, error: 'iTerm session not found: GONE' },
+    ]);
+  });
+
+  test('createSessions runs layouts in order and reports each', async () => {
+    delete process.env.ITERM_SESSION_ID;
+    const order = [];
+    const runner = jest.fn(async (script) => {
+      order.push(script.includes('create window') ? 'window' : 'current');
+      return script.includes('create window') ? '9\nw1\nw2\n' : '8\nc1\nc2\n';
+    });
+    const results = await new SessionManager(runner).createSessions([
+      { columns: 2 },
+      { location: 'window', columns: 2 },
+      { rows: 9 },
+    ]);
+    expect(order).toEqual(['current', 'window']);
+    expect(results[0].ok && results[0].result.sessions[0].isOriginal).toBe(true);
+    expect(results[1].ok && results[1].result.windowId).toBe('9');
+    expect(results[2]).toEqual({ ok: false, error: 'rows must be an integer between 1 and 3 (got 9)' });
+  });
+});

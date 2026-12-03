@@ -71,6 +71,43 @@ export default class AgentLauncher {
     return `cd ${shellQuote(workingDirectory)} && ${parts.join(' ')}`;
   }
 
+  private labelFor(options: LaunchAgentOptions, workingDirectory?: string): string {
+    const dir = workingDirectory ?? resolve(expandHome(options.workingDirectory || '.'));
+    return options.label?.trim() || slugify(dir.split('/').pop() || 'agent');
+  }
+
+  /**
+   * Launches several agents concurrently. Each entry succeeds or fails on its
+   * own. Duplicate sessions or labels (within a project) in one batch are
+   * rejected up front, since they would race on the same pane or brief file.
+   */
+  async launchMany(list: LaunchAgentOptions[]): Promise<Array<{ ok: true; result: LaunchAgentResult } | { ok: false; sessionId: string; label?: string; error: string }>> {
+    if (!Array.isArray(list) || list.length === 0) throw new Error('agents must be a non-empty array');
+
+    const sessionCount = new Map<string, number>();
+    const labelCount = new Map<string, number>();
+    const labelKey = (o: LaunchAgentOptions) => `${o.projectId ?? ''}\u0000${slugify(this.labelFor(o))}`;
+    for (const o of list) {
+      sessionCount.set(o.sessionId, (sessionCount.get(o.sessionId) ?? 0) + 1);
+      labelCount.set(labelKey(o), (labelCount.get(labelKey(o)) ?? 0) + 1);
+    }
+
+    return Promise.all(list.map(async o => {
+      const label = this.labelFor(o);
+      if ((sessionCount.get(o.sessionId) ?? 0) > 1) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: 'The same sessionId appears more than once in this batch' };
+      }
+      if ((labelCount.get(labelKey(o)) ?? 0) > 1) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: `The label "${label}" appears more than once in this batch for the same project` };
+      }
+      try {
+        return { ok: true as const, result: await this.launch(o) };
+      } catch (error) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: (error as Error).message };
+      }
+    }));
+  }
+
   async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
@@ -84,7 +121,12 @@ export default class AgentLauncher {
     }
 
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
-    const label = (options.label?.trim()) || slugify(workingDirectory.split('/').pop() || 'agent');
+    const label = this.labelFor(options, workingDirectory);
+    // Briefs are named after the label, so labels must be unique in a project.
+    const clash = project?.sessions.find(s => slugify(s.label) === slugify(label) && s.sessionId !== options.sessionId);
+    if (clash) {
+      throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
+    }
     const command = options.command?.trim() || process.env.ITERM_MCP_AGENT_COMMAND || 'claude';
 
     let briefPath: string | undefined;
