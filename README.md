@@ -25,6 +25,13 @@ A Model Context Protocol server that provides access to your iTerm session.
 - `write_to_terminal` - Writes to the active iTerm terminal, often used to run a command. Returns the number of lines of output produced by the command.
 - `read_terminal_output` - Reads the requested number of lines from the active iTerm terminal.
 - `send_control_character` - Sends a control character to the active iTerm terminal.
+- `create_session` - Opens a new iTerm window (or a tab in the current window) and splits it into a grid of panes, up to 3 rows x 4 columns. Returns the session id for each pane. Optional `profile` picks an iTerm profile.
+- `list_sessions` - Lists every session (pane) in every window and tab, with its id, name, tty and whether it is active.
+- `close_session` - Closes one session (pane) by id.
+
+`write_to_terminal`, `read_terminal_output` and `send_control_character` take an optional `sessionId`. Without it they act on the active session of the frontmost window, as before.
+
+> Note: iTerm halves a pane on every split, so grids with 1, 2 or 4 columns (and 1 or 2 rows) are even, while 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* menu item to even them out.
 
 ### Requirements
 
@@ -52,6 +59,17 @@ On Windows: `%APPDATA%/Claude/claude_desktop_config.json`
   }
 }
 ```
+
+### Claude Code
+
+Build this fork, then register the built server with Claude Code:
+
+```bash
+yarn install && yarn run build
+claude mcp add iterm-mcp --scope user -- node /absolute/path/to/iterm-mcp/build/index.js
+```
+
+Use `--scope user` to make it available in every project, or `--scope project` to write it into a shared `.mcp.json`. Check it with `claude mcp list`, or `/mcp` inside a session.
 
 ### Installing via Smithery
 

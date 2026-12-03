@@ -1,0 +1,139 @@
+// @ts-nocheck
+import { jest, describe, expect, test, beforeEach } from '@jest/globals';
+import SessionManager from '../../src/SessionManager.js';
+import { withSession, normalizeSessionId } from '../../src/ItermScript.js';
+
+describe('SessionManager.createSession', () => {
+  let runner;
+  let manager;
+
+  beforeEach(() => {
+    runner = jest.fn();
+    manager = new SessionManager(runner);
+  });
+
+  const fakeOutput = (count) =>
+    ['12345', ...Array.from({ length: count }, (_, i) => `uuid-${i}`)].join('\n') + '\n';
+
+  test('defaults to a single-pane window', async () => {
+    runner.mockResolvedValue(fakeOutput(1));
+    const result = await manager.createSession();
+    const script = runner.mock.calls[0][0];
+
+    expect(script).toContain('create window with default profile');
+    expect(script).not.toContain('split');
+    expect(result).toEqual({
+      windowId: '12345',
+      location: 'window',
+      rows: 1,
+      columns: 1,
+      sessions: [{ row: 0, column: 0, sessionId: 'uuid-0' }],
+    });
+  });
+
+  test('builds a 3x4 grid with 11 splits and row-major session ids', async () => {
+    runner.mockResolvedValue(fakeOutput(12));
+    const result = await manager.createSession({ rows: 3, columns: 4 });
+    const script = runner.mock.calls[0][0];
+
+    expect(script.match(/split vertically/g)).toHaveLength(3);
+    expect(script.match(/split horizontally/g)).toHaveLength(4 * 2);
+    expect(result.sessions).toHaveLength(12);
+    expect(result.sessions[5]).toEqual({ row: 1, column: 1, sessionId: 'uuid-5' });
+    expect(result.sessions[11]).toEqual({ row: 2, column: 3, sessionId: 'uuid-11' });
+  });
+
+  test('splits 4 columns by bisection for even widths', () => {
+    const script = manager.buildCreateScript('window', 1, 4);
+    const splits = script.split('\n').filter(l => l.includes('split vertically')).map(l => l.trim());
+    expect(splits).toEqual([
+      'tell s_0_0 to set s_0_2 to (split vertically with default profile)',
+      'tell s_0_0 to set s_0_1 to (split vertically with default profile)',
+      'tell s_0_2 to set s_0_3 to (split vertically with default profile)',
+    ]);
+  });
+
+  test('every grid variable is defined before it is used', () => {
+    for (let rows = 1; rows <= 3; rows++) {
+      for (let cols = 1; cols <= 4; cols++) {
+        const script = manager.buildCreateScript('window', rows, cols);
+        const defined = new Set();
+        for (const line of script.split('\n')) {
+          const used = [...line.matchAll(/tell (s_\d_\d)/g)].map(m => m[1]);
+          used.forEach(v => expect(defined.has(v)).toBe(true));
+          const set = line.match(/set (s_\d_\d) to/);
+          if (set) defined.add(set[1]);
+        }
+        expect(defined.size).toBe(rows * cols);
+      }
+    }
+  });
+
+  test('creates a tab in the current window when location is tab', async () => {
+    runner.mockResolvedValue(fakeOutput(2));
+    await manager.createSession({ location: 'tab', columns: 2 });
+    expect(runner.mock.calls[0][0]).toContain('create tab with default profile');
+  });
+
+  test('uses and escapes a named profile', () => {
+    const script = manager.buildCreateScript('window', 1, 2, 'My "Dev" \\ Profile');
+    expect(script).toContain('create window with profile "My \\"Dev\\" \\\\ Profile"');
+    expect(script).toContain('split vertically with profile "My \\"Dev\\" \\\\ Profile"');
+  });
+
+  test.each([
+    [{ rows: 4 }, 'rows must be an integer between 1 and 3'],
+    [{ rows: 0 }, 'rows must be an integer between 1 and 3'],
+    [{ columns: 5 }, 'columns must be an integer between 1 and 4'],
+    [{ columns: 1.5 }, 'columns must be an integer between 1 and 4'],
+    [{ location: 'pane' }, 'location must be "window" or "tab"'],
+  ])('rejects invalid options %p', async (options, message) => {
+    await expect(manager.createSession(options)).rejects.toThrow(message);
+    expect(runner).not.toHaveBeenCalled();
+  });
+
+  test('throws if iTerm returns the wrong number of sessions', async () => {
+    runner.mockResolvedValue(fakeOutput(3));
+    await expect(manager.createSession({ rows: 2, columns: 2 })).rejects.toThrow('Unexpected response');
+  });
+});
+
+describe('SessionManager.listSessions / closeSession', () => {
+  test('parses tab-separated session listing', async () => {
+    const runner = jest.fn().mockResolvedValue(
+      '111\t1\tabc-1\tzsh\t/dev/ttys001\ttrue\n111\t1\tabc-2\tvim\t/dev/ttys002\tfalse\n'
+    );
+    const sessions = await new SessionManager(runner).listSessions();
+    expect(sessions).toEqual([
+      { windowId: '111', tabIndex: 1, sessionId: 'abc-1', name: 'zsh', tty: '/dev/ttys001', isCurrent: true },
+      { windowId: '111', tabIndex: 1, sessionId: 'abc-2', name: 'vim', tty: '/dev/ttys002', isCurrent: false },
+    ]);
+  });
+
+  test('closes a session by id and rejects unsafe ids', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const manager = new SessionManager(runner);
+    await manager.closeSession('ABC-123');
+    expect(runner.mock.calls[0][0]).toContain('if (id of s) is "ABC-123" then');
+    await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
+  });
+});
+
+describe('ItermScript', () => {
+  test('withSession without id targets the current session', () => {
+    expect(withSession(undefined, 'return contents')).toContain('tell current session of current window');
+  });
+
+  test('withSession with id searches all sessions', () => {
+    const script = withSession('ABC-1', 'return contents');
+    expect(script).toContain('if (id of s) is "ABC-1" then');
+    expect(script).toContain('error "iTerm session not found: ABC-1"');
+  });
+
+  test('normalizeSessionId treats blank as undefined and validates', () => {
+    expect(normalizeSessionId(undefined)).toBeUndefined();
+    expect(normalizeSessionId('  ')).toBeUndefined();
+    expect(normalizeSessionId('w0t0p0:ABC')).toBe('w0t0p0:ABC');
+    expect(() => normalizeSessionId("a'b")).toThrow('Invalid session id');
+  });
+});
