@@ -1,15 +1,16 @@
 ---
 name: iterm-project-teardown
-description: Wind down an iTerm project — check for unfinished or uncommitted work, then close some or all of its panes and remove the project. Use when the user asks to close, clean up, stop or tear down a project's workers or panes.
+description: Wind down a whole iTerm project — check for unfinished or uncommitted work, then, after the user confirms, close some or all of its panes and remove the project. Use when the user asks to close, clean up, stop or tear down a project, or when every worker in a project reports done. For closing a single finished worker, use iterm-project-status.
 argument-hint: "[project id]"
-disable-model-invocation: true
 allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output
 ---
 
 # Tear down a project
 
 Closing a pane ends whatever runs in it, including a Claude worker mid-task.
-Nothing here is undone easily, so check first and confirm.
+Nothing here is undone easily, so check first and **never close a pane or
+delete the project without the user's explicit yes in this conversation**,
+even if you started this skill yourself because the work looked finished.
 
 1. **Find the project** from `$ARGUMENTS`, or `list_projects` and ask.
 2. **Check each open pane.** `get_project` with `outputLines: 30`. Note any

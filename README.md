@@ -114,8 +114,8 @@ The `skills/` folder has Claude Code skills that use these tools:
 | --- | --- |
 | `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, opens a pane grid, and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
 | `iterm-spawn` | Opens one new tab or window with a Claude session (or a shell) for a single task. |
-| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. |
-| `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Only runs when you invoke `/iterm-project-teardown`. |
+| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
+| `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Claude may start it when every worker is done, but it never closes anything without your yes. |
 
 Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current:
 

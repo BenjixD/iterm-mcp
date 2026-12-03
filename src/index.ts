@@ -155,7 +155,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "close_session",
-        description: "Closes a single iTerm session (pane) by id.",
+        description: "Closes a single iTerm session (pane) by id. This ends whatever is running in it, including a Claude agent. Only call it after the user has confirmed closing this specific session.",
         inputSchema: {
           type: "object",
           properties: {
@@ -227,7 +227,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "delete_project",
-        description: "Deletes a project from the registry. Panes stay open unless closeSessions is true.",
+        description: "Deletes a project from the registry. Panes stay open unless closeSessions is true. Only set closeSessions after the user has confirmed closing the project's panes.",
         inputSchema: {
           type: "object",
           properties: {

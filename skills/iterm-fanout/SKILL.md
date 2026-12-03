@@ -143,4 +143,6 @@ Give the user:
 - How to check in later: "ask me for the status of project `<id>`" (the
   `iterm-project-status` skill), and how to close it (`iterm-project-teardown`).
 
-Then stop. Don't poll the workers in a loop; the user drives from here.
+Then stop. Don't poll the workers in a loop; the user drives from here. When
+you later find a worker has finished, you may offer to close its pane (see
+`iterm-project-status`), but only close it once the user says yes.
