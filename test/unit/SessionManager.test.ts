@@ -80,13 +80,14 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create window');
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
-    expect(script).toContain('if (id of s) is "OWN-UUID" then');
-    expect(script).toContain('repeat with sRef in (get sessions of t)');
-    expect(script).toContain('set s_0_0 to s');
+    expect(script).toContain('if (id of session si of tab ti of w) is "OWN-UUID" then');
+    expect(script).toContain('repeat with wid in (get id of windows)');
+    expect(script).toContain('set s_0_0 to session si of tab ti of w');
     // Falls back to the focused session if the env id is stale.
     expect(script).toContain('set s_0_0 to current session of targetWindow');
     expect(script.match(/split (vertically|horizontally)/g)).toHaveLength(3);
     expect(result.sessions[0]).toEqual({ row: 0, column: 0, sessionId: 'uuid-0', isOriginal: true });
+    expect(result.splitTarget).toBe('own');
     expect(result.sessions[1].isOriginal).toBeUndefined();
   });
 
@@ -100,8 +101,8 @@ describe('SessionManager.createSession', () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (id of s) is "OTHER-1" then');
-    expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1"');
+    expect(script).toContain('if (id of session si of tab ti of w) is "OTHER-1" then');
+    expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1" & (my lookupDetail(lookupErrors))');
     expect(script).not.toContain('current session of targetWindow');
   });
 
@@ -139,7 +140,7 @@ describe('SessionManager.createSession', () => {
 describe('SessionManager.listSessions / closeSession', () => {
   test('parses tab-separated session listing', async () => {
     const runner = jest.fn().mockResolvedValue(
-      '111\t1\tabc-1\tzsh\t/dev/ttys001\ttrue\n111\t1\tabc-2\tvim\t/dev/ttys002\tfalse\n'
+      'ROW\t111\t1\tabc-1\tzsh\t/dev/ttys001\ttrue\nROW\t111\t1\tabc-2\tvim\t/dev/ttys002\tfalse\n'
     );
     const sessions = await new SessionManager(runner).listSessions();
     expect(sessions).toEqual([
@@ -148,11 +149,34 @@ describe('SessionManager.listSessions / closeSession', () => {
     ]);
   });
 
+  test('list errors are reported, not turned into an empty list', async () => {
+    const failing = jest.fn().mockResolvedValue('ERR\twindow 42221: Can’t get tab 1. (-1728)\n');
+    await expect(new SessionManager(failing).listSessions())
+      .rejects.toThrow('Could not list iTerm sessions: window 42221: Can’t get tab 1. (-1728)');
+
+    const partial = jest.fn().mockResolvedValue('ROW\t1\t1\tA\tzsh\t/dev/ttys001\tfalse\nERR\twindow 2: boom (-1)\n');
+    const manager = new SessionManager(partial);
+    expect(await manager.listSessions()).toHaveLength(1);
+    expect(manager.lastListErrors).toEqual(['window 2: boom (-1)']);
+
+    expect(await new SessionManager(jest.fn().mockResolvedValue('')).listSessions()).toEqual([]);
+  });
+
+  test('reports when it had to split the focused pane instead of its own', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-UUID';
+    const runner = jest.fn().mockResolvedValue('42221|fallback:window 42221: oops (-1728); \nuuid-0\nuuid-1\n');
+    const result = await new SessionManager(runner).createSession({ columns: 2 });
+    expect(result.splitTarget).toBe('focused');
+    expect(result.fallbackReason).toContain('own pane (OWN-UUID) was not found');
+    expect(result.fallbackReason).toContain('oops (-1728)');
+    delete process.env.ITERM_SESSION_ID;
+  });
+
   test('closes a session by id and rejects unsafe ids', async () => {
     const runner = jest.fn().mockResolvedValue('');
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
-    expect(runner.mock.calls[0][0]).toContain('if (id of s) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('if (id of session si of tab ti of w) is "ABC-123" then');
     expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
   });
@@ -169,15 +193,17 @@ describe('ItermScript', () => {
     expect(withSession(undefined, 'return contents')).toContain('tell current session of current window');
   });
 
-  test('withSession with id resolves stable references before using them', () => {
+  test('withSession with id addresses windows by id, never by position', () => {
     const script = withSession('ABC-1', 'return contents');
-    // Snapshots of each list, dereferenced with `contents of`, never the
-    // live by-position `repeat with w in windows`.
-    expect(script).toContain('repeat with wRef in (get windows)');
-    expect(script).toContain('set w to contents of wRef');
-    expect(script).toContain('set s to contents of sRef');
+    expect(script).toContain('repeat with wid in (get id of windows)');
+    expect(script).toContain('set w to window id (contents of wid)');
     expect(script).not.toMatch(/repeat with \w+ in windows/);
-    expect(script).toContain('if (id of s) is "ABC-1" then');
+    expect(script).not.toMatch(/contents of [ts]Ref/);
+    // Lookup errors are kept and attached to the not-found error.
+    expect(script).toContain('on error errMsg number errNum');
+    expect(script).toContain('on lookupDetail(errs)');
+    expect(script).toContain('& (my lookupDetail(lookupErrors))');
+    expect(script).toContain('if (id of session si of tab ti of w) is "ABC-1" then');
     expect(script).toContain('error "iTerm session not found: ABC-1"');
     // The body runs against the resolved session, outside the walk.
     expect(script.indexOf('tell targetSession')).toBeGreaterThan(script.lastIndexOf('end repeat'));
