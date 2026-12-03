@@ -114,9 +114,19 @@ export interface WaitOptions {
 export interface WaitResult {
   sessionId: string;
   settled: boolean;
+  /**
+   * The pane shows Claude Code's "Jump to bottom" hint, so its view is
+   * scrolled up and the output may be old. Only detects that hint.
+   */
+  looksScrolled?: boolean;
   waitedMs: number;
   output?: string;
   error?: string;
+}
+
+/** Does the screen show Claude Code's hint that its view is scrolled up? */
+export function looksScrolled(screen: string): boolean {
+  return /jump to bottom/i.test(screen.split('\n').slice(-8).join('\n'));
 }
 
 function lastLines(text: string, n: number): string {
@@ -242,10 +252,10 @@ export default class SessionIO {
           previous = latest;
           stableSince = t;
         } else if (t - stableSince >= settleMs) {
-          return { sessionId: id, settled: true, waitedMs: t - start, output: lastLines(latest, outputLines) };
+          return { sessionId: id, settled: true, waitedMs: t - start, output: lastLines(latest, outputLines), ...(looksScrolled(latest) ? { looksScrolled: true } : {}) };
         }
         if (t - start >= timeoutMs) {
-          return { sessionId: id, settled: false, waitedMs: t - start, output: lastLines(latest, outputLines) };
+          return { sessionId: id, settled: false, waitedMs: t - start, output: lastLines(latest, outputLines), ...(looksScrolled(latest) ? { looksScrolled: true } : {}) };
         }
         await sleep(pollMs);
       }

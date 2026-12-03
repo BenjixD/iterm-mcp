@@ -10,10 +10,10 @@ import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
-import { normalizeSessionId } from "./ItermScript.js";
+import { normalizeSessionId, ownSessionId } from "./ItermScript.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
-import SessionIO from "./SessionIO.js";
+import SessionIO, { looksScrolled } from "./SessionIO.js";
 
 const projectIdProperty = {
   type: "string",
@@ -44,6 +44,7 @@ async function describeProject(project: Project, outputLines = 0) {
       tabIndex: info?.tabIndex,
       paneName: info?.name,
       ...(recentOutput !== undefined ? { recentOutput } : {}),
+      ...(recentOutput !== undefined && looksScrolled(recentOutput) ? { looksScrolled: true } : {}),
     };
   }));
   return { ...project, sessions };
@@ -52,8 +53,8 @@ async function describeProject(project: Project, outputLines = 0) {
 const launchAgentProperties = {
             sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
             workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
-            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session." },
-            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief, as is. Use it to give several agents the same brief without repeating it." },
+            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session. May contain {{label}}, {{sessionId}}, {{projectId}}, {{projectName}} and {{workingDirectory}}, filled in for each agent." },
+            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief. Use it to give several agents the same brief. If it contains {{label}} or the other placeholders, each agent gets its own filled-in copy (so a shared brief can tell each agent who it is); otherwise the file is used as is." },
             label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
@@ -187,10 +188,12 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "list_sessions",
-        description: "Lists every iTerm session (pane) across all windows and tabs with its id, name, tty and whether it is the active session.",
+        description: "Lists every iTerm session (pane) across all windows and tabs with its id, name, tty and whether it is the active session. Panes registered in a project also show projectId and label, and the pane this server runs in is marked isSelf. Pass projectId to list only that project's panes, which avoids picking up panes left over from earlier runs.",
         inputSchema: {
           type: "object",
-          properties: {}
+          properties: {
+            projectId: { type: "string", description: "Only list panes registered in this project." }
+          }
         }
       },
       {
@@ -412,7 +415,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     case "read_terminal_output": {
       const linesOfOutput = Number(request.params.arguments?.linesOfOutput) || 25
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);
-      const output = await TtyOutputReader.call(linesOfOutput, sessionId)
+      const raw = await TtyOutputReader.call(linesOfOutput, sessionId)
+      const output = looksScrolled(raw)
+        ? `${raw}\n\n[iterm-mcp: this pane shows a "Jump to bottom" hint, so its view is scrolled up and this output may be old. Try send_keys ["End"] and read again.]`
+        : raw
 
       return {
         content: [{
@@ -451,8 +457,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       };
     }
     case "list_sessions": {
+      const args = request.params.arguments ?? {};
+      const filter = optionalString(args.projectId);
+      const store = new ProjectStore();
+      if (filter) store.requireProject(filter);
+      const owner = new Map<string, { projectId: string; label: string }>();
+      for (const p of store.list()) {
+        for (const s of p.sessions) owner.set(s.sessionId, { projectId: p.id, label: s.label });
+      }
+      const self = ownSessionId();
       const manager = new SessionManager();
-      const sessions = await manager.listSessions();
+      const sessions = (await manager.listSessions())
+        .map(s => ({ ...s, ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))
+        .filter(s => !filter || (s as { projectId?: string }).projectId === filter);
       const warn = manager.lastListErrors.length
         ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`
         : "";
@@ -505,7 +522,11 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         outputLines: clamp(args.outputLines, 40, 1, 200),
       });
       const settled = results.filter(r => r.settled).length;
-      return text(`${settled} of ${results.length} session(s) settled.\n${JSON.stringify(results, null, 2)}`);
+      const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
+      const scrollNote = scrolled.length
+        ? ` ${scrolled.join(", ")} look scrolled up (a "Jump to bottom" hint is showing), so their output may be old: send_keys ["End"] and read again.`
+        : "";
+      return text(`${settled} of ${results.length} session(s) settled.${scrollNote}\n${JSON.stringify(results, null, 2)}`);
     }
     case "create_sessions": {
       const args = request.params.arguments ?? {};

@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SessionIO, { keyExpression, looksUnsent } from '../../src/SessionIO.js';
+import SessionIO, { keyExpression, looksUnsent, looksScrolled } from '../../src/SessionIO.js';
 
 const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
 
@@ -153,5 +153,19 @@ describe('looksUnsent', () => {
   test('matches a message wrapped across lines of the input box', () => {
     const screen = '╭──────────────────────────╮\n│ > please summarise the a │\n│ uth module now           │\n╰──────────────────────────╯\n';
     expect(looksUnsent('please summarise the auth module now', screen)).toBe(true);
+  });
+});
+
+describe('looksScrolled', () => {
+  test('spots the Jump to bottom hint near the bottom only', () => {
+    expect(looksScrolled('old output\n  Jump to bottom (click)\n')).toBe(true);
+    expect(looksScrolled('Jump to bottom\n' + 'line\n'.repeat(20))).toBe(false);
+    expect(looksScrolled('> \n  ? for shortcuts\n')).toBe(false);
+  });
+
+  test('wait_for_sessions flags a scrolled pane', async () => {
+    const runner = jest.fn().mockResolvedValue('3:19 old reply\n  Jump to bottom (click)\n');
+    const [result] = await new SessionIO(runner).wait({ sessionIds: ['A'], pollMs: 5, settleMs: 10, timeoutMs: 100 });
+    expect(result).toMatchObject({ settled: true, looksScrolled: true });
   });
 });

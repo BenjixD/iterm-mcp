@@ -97,6 +97,10 @@ Adjust if they push back.
 
    If every worker gets the same brief, write it once to a file and pass
    `promptFile` instead of `prompt` in each entry, so the copies can't differ.
+   A shared brief must still tell each worker who it is: write `{{label}}`
+   where its name goes ("You are {{label}}"). Each worker gets its own copy
+   with that filled in. `{{projectName}}`, `{{projectId}}`,
+   `{{workingDirectory}}` and `{{sessionId}}` work the same way.
    They start concurrently. Labels must be unique within the project. If some
    entries fail, fix those and send just them again.
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
@@ -112,7 +116,7 @@ is only for reference. Use this shape:
 ```markdown
 # <Project name> — <worker label>
 
-You are one of <W> Claude Code workers on this project, each in its own iTerm
+You are {{label}}, one of <W> Claude Code workers on this project, each in its own iTerm
 pane. The user is watching and may type to you at any time; their instructions
 take priority over this brief.
 
@@ -143,6 +147,12 @@ When you finish, get blocked, or need a decision, end your message with one line
 STATUS: done | blocked | needs-input — <one sentence>
 ```
 
+Before launching, check every shell command a brief tells workers to run
+exists on this machine (`command -v <name>`). macOS lacks several GNU tools
+(`shuf`, `timeout`, `sha256sum`) and its `sed`/`date` take different flags.
+Name the macOS-safe command in the brief (e.g. `jot -r 1 1 10`, `shasum -a
+256`) rather than leaving workers to improvise.
+
 ## 6. Check they started
 
 Call `wait_for_sessions` once with every worker's session id,
@@ -150,6 +160,8 @@ Call `wait_for_sessions` once with every worker's session id,
 each pane, report whether the worker is running, or stopped at a prompt that needs
 the user (for example "Do you trust the files in this folder?" or a permission
 request). Don't answer trust or permission prompts on the user's behalf.
+Claude Code remembers a trusted folder, so the trust prompt only appears the
+first time workers start in a given directory.
 
 ## 7. Hand over
 

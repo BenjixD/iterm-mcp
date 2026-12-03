@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
@@ -39,8 +39,31 @@ export interface LaunchAgentResult {
   label: string;
   workingDirectory: string;
   briefPath?: string;
+  /** True if the brief had {{placeholders}} that were filled in for this agent. */
+  templated?: boolean;
   commandLine: string;
   projectSession?: ProjectSession;
+}
+
+export const BRIEF_PLACEHOLDERS = ['label', 'sessionId', 'projectId', 'projectName', 'workingDirectory'] as const;
+
+/**
+ * Fills {{label}}, {{sessionId}}, {{projectId}}, {{projectName}} and
+ * {{workingDirectory}} in a brief. Unknown {{names}} are an error, so a typo
+ * isn't passed to the agent as literal text. Returns null if the brief has
+ * no placeholders.
+ */
+export function renderBrief(template: string, values: Record<(typeof BRIEF_PLACEHOLDERS)[number], string>): string | null {
+  // A fresh regex each time: a shared global regex keeps lastIndex between
+  // calls, which made matchAll skip the first placeholder.
+  const pattern = () => /\{\{\s*([A-Za-z]+)\s*\}\}/g;
+  const names = [...template.matchAll(pattern())].map(m => m[1]);
+  if (names.length === 0) return null;
+  const unknown = names.filter(n => !(BRIEF_PLACEHOLDERS as readonly string[]).includes(n));
+  if (unknown.length) {
+    throw new Error(`Unknown placeholder(s) in brief: ${[...new Set(unknown)].map(n => `{{${n}}}`).join(', ')}. Supported: ${BRIEF_PLACEHOLDERS.map(n => `{{${n}}}`).join(', ')}`);
+  }
+  return template.replace(pattern(), (_, name: (typeof BRIEF_PLACEHOLDERS)[number]) => values[name]);
 }
 
 /** Quotes a value for POSIX shells (bash, zsh). */
@@ -138,21 +161,40 @@ export default class AgentLauncher {
     if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
 
     let briefPath: string | undefined;
+    let template: string | undefined;
     if (options.promptFile) {
-      briefPath = resolve(expandHome(options.promptFile));
-      if (!existsSync(briefPath) || !statSync(briefPath).isFile()) {
-        throw new Error(`promptFile does not exist or is not a file: ${briefPath}`);
+      const sharedPath = resolve(expandHome(options.promptFile));
+      if (!existsSync(sharedPath) || !statSync(sharedPath).isFile()) {
+        throw new Error(`promptFile does not exist or is not a file: ${sharedPath}`);
       }
+      template = readFileSync(sharedPath, 'utf8');
+      briefPath = sharedPath; // used as is, unless it has placeholders
     } else if (hasPrompt) {
-      const dir = project
-        ? join(this.store.projectDir(project.id), 'briefs')
-        : join(this.store.home, 'briefs');
-      mkdirSync(dir, { recursive: true });
-      // One file per pane. Naming by label alone let two launches with the
-      // same (or the same default) label overwrite each other's brief before
-      // the shell read it, so an agent could start with another's brief.
-      briefPath = join(dir, `${slugify(label)}--${slugify(options.sessionId).slice(0, 12)}.md`);
-      writeFileSync(briefPath, options.prompt!.endsWith('\n') ? options.prompt! : options.prompt + '\n');
+      template = options.prompt!;
+    }
+
+    let templated = false;
+    if (template !== undefined) {
+      const rendered = renderBrief(template, {
+        label,
+        sessionId: options.sessionId,
+        projectId: project?.id ?? '',
+        projectName: project?.name ?? '',
+        workingDirectory,
+      });
+      templated = rendered !== null;
+      if (rendered !== null || !options.promptFile) {
+        const dir = project
+          ? join(this.store.projectDir(project.id), 'briefs')
+          : join(this.store.home, 'briefs');
+        mkdirSync(dir, { recursive: true });
+        // One file per pane. Naming by label alone let two launches with the
+        // same (or the same default) label overwrite each other's brief before
+        // the shell read it, so an agent could start with another's brief.
+        briefPath = join(dir, `${slugify(label)}--${slugify(options.sessionId).slice(0, 12)}.md`);
+        const text = rendered ?? template;
+        writeFileSync(briefPath, text.endsWith('\n') ? text : text + '\n');
+      }
     }
 
     const paneName = project ? `${project.name} · ${label}` : label;
@@ -173,6 +215,6 @@ export default class AgentLauncher {
       });
     }
 
-    return { sessionId: options.sessionId, label, workingDirectory, briefPath, commandLine, projectSession };
+    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(templated ? { templated } : {}), commandLine, projectSession };
   }
 }

@@ -72,9 +72,11 @@ Rules:
 
 The read tools return plain text: no colors, and only what the pane shows.
 
-- **Scrolled panes.** If a pane keeps showing the same old content, or a "Jump
-  to bottom" hint, the worker's view is scrolled up and you aren't seeing new
-  output. `send_keys` with `["End"]` and read again. If that doesn't help, try
+- **Scrolled panes.** `wait_for_sessions` and `get_project` mark a pane
+  `looksScrolled` when it shows Claude Code's "Jump to bottom" hint, and
+  `read_terminal_output` adds a note. Without the hint there is no sign: a
+  pane that keeps showing the same old content may also be scrolled. Either
+  way the worker's view is scrolled up and you aren't seeing new output. `send_keys` with `["End"]` and read again. If that doesn't help, try
   `["Escape"]`. If it's still stuck, ask the user to scroll that pane to the
   bottom.
 - **Suggestions in the input box.** After a reply, Claude Code may show a
@@ -85,6 +87,10 @@ The read tools return plain text: no colors, and only what the pane shows.
 - **Wrong-looking output.** If a read shows something unrelated to the
   worker's task, read it again before drawing conclusions. If it persists, run
   `list_sessions` and check the pane's name and tty match the worker.
+- **Old panes.** `list_sessions` lists every pane, including ones from earlier
+  runs. Pass `projectId` to see only this project's panes. Each pane also
+  shows the `projectId` and `label` it's registered under, and your own pane
+  is marked `isSelf`.
 
 ## Closing a finished worker
 

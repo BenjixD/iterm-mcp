@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify } from '../../src/ProjectStore.js';
-import AgentLauncher, { shellQuote } from '../../src/AgentLauncher.js';
+import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
 let home;
 let store;
@@ -209,5 +209,48 @@ describe('AgentLauncher.launchMany', () => {
       .rejects.toThrow('already used');
     // Relaunching in the same session with its own label is fine.
     await new AgentLauncher(store, runner).launch({ sessionId: 'OLD', workingDirectory: home, label: 'api', projectId: project.id });
+  });
+});
+
+describe('brief placeholders', () => {
+  const values = { label: 'p2', sessionId: 'S-2', projectId: 'guess-game', projectName: 'Guess Game', workingDirectory: '/w' };
+
+  test('renderBrief fills known placeholders and ignores briefs without any', () => {
+    expect(renderBrief('You are {{label}} in {{ projectName }} ({{projectId}}) at {{workingDirectory}}, pane {{sessionId}}.', values))
+      .toBe('You are p2 in Guess Game (guess-game) at /w, pane S-2.');
+    expect(renderBrief('no placeholders here', values)).toBeNull();
+  });
+
+  test('renderBrief rejects unknown placeholders', () => {
+    expect(() => renderBrief('Hi {{lable}} and {{name}}', values)).toThrow('Unknown placeholder(s) in brief: {{lable}}, {{name}}');
+  });
+
+  test('a shared promptFile with {{label}} gives each agent its own filled-in brief', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const project = store.create({ name: 'Guess Game' });
+    const shared = join(home, 'rules.md');
+    writeFileSync(shared, 'You are player {{label}}. Write your number to secret-{{label}}.txt\n');
+    const results = await new AgentLauncher(store, runner).launchMany(['p1', 'p2', 'p3'].map((label, i) => ({
+      sessionId: `S-${i + 1}`, workingDirectory: home, label, projectId: project.id, promptFile: shared,
+    })));
+    expect(results.every(r => r.ok)).toBe(true);
+    const briefs = results.map(r => readFileSync(r.result.briefPath, 'utf8'));
+    expect(briefs).toEqual([
+      'You are player p1. Write your number to secret-p1.txt\n',
+      'You are player p2. Write your number to secret-p2.txt\n',
+      'You are player p3. Write your number to secret-p3.txt\n',
+    ]);
+    expect(results.every(r => r.result.templated && r.result.briefPath !== shared)).toBe(true);
+    // The shared file itself is untouched.
+    expect(readFileSync(shared, 'utf8')).toContain('{{label}}');
+  });
+
+  test('a shared promptFile without placeholders is still used as is', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const shared = join(home, 'plain.md');
+    writeFileSync(shared, 'same for everyone\n');
+    const result = await new AgentLauncher(store, runner).launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
+    expect(result.briefPath).toBe(shared);
+    expect(result.templated).toBeUndefined();
   });
 });
