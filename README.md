@@ -35,8 +35,12 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `write_to_terminal` | `command`, `sessionId?` | Writes text to a session, usually to run a command. Returns the number of lines of output the command produced. |
 | `read_terminal_output` | `linesOfOutput`, `sessionId?` | Reads the last N lines from a session. |
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
+| `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. |
+| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines and whether it settled. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
+
+`write_to_terminal` waits until the pane goes quiet, which suits shell commands. In a pane running Claude, that means waiting for the whole reply. To talk to several Claude panes in parallel, send to all of them with one `send_to_sessions` call, then collect the replies with one `wait_for_sessions` call. The total wait is about the slowest reply, not the sum.
 
 The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which iTerm sets in every shell and which the server inherits from Claude Code. If Claude isn't running inside iTerm (Claude Desktop, for example), `"current"` splits the focused pane instead. `launch_agent` refuses to start an agent in the server's own pane.
 
@@ -116,7 +120,7 @@ The `skills/` folder has Claude Code skills that use these tools:
 | --- | --- |
 | `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, splits your current pane into a grid (your session stays top-left), and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
 | `iterm-spawn` | Splits your pane and starts a Claude session (or a shell) beside you for a single task, or opens a tab or window if you ask. |
-| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
+| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. When you ask, it messages one or many workers in parallel and gathers their replies. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
 | `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Claude may start it when every worker is done, but it never closes anything without your yes. |
 
 Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current:
@@ -125,7 +129,7 @@ Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current
 yarn install-skills
 ```
 
-The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal`, `send_to_sessions` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 

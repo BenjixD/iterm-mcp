@@ -2,7 +2,7 @@
 name: iterm-spawn
 description: Open one new iTerm window, tab or pane and start a fresh Claude Code session (or a plain shell) in it with starting context, optionally adding it to an iTerm project. Use when the user asks to spin up another Claude, a helper agent, a side session, or a new terminal for a single task.
 argument-hint: "[task] [repo path]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
 ---
 
 # Spawn a single session
@@ -32,7 +32,7 @@ Use this for one extra session. For a plan with several action items, use the
      `STATUS: done | blocked | needs-input — <one sentence>`.
    - Shell: `write_to_terminal` with `sessionId` to `cd` and run the command,
      then `add_session_to_project` with `kind: "shell"` if there's a project.
-5. **Check it started.** After a few seconds, `read_terminal_output` on the
-   session (about 15 lines). If it's waiting on a trust or permission prompt,
+5. **Check it started.** `wait_for_sessions` on the session with
+   `timeoutSeconds: 30` and `outputLines: 15`. If it's waiting on a trust or permission prompt,
    tell the user; don't answer it for them.
 6. **Report** the session id, where it is (window/tab), and what it's doing.

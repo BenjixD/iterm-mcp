@@ -2,7 +2,7 @@
 name: iterm-project-teardown
 description: Wind down a whole iTerm project — check for unfinished or uncommitted work, then, after the user confirms, close some or all of its panes and remove the project. Use when the user asks to close, clean up, stop or tear down a project, or when every worker in a project reports done. For closing a single finished worker, use iterm-project-status.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions
 ---
 
 # Tear down a project

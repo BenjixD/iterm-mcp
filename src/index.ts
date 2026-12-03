@@ -13,6 +13,7 @@ import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { normalizeSessionId } from "./ItermScript.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import SessionIO from "./SessionIO.js";
 
 const projectIdProperty = {
   type: "string",
@@ -72,7 +73,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
     tools: [
       {
         name: "write_to_terminal",
-        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal",
+        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal. It waits until the pane goes quiet, so for a pane running a Claude agent it waits for the whole reply. To message several panes at once, use send_to_sessions and then wait_for_sessions.",
         inputSchema: {
           type: "object",
           properties: {
@@ -169,6 +170,44 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             }
           },
           required: ["sessionId"]
+        }
+      },
+      {
+        name: "send_to_sessions",
+        description: "Types a message into several iTerm sessions at once and presses Return in each, without waiting for any of them to respond. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            messages: {
+              type: "array",
+              minItems: 1,
+              description: "One entry per pane. Different panes can get different text.",
+              items: {
+                type: "object",
+                properties: {
+                  sessionId: { type: "string", description: "The iTerm session id." },
+                  text: { type: "string", description: "The text to type and submit." }
+                },
+                required: ["sessionId", "text"]
+              }
+            },
+            collapseNewlines: { type: "boolean", description: "Turn newlines into spaces (default true). Set false only for shell panes that should receive several lines." }
+          },
+          required: ["messages"]
+        }
+      },
+      {
+        name: "wait_for_sessions",
+        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionIds: { type: "array", minItems: 1, items: { type: "string" }, description: "The sessions to watch." },
+            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 120). Panes still changing are returned with settled: false." },
+            settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "How long a pane must stay unchanged to count as done (default 3)." },
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." }
+          },
+          required: ["sessionIds"]
         }
       },
       {
@@ -353,6 +392,29 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: `Closed session ${sessionId}`
         }]
       };
+    }
+    case "send_to_sessions": {
+      const args = request.params.arguments ?? {};
+      const messages = Array.isArray(args.messages) ? args.messages : [];
+      const results = await new SessionIO().send(
+        messages.map((m: any) => ({ sessionId: String(m?.sessionId ?? ""), text: String(m?.text ?? "") })),
+        { collapseNewlines: args.collapseNewlines !== false }
+      );
+      const sent = results.filter(r => r.ok).length;
+      return text(`Sent to ${sent} of ${results.length} session(s). They are working in parallel; use wait_for_sessions to collect replies.\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "wait_for_sessions": {
+      const args = request.params.arguments ?? {};
+      const clamp = (v: unknown, def: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, Number(v) || def));
+      const results = await new SessionIO().wait({
+        sessionIds: Array.isArray(args.sessionIds) ? args.sessionIds.map(String) : [],
+        timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
+        settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
+        outputLines: clamp(args.outputLines, 40, 1, 200),
+      });
+      const settled = results.filter(r => r.settled).length;
+      return text(`${settled} of ${results.length} session(s) settled.\n${JSON.stringify(results, null, 2)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};

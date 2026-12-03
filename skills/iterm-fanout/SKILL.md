@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Turn a design doc or plan with several action items into parallel Claude Code workers, each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
 ---
 
 # Fan out a plan into parallel iTerm workers
@@ -13,8 +13,10 @@ will watch and steer the workers directly, so your job is a clean start: the
 right split, a good brief for each worker, and a clear map of who is where.
 
 This skill uses the `iterm-mcp` MCP server tools: `create_project`,
-`create_session`, `launch_agent`, `get_project`, `read_terminal_output`,
-`add_session_to_project`, `close_session`.
+`create_session`, `launch_agent`, `wait_for_sessions`, `get_project`,
+`add_session_to_project`, `close_session`. To talk to several workers at once
+later, use `send_to_sessions` plus `wait_for_sessions` (see
+`iterm-project-status`).
 
 ## 1. Gather the plan
 
@@ -134,8 +136,9 @@ STATUS: done | blocked | needs-input — <one sentence>
 
 ## 6. Check they started
 
-Wait a few seconds, then call `get_project` with `outputLines: 15`. For each
-pane, report whether the worker is running, or stopped at a prompt that needs
+Call `wait_for_sessions` once with every worker's session id,
+`timeoutSeconds: 30` and `outputLines: 15`. It watches all panes at once. For
+each pane, report whether the worker is running, or stopped at a prompt that needs
 the user (for example "Do you trust the files in this folder?" or a permission
 request). Don't answer trust or permission prompts on the user's behalf.
 

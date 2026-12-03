@@ -1,8 +1,8 @@
 ---
 name: iterm-project-status
-description: Check on an iTerm project's sessions — which workers are running, done, blocked or waiting on the user — pass a message to a worker, or close a worker that has finished (after the user confirms). Use when the user asks how the workers/agents/panes are doing, for a project status or standup, to tell a worker something, or when a worker looks finished.
+description: Check on an iTerm project's sessions — which workers are running, done, blocked or waiting on the user — message one or many workers in parallel and collect their replies, or close a worker that has finished (after the user confirms). Use when the user asks how the workers/agents/panes are doing, for a project status or standup, to ask or tell one or more workers something, or when a worker looks finished.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions
 ---
 
 # Project status
@@ -31,18 +31,32 @@ allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__it
 5. **Offer to close finished workers.** If any worker is **done**, follow
    "Closing a finished worker" below.
 
-## Passing a message to a worker
+## Messaging workers
 
-Only when the user asks you to, or approves your suggestion:
+Only when the user asks you to, or approves your suggestion. This works the
+same for one worker or many, and many run **in parallel**:
 
-- `write_to_terminal` with the worker's `sessionId` and the message. It is
-  typed into the worker's Claude prompt and submitted.
-- Keep it to **one line**: a newline submits the message early. For more
-  detail, point the worker at a file.
-- Only send while the worker is idle or waiting for input. If it is mid-task,
-  tell the user and let them choose.
+1. `send_to_sessions` with one `{sessionId, text}` entry per worker, all in a
+   single call. Each message is typed into that worker's Claude prompt and
+   submitted, and the call returns straight away. Different workers can get
+   different questions.
+2. `wait_for_sessions` with all their `sessionIds`, in a single call. It
+   watches every pane at once and returns when each has stopped changing, so
+   the total wait is about the slowest worker's reply, not the sum. Use
+   `timeoutSeconds` around 120 for a question, more for real work. Panes still
+   busy come back with `settled: false`; report them as still working and
+   don't wait again unless the user wants you to.
+3. Read each worker's reply from its `output` and report them together.
+
+Don't use `write_to_terminal` for a Claude worker: it waits for the full
+reply before returning, so messaging several workers that way is sequential.
+
+Rules:
+- Keep each message to one paragraph. Newlines are turned into spaces, since
+  a newline would submit early. For more detail, point the worker at a file.
+- Only send to workers that are idle or waiting for input. If one is
+  mid-task, leave it out and tell the user.
 - Never answer a permission or trust prompt in a worker's pane.
-- Afterwards, `read_terminal_output` on that session to confirm it got it.
 
 ## Closing a finished worker
 
