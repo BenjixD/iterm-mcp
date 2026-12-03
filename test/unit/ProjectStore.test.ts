@@ -88,7 +88,7 @@ describe('AgentLauncher', () => {
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
-      `cd '${home}' && claude --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan "$(cat '${result.briefPath}')"`
+      `cd '${home}' && claude --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan -- "$(cat '${result.briefPath}')"`
     );
 
     const script = runner.mock.calls[0][0];
