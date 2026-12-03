@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { escapeAppleScriptLiteral, withSession } from './ItermScript.js';
+import { escapeAppleScriptLiteral, ownSessionId, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 
 const execFilePromise = promisify(execFile);
@@ -74,6 +74,9 @@ export default class AgentLauncher {
   async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
+    if (options.sessionId === ownSessionId()) {
+      throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
+    }
 
     const workingDirectory = resolve(expandHome(options.workingDirectory));
     if (!existsSync(workingDirectory) || !statSync(workingDirectory).isDirectory()) {

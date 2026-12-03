@@ -1,25 +1,32 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { escapeAppleScriptLiteral, validateSessionId, withSession } from './ItermScript.js';
+import { escapeAppleScriptLiteral, ownSessionId, validateSessionId, withSession } from './ItermScript.js';
 
 const execFilePromise = promisify(execFile);
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
 
-export type SessionLocation = 'window' | 'tab';
+export type SessionLocation = 'current' | 'window' | 'tab';
 
 export interface CreateSessionOptions {
   location?: SessionLocation;
   rows?: number;
   columns?: number;
   profile?: string;
+  /**
+   * With location "current": the session to split. Defaults to the session
+   * this server runs in (ITERM_SESSION_ID), then to the focused session.
+   */
+  sessionId?: string;
 }
 
 export interface GridSession {
   row: number;
   column: number;
   sessionId: string;
+  /** True for the pre-existing session that was split (location "current"). */
+  isOriginal?: boolean;
 }
 
 export interface CreateSessionResult {
@@ -68,14 +75,21 @@ export default class SessionManager {
    * grid of `rows` x `columns` panes (max 3 x 4).
    */
   async createSession(options: CreateSessionOptions = {}): Promise<CreateSessionResult> {
-    const location: SessionLocation = options.location ?? 'window';
-    if (location !== 'window' && location !== 'tab') {
-      throw new Error(`location must be "window" or "tab" (got ${location})`);
+    const location: SessionLocation = options.location ?? 'current';
+    if (location !== 'current' && location !== 'window' && location !== 'tab') {
+      throw new Error(`location must be "current", "window" or "tab" (got ${location})`);
+    }
+    const explicitId = options.sessionId ? validateSessionId(options.sessionId) : undefined;
+    if (explicitId && location !== 'current') {
+      throw new Error('sessionId can only be used with location "current"');
     }
     const rows = validateDimension('rows', options.rows ?? 1, MAX_ROWS);
     const columns = validateDimension('columns', options.columns ?? 1, MAX_COLUMNS);
 
-    const script = this.buildCreateScript(location, rows, columns, options.profile);
+    const script = this.buildCreateScript(location, rows, columns, options.profile, {
+      sessionId: explicitId ?? ownSessionId(),
+      strict: Boolean(explicitId),
+    });
     const stdout = await this.run(script);
 
     const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
@@ -88,6 +102,7 @@ export default class SessionManager {
       row: Math.floor(i / columns),
       column: i % columns,
       sessionId,
+      ...(location === 'current' && i === 0 ? { isOriginal: true } : {}),
     }));
 
     return { windowId, location, rows, columns, sessions };
@@ -98,7 +113,13 @@ export default class SessionManager {
    * Output: first line is the window id, followed by one session id per line
    * in row-major order.
    */
-  buildCreateScript(location: SessionLocation, rows: number, columns: number, profile?: string): string {
+  buildCreateScript(
+    location: SessionLocation,
+    rows: number,
+    columns: number,
+    profile?: string,
+    current: { sessionId?: string; strict?: boolean } = {}
+  ): string {
     const withProfile = profile && profile.trim() !== ''
       ? `with profile "${escapeAppleScriptLiteral(profile)}"`
       : 'with default profile';
@@ -106,7 +127,34 @@ export default class SessionManager {
     const name = (r: number, c: number) => `s_${r}_${c}`;
     const lines: string[] = [];
 
-    if (location === 'window') {
+    if (location === 'current') {
+      // Split an existing session in place; it stays the top-left pane.
+      // `contents of` dereferences the loop item so the reference doesn't
+      // drift to another pane once the tab's session list changes.
+      lines.push(`set ${name(0, 0)} to missing value`);
+      if (current.sessionId) {
+        const id = validateSessionId(current.sessionId);
+        lines.push(`repeat with w in windows`);
+        lines.push(`  repeat with t in tabs of w`);
+        lines.push(`    repeat with s in sessions of t`);
+        lines.push(`      if (id of s) is "${id}" then`);
+        lines.push(`        set targetWindow to contents of w`);
+        lines.push(`        set ${name(0, 0)} to contents of s`);
+        lines.push(`      end if`);
+        lines.push(`    end repeat`);
+        lines.push(`  end repeat`);
+        lines.push(`end repeat`);
+      }
+      if (current.sessionId && current.strict) {
+        lines.push(`if ${name(0, 0)} is missing value then error "iTerm session not found: ${current.sessionId}"`);
+      } else {
+        lines.push(`if ${name(0, 0)} is missing value then`);
+        lines.push(`  if (count of windows) is 0 then error "No iTerm window is open to split"`);
+        lines.push(`  set targetWindow to current window`);
+        lines.push(`  set ${name(0, 0)} to current session of targetWindow`);
+        lines.push(`end if`);
+      }
+    } else if (location === 'window') {
       lines.push(`set targetWindow to (create window ${withProfile})`);
       lines.push(`set ${name(0, 0)} to current session of targetWindow`);
     } else {
@@ -154,7 +202,7 @@ export default class SessionManager {
     lines.push(`return ${outputParts.join(' & linefeed & ')}`);
 
     return `tell application "iTerm2"
-  activate
+  ${location === 'current' ? '' : 'activate'}
   ${lines.join('\n  ')}
 end tell`;
   }

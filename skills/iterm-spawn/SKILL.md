@@ -17,9 +17,12 @@ Use this for one extra session. For a plan with several action items, use the
 2. **Pick a project, if any.** If the user mentioned a project, or one from
    `list_projects` clearly fits, use it. Otherwise don't create one for a single
    session unless asked.
-3. **Open the session.** `create_session` with `location: "tab"` by default, or
-   `"window"` if the user asked for a window. A 1x1 grid unless they want
-   splits.
+3. **Open the session.** By default, split your own pane: `create_session`
+   with `columns: 2` and no `location`. Your pane stays on the left
+   (`isOriginal: true`); use the new right-hand pane, never your own. If the
+   user asked for a tab or a window, or your tab already has 4 or more panes
+   (check `list_sessions`), use `location: "tab"` or `"window"` with a 1x1
+   grid instead.
 4. **Start it.**
    - Agent: `launch_agent` with `sessionId`, `workingDirectory`, a short
      kebab-case `label`, `projectId` if any, and a `prompt` brief. The new

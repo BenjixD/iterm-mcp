@@ -38,18 +38,20 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
 
+The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which iTerm sets in every shell and which the server inherits from Claude Code. If Claude isn't running inside iTerm (Claude Desktop, for example), `"current"` splits the focused pane instead. `launch_agent` refuses to start an agent in the server's own pane.
+
 ### Session management
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `create_session` | `location?` (`"window"` or `"tab"`, default `"window"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?` | Opens a new window, or a tab in the current window, and splits it into a `rows` x `columns` grid. Returns each pane's `row`, `column` and `sessionId`, and leaves the top-left pane active. |
+| `create_session` | `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | Splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
 | `list_sessions` | none | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. |
 | `close_session` | `sessionId` | Closes one pane. |
 
-Example `create_session` result for `rows: 1, columns: 2`:
+Example `create_session` result for `rows: 1, columns: 2`, splitting the current pane:
 
 ```json
 [
-  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-..." },
+  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-...", "isOriginal": true },
   { "row": 0, "column": 1, "sessionId": "0B7D93C5-..." }
 ]
 ```
@@ -112,8 +114,8 @@ The `skills/` folder has Claude Code skills that use these tools:
 
 | Skill | What it does |
 | --- | --- |
-| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, opens a pane grid, and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
-| `iterm-spawn` | Opens one new tab or window with a Claude session (or a shell) for a single task. |
+| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, splits your current pane into a grid (your session stays top-left), and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
+| `iterm-spawn` | Splits your pane and starts a Claude session (or a shell) beside you for a single task, or opens a tab or window if you ask. |
 | `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
 | `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Claude may start it when every worker is done, but it never closes anything without your yes. |
 

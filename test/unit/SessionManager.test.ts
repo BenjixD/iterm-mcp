@@ -1,13 +1,14 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager from '../../src/SessionManager.js';
-import { withSession, normalizeSessionId } from '../../src/ItermScript.js';
+import { withSession, normalizeSessionId, ownSessionId } from '../../src/ItermScript.js';
 
 describe('SessionManager.createSession', () => {
   let runner;
   let manager;
 
   beforeEach(() => {
+    delete process.env.ITERM_SESSION_ID;
     runner = jest.fn();
     manager = new SessionManager(runner);
   });
@@ -15,9 +16,9 @@ describe('SessionManager.createSession', () => {
   const fakeOutput = (count) =>
     ['12345', ...Array.from({ length: count }, (_, i) => `uuid-${i}`)].join('\n') + '\n';
 
-  test('defaults to a single-pane window', async () => {
+  test('a single-pane window', async () => {
     runner.mockResolvedValue(fakeOutput(1));
-    const result = await manager.createSession();
+    const result = await manager.createSession({ location: 'window' });
     const script = runner.mock.calls[0][0];
 
     expect(script).toContain('create window with default profile');
@@ -33,7 +34,7 @@ describe('SessionManager.createSession', () => {
 
   test('builds a 3x4 grid with 11 splits and row-major session ids', async () => {
     runner.mockResolvedValue(fakeOutput(12));
-    const result = await manager.createSession({ rows: 3, columns: 4 });
+    const result = await manager.createSession({ location: 'window', rows: 3, columns: 4 });
     const script = runner.mock.calls[0][0];
 
     expect(script.match(/split vertically/g)).toHaveLength(3);
@@ -69,6 +70,40 @@ describe('SessionManager.createSession', () => {
     }
   });
 
+  test('defaults to splitting the session this server runs in, kept top-left', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t1p0:OWN-UUID';
+    runner.mockResolvedValue(fakeOutput(4));
+    const result = await manager.createSession({ rows: 2, columns: 2 });
+    const script = runner.mock.calls[0][0];
+
+    expect(result.location).toBe('current');
+    expect(script).not.toContain('create window');
+    expect(script).not.toContain('create tab');
+    expect(script).not.toContain('activate');
+    expect(script).toContain('if (id of s) is "OWN-UUID" then');
+    expect(script).toContain('set s_0_0 to contents of s');
+    // Falls back to the focused session if the env id is stale.
+    expect(script).toContain('set s_0_0 to current session of targetWindow');
+    expect(script.match(/split (vertically|horizontally)/g)).toHaveLength(3);
+    expect(result.sessions[0]).toEqual({ row: 0, column: 0, sessionId: 'uuid-0', isOriginal: true });
+    expect(result.sessions[1].isOriginal).toBeUndefined();
+  });
+
+  test('splits the focused session when not running inside iTerm', () => {
+    const script = manager.buildCreateScript('current', 1, 2);
+    expect(script).not.toContain('repeat with w in windows');
+    expect(script).toContain('set s_0_0 to current session of targetWindow');
+  });
+
+  test('an explicit sessionId must exist (no fallback)', async () => {
+    runner.mockResolvedValue(fakeOutput(2));
+    await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('if (id of s) is "OTHER-1" then');
+    expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1"');
+    expect(script).not.toContain('current session of targetWindow');
+  });
+
   test('creates a tab in the current window when location is tab', async () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ location: 'tab', columns: 2 });
@@ -86,7 +121,9 @@ describe('SessionManager.createSession', () => {
     [{ rows: 0 }, 'rows must be an integer between 1 and 3'],
     [{ columns: 5 }, 'columns must be an integer between 1 and 4'],
     [{ columns: 1.5 }, 'columns must be an integer between 1 and 4'],
-    [{ location: 'pane' }, 'location must be "window" or "tab"'],
+    [{ location: 'pane' }, 'location must be "current", "window" or "tab"'],
+    [{ location: 'tab', sessionId: 'ABC' }, 'sessionId can only be used with location "current"'],
+    [{ sessionId: 'a"b' }, 'Invalid session id'],
   ])('rejects invalid options %p', async (options, message) => {
     await expect(manager.createSession(options)).rejects.toThrow(message);
     expect(runner).not.toHaveBeenCalled();
@@ -120,6 +157,12 @@ describe('SessionManager.listSessions / closeSession', () => {
 });
 
 describe('ItermScript', () => {
+  test('ownSessionId reads the UUID from ITERM_SESSION_ID', () => {
+    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t1p0:9B3C-AA' })).toBe('9B3C-AA');
+    expect(ownSessionId({})).toBeUndefined();
+    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:bad"id' })).toBeUndefined();
+  });
+
   test('withSession without id targets the current session', () => {
     expect(withSession(undefined, 'return contents')).toContain('tell current session of current window');
   });

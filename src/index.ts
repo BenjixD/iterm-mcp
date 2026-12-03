@@ -117,14 +117,18 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_session",
-        description: `Creates a new iTerm window (or a new tab in the current window) and optionally divides it into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
+        description: `Divides an iTerm pane into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. By default (location "current") it splits the pane you are running in, in place: that original pane stays top-left (isOriginal: true) and the rest are new. When the original pane is your own, never launch an agent or type commands into it. Use location "window" or "tab" for a fresh window or tab instead. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
         inputSchema: {
           type: "object",
           properties: {
             location: {
               type: "string",
-              enum: ["window", "tab"],
-              description: "Create a new window (default) or a new tab in the current window."
+              enum: ["current", "window", "tab"],
+              description: "\"current\" (default): split an existing pane in place, keeping it top-left. \"window\": a new window. \"tab\": a new tab in the current window."
+            },
+            sessionId: {
+              type: "string",
+              description: "With location \"current\": the pane to split. Defaults to the pane this server runs in (the one Claude Code was started from), then to the focused pane."
             },
             rows: {
               type: "integer",
@@ -309,16 +313,20 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const args = request.params.arguments ?? {};
       const manager = new SessionManager();
       const result = await manager.createSession({
-        location: args.location === undefined ? undefined : (String(args.location) as "window" | "tab"),
+        location: args.location === undefined ? undefined : (String(args.location) as "current" | "window" | "tab"),
         rows: args.rows === undefined ? undefined : Number(args.rows),
         columns: args.columns === undefined ? undefined : Number(args.columns),
         profile: args.profile === undefined ? undefined : String(args.profile),
+        sessionId: normalizeSessionId(args.sessionId),
       });
+      const where = result.location === "current"
+        ? `Split the original pane (session ${result.sessions[0].sessionId}, kept at row 0, column 0) into a ${result.rows}x${result.columns} grid in window ${result.windowId}. The original pane is still active; if it is your own pane, do not launch agents or type into it.`
+        : `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active.`;
 
       return {
         content: [{
           type: "text",
-          text: `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active. Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions, null, 2)}`
+          text: `${where} Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions, null, 2)}`
         }]
       };
     }

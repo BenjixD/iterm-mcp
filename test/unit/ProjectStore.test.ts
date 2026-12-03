@@ -111,6 +111,18 @@ describe('AgentLauncher', () => {
     expect(existsSync(join(home, 'briefs'))).toBe(false);
   });
 
+  test('refuses to launch into its own session', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-1';
+    const runner = jest.fn();
+    try {
+      await expect(new AgentLauncher(store, runner).launch({ sessionId: 'OWN-1', workingDirectory: home }))
+        .rejects.toThrow('Refusing to launch');
+      expect(runner).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.ITERM_SESSION_ID;
+    }
+  });
+
   test('rejects missing directories and unknown projects before touching iTerm', async () => {
     const runner = jest.fn();
     const launcher = new AgentLauncher(store, runner);

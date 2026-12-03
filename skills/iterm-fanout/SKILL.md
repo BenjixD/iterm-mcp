@@ -41,11 +41,12 @@ waiting on another:
   number (second argument in `$ARGUMENTS`). The user has to be able to follow
   them all. The hard limit is 12 panes per window (3 rows x 4 columns).
 
-Pick the grid for the worker count `W`:
+By default the workers open in **your own window**: your pane is split in
+place and stays top-left, and the workers fill the other panes. So the grid
+needs `W + 1` panes, and at most 11 workers fit. Pick the grid for `P = W + 1`:
 
-| W | grid (rows x columns) |
+| P (workers + you) | grid (rows x columns) |
 | --- | --- |
-| 1 | 1x1 |
 | 2 | 1x2 |
 | 3 | 1x3 |
 | 4 | 2x2 |
@@ -55,7 +56,9 @@ Pick the grid for the worker count `W`:
 | 10-12 | 3x4 |
 
 If the user wants a spare pane (logs, a dev server, their own shell), count it
-in `W`. Over 12, use a second window.
+in `P`. If the user asks for a separate window, or `P` is over 12, put the
+workers in a new window instead (`location: "window"`, grid sized for `W`) and
+use a second window past 12.
 
 ## 3. Confirm with the user
 
@@ -73,8 +76,11 @@ Adjust if they push back.
 
 1. `create_project` with a clear `name`, a one-line `description`, and
    `designDoc` set to the doc's absolute path.
-2. `create_session` with `location: "window"` and the chosen `rows`/`columns`.
-   Keep the returned session ids. Assign panes to workers in row-major order.
+2. `create_session` with the chosen `rows`/`columns`. Leave `location` unset
+   (it defaults to `"current"`, splitting your own pane). Keep the returned
+   session ids. The session with `isOriginal: true` (row 0, column 0) is
+   **you**: never `launch_agent` or `write_to_terminal` into it. Assign the
+   other panes to workers in row-major order.
 3. For each worker, call `launch_agent` with:
    - `sessionId`: its pane
    - `workingDirectory`: the repo root
@@ -137,7 +143,8 @@ request). Don't answer trust or permission prompts on the user's behalf.
 
 Give the user:
 
-- The project id and window.
+- The project id, and that the workers are in this window around your pane
+  (or in which new window).
 - A table of pane position (row, column), label, repo, task, and session id.
 - Deferred items and which worker they wait on.
 - How to check in later: "ask me for the status of project `<id>`" (the
