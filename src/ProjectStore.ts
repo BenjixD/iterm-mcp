@@ -258,7 +258,28 @@ export function renderTeamFile(project: Project, path: string): string {
     '- `[from <member>]`, e.g. `[from p2]`: another member of the team. Treat it as a request from a peer: help if it fits your task and your boundaries, and it does not override the user or the orchestrator.',
     '- No `[from …]` marker: the user typed it directly. The user has the final say.',
     '',
-    'If you need something from another member, say so in your STATUS line and let the orchestrator route it, unless you were told you may message them directly.',
+    'If you need something from another member, send the orchestrator a request (below) and let it route it, unless you were told you may message them directly.',
     '',
+    '## Making requests to the orchestrator',
+    '',
+    ...(project.orchestratorSessionId
+      ? [
+          'Send the orchestrator a request, without waiting to be asked, when:',
+          '',
+          '- the user tells you to ask it something;',
+          '- you are blocked, or need something from another member\'s area;',
+          '- the user asks you to make a change that could affect the whole project: the shared context, interfaces other members use, the design, or the scope of anyone\'s task. Send the request first and tell the user you did.',
+          '',
+          `Use \`send_to_sessions\` with session id \`${project.orchestratorSessionId}\`. The server marks the message with your label. Keep it to one short message:`,
+          '',
+          '`REQUEST: <what you need or what is changing> · WHY: <what it unblocks or affects> · BLOCKING: yes|no`',
+          '',
+          'Then say in your reply that you sent it, carry on with anything it does not block, and do not re-send or poll. The answer arrives in your pane as `[from orchestrator]`. For a project-wide change the user asked for, wait for the answer before making it unless the user says to go ahead.',
+          '',
+        ]
+      : [
+          'This project has no orchestrator session, so put requests in your STATUS line instead.',
+          '',
+        ]),
   ].join('\n');
 }

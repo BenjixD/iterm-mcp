@@ -80,7 +80,7 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 
 #### Team file and sender markers
 
-Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member with their role, repo and pane, and the rules for who is talking. The server rewrites it whenever the project changes.
+Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member with their role, repo and pane, the rules for who is talking, and how workers send requests to the orchestrator (when asked, when blocked, or before a change that could affect the whole project). The server rewrites it whenever the project changes.
 
 When `send_to_sessions` or `write_to_terminal` types into an agent in a project, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]`. Each Claude session runs its own copy of the server, which knows its own pane, so the sender comes from the project registry, not from the model. Text you type yourself has no marker, so agents can tell the orchestrator, other agents and you apart. Shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
 
