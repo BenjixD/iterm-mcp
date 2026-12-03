@@ -23,10 +23,11 @@ on run argv
       return out
     end try
     set found to false
-    repeat with wid in ids
+    repeat with wi from 1 to (count of ids)
+      set wid to item wi of ids
       try
-        set w to window id (contents of wid)
-        set out to out & "window " & (contents of wid) & ": " & (count of tabs of w) & " tab(s)" & linefeed
+        set w to window id wid
+        set out to out & "window " & wid & ": " & (count of tabs of w) & " tab(s)" & linefeed
         repeat with ti from 1 to (count of tabs of w)
           repeat with si from 1 to (count of sessions of tab ti of w)
             set s to session si of tab ti of w
@@ -40,7 +41,7 @@ on run argv
           end repeat
         end repeat
       on error e number n
-        set out to out & "FAIL window " & (contents of wid) & ": " & e & " (" & n & ")" & linefeed
+        set out to out & "FAIL window " & wid & ": " & e & " (" & n & ")" & linefeed
       end try
     end repeat
     if own is not "" then
@@ -50,7 +51,8 @@ on run argv
         set out to out & "MISMATCH: no AppleScript session id equals this pane's ITERM_SESSION_ID" & linefeed
       end if
     end if
-    -- The pattern the previous build used, to see why it failed.
+    -- The pattern the earlier build used. Expected to FAIL: inside this tell
+    -- block, "contents" means iTerm's pane-text property.
     try
       set wRef to item 1 of (get windows)
       set w1 to contents of wRef
@@ -68,8 +70,8 @@ end run
 
 on joinList(l)
   set s to ""
-  repeat with x in l
-    set s to s & (contents of x) & " "
+  repeat with i from 1 to (count of l)
+    set s to s & (item i of l) & " "
   end repeat
   return s
 end joinList

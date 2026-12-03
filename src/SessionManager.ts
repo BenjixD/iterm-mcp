@@ -234,9 +234,11 @@ end tell`;
   set out to ""
   -- Windows by unique id, read once; tabs and panes by position inside each
   -- window (see findSessionLines). Errors are reported, not swallowed.
-  repeat with wid in (get id of windows)
+  set winIds to (get id of windows)
+  repeat with wi from 1 to (count of winIds)
+    set wid to item wi of winIds
     try
-      set w to window id (contents of wid)
+      set w to window id wid
       repeat with ti from 1 to (count of tabs of w)
         repeat with si from 1 to (count of sessions of tab ti of w)
           try
@@ -244,14 +246,14 @@ end tell`;
             set sid to id of s
             set isCur to "false"
             if sid is currentId then set isCur to "true"
-            set out to out & "ROW" & sep & (contents of wid) & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+            set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
           on error errMsg number errNum
-            set out to out & "ERR" & sep & "window " & (contents of wid) & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
           end try
         end repeat
       end repeat
     on error errMsg number errNum
-      set out to out & "ERR" & sep & "window " & (contents of wid) & ": " & errMsg & " (" & errNum & ")" & linefeed
+      set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed
     end try
   end repeat
   return out
