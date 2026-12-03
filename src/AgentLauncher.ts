@@ -105,7 +105,11 @@ export default class AgentLauncher {
     // --add-dir lets the agent read the project folder (team file, briefs)
     // without a permission prompt, though it is outside its repo.
     if (addDir && command === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
-    if (extraArgs && extraArgs.trim()) parts.push(extraArgs.trim());
+    const extra = extraArgs?.trim();
+    if (extra) parts.push(extra);
+    // --add-dir (and other variadic flags) swallow following positionals, so
+    // end option parsing before the brief; skip it if extraArgs already did.
+    if (briefPath && command === 'claude' && !(extra && /(^|\s)--$/.test(extra))) parts.push('--');
     if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
     // New panes start from iTerm's login shell, not this process, so pass on
     // the settings that must match across the team (registry, trace file).
