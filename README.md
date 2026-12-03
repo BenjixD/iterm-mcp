@@ -213,6 +213,17 @@ Run the unit tests:
 yarn test
 ```
 
+Run the end-to-end evals (on a Mac, from an iTerm2 pane). A headless
+orchestrator plays a multi-agent guessing game in real panes, and a grader
+scores the run. See [evals/README.md](evals/README.md).
+```bash
+evals/run.sh --players 3
+```
+
+Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
+started with `launch_agent(s)` inherit `ITERM_MCP_TRACE` and `ITERM_MCP_HOME`
+from the server that launched them.
+
 ### Debugging
 
 Since MCP servers communicate over stdio, debugging can be challenging. We recommend using the [MCP Inspector](https://github.com/modelcontextprotocol/inspector), which is available as a package script:

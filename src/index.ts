@@ -3,6 +3,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import {
+  CallToolRequest,
   CallToolRequestSchema,
   ListToolsRequestSchema,
 } from "@modelcontextprotocol/sdk/types.js";
@@ -15,6 +16,7 @@ import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { looksScrolled } from "./SessionIO.js";
+import { traceToolCall } from "./Trace.js";
 
 const projectIdProperty = {
   type: "string",
@@ -407,7 +409,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
   };
 });
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+async function handleToolCall(request: CallToolRequest) {
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
@@ -684,6 +686,18 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     }
     default:
       throw new Error("Unknown tool");
+  }
+}
+
+server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  const started = Date.now();
+  try {
+    const result = await handleToolCall(request);
+    traceToolCall(request.params.name, request.params.arguments, started, result);
+    return result;
+  } catch (error) {
+    traceToolCall(request.params.name, request.params.arguments, started, undefined, error);
+    throw error;
   }
 });
 

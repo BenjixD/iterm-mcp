@@ -83,6 +83,12 @@ export function expandHome(path: string): string {
  * Starts an agent (Claude Code by default) in an existing iTerm session, with
  * an optional starting brief, and optionally registers it in a project.
  */
+/**
+ * Environment variables passed on to launched agents, so their copy of this
+ * server uses the same project registry and trace file as the launcher.
+ */
+export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE'] as const;
+
 export default class AgentLauncher {
   private run: RunAppleScript;
   private store: ProjectStore;
@@ -92,7 +98,7 @@ export default class AgentLauncher {
     this.run = runner || defaultRunner;
   }
 
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string): string {
+  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env): string {
     const parts = [command];
     // Claude Code's --name sets the title shown in /resume and the terminal.
     if (sessionName && command === 'claude') parts.push(`--name ${shellQuote(sessionName)}`);
@@ -101,7 +107,12 @@ export default class AgentLauncher {
     if (addDir && command === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
     if (extraArgs && extraArgs.trim()) parts.push(extraArgs.trim());
     if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
-    return `cd ${shellQuote(workingDirectory)} && ${parts.join(' ')}`;
+    // New panes start from iTerm's login shell, not this process, so pass on
+    // the settings that must match across the team (registry, trace file).
+    const env = FORWARDED_ENV
+      .filter(name => forwardEnv[name])
+      .map(name => `${name}=${shellQuote(forwardEnv[name]!)}`);
+    return `cd ${shellQuote(workingDirectory)} && ${[...env, ...parts].join(' ')}`;
   }
 
   private labelFor(options: LaunchAgentOptions, workingDirectory?: string): string {
