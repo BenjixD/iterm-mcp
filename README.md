@@ -145,7 +145,6 @@ Since MCP servers communicate over stdio, debugging can be challenging. We recom
 
 ```bash
 yarn run inspector
-yarn debug <command>
 ```
 
 The Inspector will provide a URL to access debugging tools in your browser.
