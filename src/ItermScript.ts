@@ -40,6 +40,11 @@ export function normalizeSessionId(value: unknown): string | undefined {
  * addressed by their unique id (`window id N`), read once up front. Tabs and
  * panes are then addressed by position inside that window, which only changes
  * if that window's own tabs or panes change.
+ *
+ * Never use `contents of` inside `tell application "iTerm2"`: iTerm defines
+ * its own `contents` property (a pane's text), which takes over the word, so
+ * `contents of <list item>` fails with -1700 instead of reading the item.
+ * Read list items by index instead.
  */
 export function findSessionLines(sessionId: string, sessionVar = 'targetSession', windowVar = 'targetWindow'): string[] {
   const id = validateSessionId(sessionId);
@@ -47,9 +52,11 @@ export function findSessionLines(sessionId: string, sessionVar = 'targetSession'
     `set ${sessionVar} to missing value`,
     `set ${windowVar} to missing value`,
     `set lookupErrors to ""`,
-    `repeat with wid in (get id of windows)`,
+    `set winIds to (get id of windows)`,
+    `repeat with wi from 1 to (count of winIds)`,
+    `  set wid to item wi of winIds`,
     `  try`,
-    `    set w to window id (contents of wid)`,
+    `    set w to window id wid`,
     `    repeat with ti from 1 to (count of tabs of w)`,
     `      repeat with si from 1 to (count of sessions of tab ti of w)`,
     `        if (id of session si of tab ti of w) is "${id}" then`,
@@ -61,7 +68,7 @@ export function findSessionLines(sessionId: string, sessionVar = 'targetSession'
     `      if ${sessionVar} is not missing value then exit repeat`,
     `    end repeat`,
     `  on error errMsg number errNum`,
-    `    set lookupErrors to lookupErrors & "window " & (contents of wid) & ": " & errMsg & " (" & errNum & "); "`,
+    `    set lookupErrors to lookupErrors & "window " & wid & ": " & errMsg & " (" & errNum & "); "`,
     `  end try`,
     `  if ${sessionVar} is not missing value then exit repeat`,
     `end repeat`,

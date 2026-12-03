@@ -81,7 +81,8 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
     expect(script).toContain('if (id of session si of tab ti of w) is "OWN-UUID" then');
-    expect(script).toContain('repeat with wid in (get id of windows)');
+    expect(script).toContain('set winIds to (get id of windows)');
+    expect(script).not.toContain('contents of');
     expect(script).toContain('set s_0_0 to session si of tab ti of w');
     // Falls back to the focused session if the env id is stale.
     expect(script).toContain('set s_0_0 to current session of targetWindow');
@@ -149,6 +150,16 @@ describe('SessionManager.listSessions / closeSession', () => {
     ]);
   });
 
+  test('no generated script uses "contents of" inside the iTerm tell block', async () => {
+    const scripts = [];
+    const runner = jest.fn(async (script) => { scripts.push(script); return ''; });
+    const manager = new SessionManager(runner);
+    await manager.listSessions();
+    await manager.closeSession('ABC');
+    scripts.push(manager.buildCreateScript('current', 2, 2, undefined, { sessionId: 'ABC' }));
+    for (const script of scripts) expect(script).not.toContain('contents of');
+  });
+
   test('list errors are reported, not turned into an empty list', async () => {
     const failing = jest.fn().mockResolvedValue('ERR\twindow 42221: Can’t get tab 1. (-1728)\n');
     await expect(new SessionManager(failing).listSessions())
@@ -195,10 +206,12 @@ describe('ItermScript', () => {
 
   test('withSession with id addresses windows by id, never by position', () => {
     const script = withSession('ABC-1', 'return contents');
-    expect(script).toContain('repeat with wid in (get id of windows)');
-    expect(script).toContain('set w to window id (contents of wid)');
+    expect(script).toContain('set winIds to (get id of windows)');
+    expect(script).toContain('set wid to item wi of winIds');
+    expect(script).toContain('set w to window id wid');
     expect(script).not.toMatch(/repeat with \w+ in windows/);
-    expect(script).not.toMatch(/contents of [ts]Ref/);
+    // Inside a tell to iTerm, "contents" is iTerm's pane-text property.
+    expect(script).not.toContain('contents of');
     // Lookup errors are kept and attached to the not-found error.
     expect(script).toContain('on error errMsg number errNum');
     expect(script).toContain('on lookupDetail(errs)');
