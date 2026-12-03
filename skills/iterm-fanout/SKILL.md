@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Turn a design doc or plan with several action items into parallel Claude Code workers, each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
 ---
 
 # Fan out a plan into parallel iTerm workers
@@ -13,8 +13,11 @@ will watch and steer the workers directly, so your job is a clean start: the
 right split, a good brief for each worker, and a clear map of who is where.
 
 This skill uses the `iterm-mcp` MCP server tools: `create_project`,
-`create_session`, `launch_agent`, `get_project`, `read_terminal_output`,
-`add_session_to_project`, `close_session`.
+`create_session` / `create_sessions`, `launch_agents`, `wait_for_sessions`,
+`get_project`, `add_session_to_project`, `close_sessions`. Prefer the batch
+tools: one call for all workers, not one call per worker. To talk to several workers at once
+later, use `send_to_sessions` plus `wait_for_sessions` (see
+`iterm-project-status`).
 
 ## 1. Gather the plan
 
@@ -41,11 +44,12 @@ waiting on another:
   number (second argument in `$ARGUMENTS`). The user has to be able to follow
   them all. The hard limit is 12 panes per window (3 rows x 4 columns).
 
-Pick the grid for the worker count `W`:
+By default the workers open in **your own window**: your pane is split in
+place and stays top-left, and the workers fill the other panes. So the grid
+needs `W + 1` panes, and at most 11 workers fit. Pick the grid for `P = W + 1`:
 
-| W | grid (rows x columns) |
+| P (workers + you) | grid (rows x columns) |
 | --- | --- |
-| 1 | 1x1 |
 | 2 | 1x2 |
 | 3 | 1x3 |
 | 4 | 2x2 |
@@ -55,7 +59,9 @@ Pick the grid for the worker count `W`:
 | 10-12 | 3x4 |
 
 If the user wants a spare pane (logs, a dev server, their own shell), count it
-in `W`. Over 12, use a second window.
+in `P`. If the user asks for a separate window, or `P` is over 12, put the
+workers in a new window instead (`location: "window"`, grid sized for `W`) and
+use a second window past 12.
 
 ## 3. Confirm with the user
 
@@ -73,9 +79,14 @@ Adjust if they push back.
 
 1. `create_project` with a clear `name`, a one-line `description`, and
    `designDoc` set to the doc's absolute path.
-2. `create_session` with `location: "window"` and the chosen `rows`/`columns`.
-   Keep the returned session ids. Assign panes to workers in row-major order.
-3. For each worker, call `launch_agent` with:
+2. `create_session` with the chosen `rows`/`columns`. Leave `location` unset
+   (it defaults to `"current"`, splitting your own pane). If you need more than
+   one grid (over 12 panes, or your pane plus a separate window), make them all
+   in one `create_sessions` call. Keep the returned session ids. The session with `isOriginal: true` (row 0, column 0) is
+   **you**: never `launch_agent` or `write_to_terminal` into it. Assign the
+   other panes to workers in row-major order.
+3. Write every brief first (section 5), then start all workers with **one**
+   `launch_agents` call, one entry per worker:
    - `sessionId`: its pane
    - `workingDirectory`: the repo root
    - `label`: short kebab-case name, e.g. `api-auth`
@@ -83,8 +94,14 @@ Adjust if they push back.
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
      `--permission-mode plan`
-4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label. If a
-   pane is unused, `close_session` it.
+
+   If every worker gets the same brief, write it once to a file and pass
+   `promptFile` instead of `prompt` in each entry, so the copies can't differ.
+   They start concurrently. Labels must be unique within the project. If some
+   entries fail, fix those and send just them again.
+4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
+   Close any unused panes with one `close_sessions` call (they are new and
+   empty, so this needs no confirmation).
 
 ## 5. Write each brief
 
@@ -128,8 +145,9 @@ STATUS: done | blocked | needs-input — <one sentence>
 
 ## 6. Check they started
 
-Wait a few seconds, then call `get_project` with `outputLines: 15`. For each
-pane, report whether the worker is running, or stopped at a prompt that needs
+Call `wait_for_sessions` once with every worker's session id,
+`timeoutSeconds: 30` and `outputLines: 15`. It watches all panes at once. For
+each pane, report whether the worker is running, or stopped at a prompt that needs
 the user (for example "Do you trust the files in this folder?" or a permission
 request). Don't answer trust or permission prompts on the user's behalf.
 
@@ -137,11 +155,16 @@ request). Don't answer trust or permission prompts on the user's behalf.
 
 Give the user:
 
-- The project id and window.
+- The project id, and that the workers are in this window around your pane
+  (or in which new window).
 - A table of pane position (row, column), label, repo, task, and session id.
 - Deferred items and which worker they wait on.
 - How to check in later: "ask me for the status of project `<id>`" (the
   `iterm-project-status` skill), and how to close it (`iterm-project-teardown`).
+
+Before reading worker panes later, see "Reading Claude panes" in
+`iterm-project-status` (scrolled panes, and grey suggestions that look like
+typed input).
 
 Then stop. Don't poll the workers in a loop; the user drives from here. When
 you later find a worker has finished, you may offer to close its pane (see

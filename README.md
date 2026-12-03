@@ -35,21 +35,32 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `write_to_terminal` | `command`, `sessionId?` | Writes text to a session, usually to run a command. Returns the number of lines of output the command produced. |
 | `read_terminal_output` | `linesOfOutput`, `sessionId?` | Reads the last N lines from a session. |
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
+| `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. About a second later it flags panes where the message may still be sitting unsent (`possiblyUnsent`). |
+| `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
+| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines and whether it settled. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
+
+`write_to_terminal` waits until the pane goes quiet, which suits shell commands. In a pane running Claude, that means waiting for the whole reply. To talk to several Claude panes in parallel, send to all of them with one `send_to_sessions` call, then collect the replies with one `wait_for_sessions` call. The total wait is about the slowest reply, not the sum.
+
+Text and Return are sent as two separate keystrokes, 300 ms apart (set `ITERM_MCP_SUBMIT_DELAY_MS` to change it). Claude Code treats text that arrives in one burst as a paste, and a newline inside a paste is inserted rather than submitted, so sending them together sometimes left messages unsent.
+
+The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which iTerm sets in every shell and which the server inherits from Claude Code. If Claude isn't running inside iTerm (Claude Desktop, for example), `"current"` splits the focused pane instead. `launch_agent` refuses to start an agent in the server's own pane.
 
 ### Session management
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `create_session` | `location?` (`"window"` or `"tab"`, default `"window"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?` | Opens a new window, or a tab in the current window, and splits it into a `rows` x `columns` grid. Returns each pane's `row`, `column` and `sessionId`, and leaves the top-left pane active. |
+| `create_session` | `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | Splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
 | `list_sessions` | none | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. |
 | `close_session` | `sessionId` | Closes one pane. |
+| `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
+| `close_sessions` | `sessionIds` | Closes several panes at once. |
 
-Example `create_session` result for `rows: 1, columns: 2`:
+Example `create_session` result for `rows: 1, columns: 2`, splitting the current pane:
 
 ```json
 [
-  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-..." },
+  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-...", "isOriginal": true },
   { "row": 0, "column": 1, "sessionId": "0B7D93C5-..." }
 ]
 ```
@@ -62,8 +73,9 @@ Example `create_session` result for `rows: 1, columns: 2`:
 | `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
 | `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
-| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. Also closes its open panes if `closeSessions` is `true`. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. |
+| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. Labels must be unique within a project. |
+| `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
 
@@ -112,9 +124,9 @@ The `skills/` folder has Claude Code skills that use these tools:
 
 | Skill | What it does |
 | --- | --- |
-| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, opens a pane grid, and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
-| `iterm-spawn` | Opens one new tab or window with a Claude session (or a shell) for a single task. |
-| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
+| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, splits your current pane into a grid (your session stays top-left), and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
+| `iterm-spawn` | Splits your pane and starts a Claude session (or a shell) beside you for a single task, or opens a tab or window if you ask. |
+| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. When you ask, it messages one or many workers in parallel and gathers their replies. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
 | `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Claude may start it when every worker is done, but it never closes anything without your yes. |
 
 Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current:
@@ -123,7 +135,7 @@ Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current
 yarn install-skills
 ```
 
-The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_session(s)` still ask for permission, unless you allow them in your Claude Code settings.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 

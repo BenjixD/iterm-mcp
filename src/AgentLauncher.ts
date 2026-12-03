@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { escapeAppleScriptLiteral, withSession } from './ItermScript.js';
+import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 
 const execFilePromise = promisify(execFile);
@@ -20,6 +20,11 @@ export interface LaunchAgentOptions {
   workingDirectory: string;
   /** Starting context for the agent. Written to a brief file and passed as the initial prompt. */
   prompt?: string;
+  /**
+   * An existing file to use as the brief instead of `prompt`, e.g. one brief
+   * shared by several agents. Used as is; not copied.
+   */
+  promptFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
   label?: string;
   projectId?: string;
@@ -71,9 +76,49 @@ export default class AgentLauncher {
     return `cd ${shellQuote(workingDirectory)} && ${parts.join(' ')}`;
   }
 
+  private labelFor(options: LaunchAgentOptions, workingDirectory?: string): string {
+    const dir = workingDirectory ?? resolve(expandHome(options.workingDirectory || '.'));
+    return options.label?.trim() || slugify(dir.split('/').pop() || 'agent');
+  }
+
+  /**
+   * Launches several agents concurrently. Each entry succeeds or fails on its
+   * own. Duplicate sessions or labels (within a project) in one batch are
+   * rejected up front, since they would race on the same pane or brief file.
+   */
+  async launchMany(list: LaunchAgentOptions[]): Promise<Array<{ ok: true; result: LaunchAgentResult } | { ok: false; sessionId: string; label?: string; error: string }>> {
+    if (!Array.isArray(list) || list.length === 0) throw new Error('agents must be a non-empty array');
+
+    const sessionCount = new Map<string, number>();
+    const labelCount = new Map<string, number>();
+    const labelKey = (o: LaunchAgentOptions) => `${o.projectId ?? ''}\u0000${slugify(this.labelFor(o))}`;
+    for (const o of list) {
+      sessionCount.set(o.sessionId, (sessionCount.get(o.sessionId) ?? 0) + 1);
+      labelCount.set(labelKey(o), (labelCount.get(labelKey(o)) ?? 0) + 1);
+    }
+
+    return Promise.all(list.map(async o => {
+      const label = this.labelFor(o);
+      if ((sessionCount.get(o.sessionId) ?? 0) > 1) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: 'The same sessionId appears more than once in this batch' };
+      }
+      if ((labelCount.get(labelKey(o)) ?? 0) > 1) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: `The label "${label}" appears more than once in this batch for the same project` };
+      }
+      try {
+        return { ok: true as const, result: await this.launch(o) };
+      } catch (error) {
+        return { ok: false as const, sessionId: o.sessionId, label, error: (error as Error).message };
+      }
+    }));
+  }
+
   async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
+    if (options.sessionId === ownSessionId()) {
+      throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
+    }
 
     const workingDirectory = resolve(expandHome(options.workingDirectory));
     if (!existsSync(workingDirectory) || !statSync(workingDirectory).isDirectory()) {
@@ -81,25 +126,41 @@ export default class AgentLauncher {
     }
 
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
-    const label = (options.label?.trim()) || slugify(workingDirectory.split('/').pop() || 'agent');
+    const label = this.labelFor(options, workingDirectory);
+    // Briefs are named after the label, so labels must be unique in a project.
+    const clash = project?.sessions.find(s => slugify(s.label) === slugify(label) && s.sessionId !== options.sessionId);
+    if (clash) {
+      throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
+    }
     const command = options.command?.trim() || process.env.ITERM_MCP_AGENT_COMMAND || 'claude';
 
+    const hasPrompt = Boolean(options.prompt && options.prompt.trim());
+    if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
+
     let briefPath: string | undefined;
-    if (options.prompt && options.prompt.trim()) {
+    if (options.promptFile) {
+      briefPath = resolve(expandHome(options.promptFile));
+      if (!existsSync(briefPath) || !statSync(briefPath).isFile()) {
+        throw new Error(`promptFile does not exist or is not a file: ${briefPath}`);
+      }
+    } else if (hasPrompt) {
       const dir = project
         ? join(this.store.projectDir(project.id), 'briefs')
         : join(this.store.home, 'briefs');
       mkdirSync(dir, { recursive: true });
-      briefPath = join(dir, `${slugify(label)}.md`);
-      writeFileSync(briefPath, options.prompt.endsWith('\n') ? options.prompt : options.prompt + '\n');
+      // One file per pane. Naming by label alone let two launches with the
+      // same (or the same default) label overwrite each other's brief before
+      // the shell read it, so an agent could start with another's brief.
+      briefPath = join(dir, `${slugify(label)}--${slugify(options.sessionId).slice(0, 12)}.md`);
+      writeFileSync(briefPath, options.prompt!.endsWith('\n') ? options.prompt! : options.prompt + '\n');
     }
 
     const paneName = project ? `${project.name} · ${label}` : label;
     const commandLine = this.buildCommandLine(workingDirectory, command, options.extraArgs, briefPath, paneName);
 
     // Name the pane, then type the command. No waiting: the agent is interactive.
-    await this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
-            write text "${escapeAppleScriptLiteral(commandLine)}"`));
+    await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
+    ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
 
     let projectSession: ProjectSession | undefined;
     if (project) {

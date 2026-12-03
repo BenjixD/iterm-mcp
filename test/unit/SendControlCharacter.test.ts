@@ -31,6 +31,13 @@ describe('SendControlCharacter', () => {
     );
   });
   
+  test('sends only the control character, not a Return after it', async () => {
+    await sendControlCharacter.send('L');
+    expect(sendControlCharacter.mockExecuteCommand).toHaveBeenCalledWith(
+      expect.stringContaining('write text (ASCII character 12) newline NO')
+    );
+  });
+
   test('should handle lowercase letters correctly', async () => {
     // Act
     await sendControlCharacter.send('c');

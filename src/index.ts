@@ -13,6 +13,7 @@ import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { normalizeSessionId } from "./ItermScript.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import SessionIO from "./SessionIO.js";
 
 const projectIdProperty = {
   type: "string",
@@ -48,6 +49,65 @@ async function describeProject(project: Project, outputLines = 0) {
   return { ...project, sessions };
 }
 
+const launchAgentProperties = {
+            sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
+            workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
+            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session." },
+            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief, as is. Use it to give several agents the same brief without repeating it." },
+            label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
+            projectId: { type: "string", description: "Project to register this agent in." },
+            extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
+            command: { type: "string", description: "Agent command. Defaults to $ITERM_MCP_AGENT_COMMAND or 'claude'." }
+};
+
+const createSessionProperties = {
+            location: {
+              type: "string",
+              enum: ["current", "window", "tab"],
+              description: "\"current\" (default): split an existing pane in place, keeping it top-left. \"window\": a new window. \"tab\": a new tab in the current window."
+            },
+            sessionId: {
+              type: "string",
+              description: "With location \"current\": the pane to split. Defaults to the pane this server runs in (the one Claude Code was started from), then to the focused pane."
+            },
+            rows: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_ROWS,
+              description: `Number of pane rows (1-${MAX_ROWS}, default 1).`
+            },
+            columns: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_COLUMNS,
+              description: `Number of pane columns (1-${MAX_COLUMNS}, default 1).`
+            },
+            profile: {
+              type: "string",
+              description: "Optional iTerm profile name. Uses the default profile when omitted."
+            }
+};
+
+
+const toCreateOptions = (a: any) => ({
+  location: a?.location === undefined ? undefined : (String(a.location) as "current" | "window" | "tab"),
+  rows: a?.rows === undefined ? undefined : Number(a.rows),
+  columns: a?.columns === undefined ? undefined : Number(a.columns),
+  profile: a?.profile === undefined ? undefined : String(a.profile),
+  sessionId: normalizeSessionId(a?.sessionId),
+});
+
+const toLaunchOptions = (a: any) => ({
+  sessionId: normalizeSessionId(a?.sessionId) ?? "",
+  workingDirectory: String(a?.workingDirectory ?? ""),
+  prompt: optionalString(a?.prompt),
+  promptFile: optionalString(a?.promptFile),
+  label: optionalString(a?.label),
+  projectId: optionalString(a?.projectId),
+  extraArgs: optionalString(a?.extraArgs),
+  command: optionalString(a?.command),
+});
+
 const text = (value: string) => ({ content: [{ type: "text", text: value }] });
 
 const sessionIdProperty = {
@@ -72,7 +132,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
     tools: [
       {
         name: "write_to_terminal",
-        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal",
+        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal. It waits until the pane goes quiet, so for a pane running a Claude agent it waits for the whole reply. To message several panes at once, use send_to_sessions and then wait_for_sessions.",
         inputSchema: {
           type: "object",
           properties: {
@@ -117,31 +177,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_session",
-        description: `Creates a new iTerm window (or a new tab in the current window) and optionally divides it into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
+        description: `Divides an iTerm pane into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. By default (location "current") it splits the pane you are running in, in place: that original pane stays top-left (isOriginal: true) and the rest are new. When the original pane is your own, never launch an agent or type commands into it. Use location "window" or "tab" for a fresh window or tab instead. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
         inputSchema: {
           type: "object",
           properties: {
-            location: {
-              type: "string",
-              enum: ["window", "tab"],
-              description: "Create a new window (default) or a new tab in the current window."
-            },
-            rows: {
-              type: "integer",
-              minimum: 1,
-              maximum: MAX_ROWS,
-              description: `Number of pane rows (1-${MAX_ROWS}, default 1).`
-            },
-            columns: {
-              type: "integer",
-              minimum: 1,
-              maximum: MAX_COLUMNS,
-              description: `Number of pane columns (1-${MAX_COLUMNS}, default 1).`
-            },
-            profile: {
-              type: "string",
-              description: "Optional iTerm profile name. Uses the default profile when omitted."
-            }
+            ...createSessionProperties
           }
         }
       },
@@ -165,6 +205,99 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             }
           },
           required: ["sessionId"]
+        }
+      },
+      {
+        name: "send_to_sessions",
+        description: "Types a message into several iTerm sessions at once and presses Return in each (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. About a second later it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            messages: {
+              type: "array",
+              minItems: 1,
+              description: "One entry per pane. Different panes can get different text.",
+              items: {
+                type: "object",
+                properties: {
+                  sessionId: { type: "string", description: "The iTerm session id." },
+                  text: { type: "string", description: "The text to type and submit." }
+                },
+                required: ["sessionId", "text"]
+              }
+            },
+            collapseNewlines: { type: "boolean", description: "Turn newlines into spaces (default true). Set false only for shell panes that should receive several lines." }
+          },
+          required: ["messages"]
+        }
+      },
+      {
+        name: "send_keys",
+        description: "Presses keys in one pane, in order, without adding Return: Enter, Escape, Tab, ShiftTab, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, or a single printable character. Use it to submit text left sitting in a prompt (Enter), to jump to the bottom of a scrolled view (End, or Escape), or to move through a menu. Pressing Enter on a permission or trust prompt answers it; never do that for the user.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The iTerm session id." },
+            keys: { type: "array", minItems: 1, items: { type: "string" }, description: "Keys to press, e.g. [\"End\"] or [\"Down\", \"Enter\"]." }
+          },
+          required: ["sessionId", "keys"]
+        }
+      },
+      {
+        name: "wait_for_sessions",
+        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionIds: { type: "array", minItems: 1, items: { type: "string" }, description: "The sessions to watch." },
+            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 120). Panes still changing are returned with settled: false." },
+            settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "How long a pane must stay unchanged to count as done (default 3)." },
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." }
+          },
+          required: ["sessionIds"]
+        }
+      },
+      {
+        name: "create_sessions",
+        description: "Runs several create_session layouts in one call, e.g. split your own pane and also open a second window. Layouts run in order (each can change which window is current). Returns each layout's panes, or its error.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            layouts: {
+              type: "array",
+              minItems: 1,
+              items: { type: "object", properties: createSessionProperties },
+              description: "Each entry takes the same fields as create_session."
+            }
+          },
+          required: ["layouts"]
+        }
+      },
+      {
+        name: "launch_agents",
+        description: "Starts several Claude Code agents at once, one per pane, all concurrently. Each entry takes the same fields as launch_agent. Each succeeds or fails on its own; a sessionId used twice, or a label used twice in one project, is rejected. Use this instead of calling launch_agent once per worker.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            agents: {
+              type: "array",
+              minItems: 1,
+              items: { type: "object", properties: launchAgentProperties, required: ["sessionId", "workingDirectory"] },
+              description: "One entry per agent."
+            }
+          },
+          required: ["agents"]
+        }
+      },
+      {
+        name: "close_sessions",
+        description: "Closes several iTerm sessions (panes) at once. This ends whatever is running in them, including Claude agents. Only call it after the user has confirmed closing these specific sessions.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionIds: { type: "array", minItems: 1, items: { type: "string" }, description: "The sessions to close." }
+          },
+          required: ["sessionIds"]
         }
       },
       {
@@ -243,13 +376,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         inputSchema: {
           type: "object",
           properties: {
-            sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
-            workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
-            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session." },
-            label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
-            projectId: { type: "string", description: "Project to register this agent in." },
-            extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
-            command: { type: "string", description: "Agent command. Defaults to $ITERM_MCP_AGENT_COMMAND or 'claude'." }
+            ...launchAgentProperties
           },
           required: ["sessionId", "workingDirectory"]
         }
@@ -276,7 +403,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return {
         content: [{
           type: "text",
-          text: `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
+          text: outputLines > 0
+            ? `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
+            : `No new lines were detected after sending the text. That is normal for an interactive app (such as a Claude agent) that redraws its screen, so this count tells you nothing there. Read the terminal output to check what happened. Never assume that the command was executed or that it was successful.`
         }]
       };
     }
@@ -308,17 +437,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     case "create_session": {
       const args = request.params.arguments ?? {};
       const manager = new SessionManager();
-      const result = await manager.createSession({
-        location: args.location === undefined ? undefined : (String(args.location) as "window" | "tab"),
-        rows: args.rows === undefined ? undefined : Number(args.rows),
-        columns: args.columns === undefined ? undefined : Number(args.columns),
-        profile: args.profile === undefined ? undefined : String(args.profile),
-      });
+      const result = await manager.createSession(toCreateOptions(args));
+      const where = result.location === "current"
+        ? `Split the original pane (session ${result.sessions[0].sessionId}, kept at row 0, column 0) into a ${result.rows}x${result.columns} grid in window ${result.windowId}. The original pane is still active; if it is your own pane, do not launch agents or type into it.`
+        : `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active.`;
 
       return {
         content: [{
           type: "text",
-          text: `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active. Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions, null, 2)}`
+          text: `${where} Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions, null, 2)}`
         }]
       };
     }
@@ -345,6 +472,62 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: `Closed session ${sessionId}`
         }]
       };
+    }
+    case "send_to_sessions": {
+      const args = request.params.arguments ?? {};
+      const messages = Array.isArray(args.messages) ? args.messages : [];
+      const results = await new SessionIO().send(
+        messages.map((m: any) => ({ sessionId: String(m?.sessionId ?? ""), text: String(m?.text ?? "") })),
+        { collapseNewlines: args.collapseNewlines !== false }
+      );
+      const sent = results.filter(r => r.ok).length;
+      const unsent = results.filter(r => r.possiblyUnsent).map(r => r.sessionId);
+      const warning = unsent.length
+        ? ` Warning: in ${unsent.join(", ")} the message still shows at the bottom of the pane, so it may be sitting unsent in the prompt. Read those panes; if the text is in the input box, send_keys ["Enter"] there.`
+        : "";
+      return text(`Sent to ${sent} of ${results.length} session(s). They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "send_keys": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const keys = Array.isArray(args.keys) ? args.keys.map(String) : [];
+      await new SessionIO().sendKeys(sessionId, keys);
+      return text(`Pressed ${keys.join(", ")} in session ${sessionId}. Read the pane to see the result.`);
+    }
+    case "wait_for_sessions": {
+      const args = request.params.arguments ?? {};
+      const clamp = (v: unknown, def: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, Number(v) || def));
+      const results = await new SessionIO().wait({
+        sessionIds: Array.isArray(args.sessionIds) ? args.sessionIds.map(String) : [],
+        timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
+        settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
+        outputLines: clamp(args.outputLines, 40, 1, 200),
+      });
+      const settled = results.filter(r => r.settled).length;
+      return text(`${settled} of ${results.length} session(s) settled.\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "create_sessions": {
+      const args = request.params.arguments ?? {};
+      const layouts = Array.isArray(args.layouts) ? args.layouts.map(toCreateOptions) : [];
+      const results = await new SessionManager().createSessions(layouts);
+      const ok = results.filter(r => r.ok).length;
+      return text(`Created ${ok} of ${results.length} layout(s). Panes marked isOriginal are pre-existing; if one is your own pane, don't launch agents or type into it.\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "launch_agents": {
+      const args = request.params.arguments ?? {};
+      const agents = Array.isArray(args.agents) ? args.agents.map(toLaunchOptions) : [];
+      const results = await new AgentLauncher().launchMany(agents);
+      const ok = results.filter(r => r.ok).length;
+      return text(`Started ${ok} of ${results.length} agent(s). Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "close_sessions": {
+      const args = request.params.arguments ?? {};
+      const ids = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v) ?? "") : [];
+      const results = await new SessionManager().closeSessions(ids);
+      const ok = results.filter(r => r.ok).length;
+      return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results, null, 2)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
@@ -407,33 +590,28 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const args = request.params.arguments ?? {};
       const store = new ProjectStore();
       const project = store.requireProject(String(args.projectId ?? ""));
-      const closed: string[] = [];
+      let closed = 0;
       if (args.closeSessions === true) {
         const manager = new SessionManager();
         const live = new Set((await manager.listSessions()).map(s => s.sessionId));
-        for (const s of project.sessions) {
-          if (live.has(s.sessionId)) {
-            await manager.closeSession(s.sessionId);
-            closed.push(s.sessionId);
+        const open = project.sessions.map(s => s.sessionId).filter(id => live.has(id));
+        if (open.length) {
+          const results = await manager.closeSessions(open);
+          const failed = results.filter(r => !r.ok);
+          closed = results.length - failed.length;
+          if (failed.length) {
+            return text(`Closed ${closed} pane(s), but ${failed.length} could not be closed, so project ${project.id} was kept.\n${JSON.stringify(failed, null, 2)}`);
           }
         }
       }
       store.delete(project.id);
-      return text(`Deleted project ${project.id}.${closed.length ? ` Closed ${closed.length} pane(s).` : ""}`);
+      return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
     }
     case "launch_agent": {
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
-      const result = await new AgentLauncher().launch({
-        sessionId,
-        workingDirectory: String(args.workingDirectory ?? ""),
-        prompt: optionalString(args.prompt),
-        label: optionalString(args.label),
-        projectId: optionalString(args.projectId),
-        extraArgs: optionalString(args.extraArgs),
-        command: optionalString(args.command),
-      });
+      const result = await new AgentLauncher().launch(toLaunchOptions(args));
       return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt). Check it with read_terminal_output.`);
     }
     default:

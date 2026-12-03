@@ -2,7 +2,8 @@
  * Helpers for building AppleScript that targets a specific iTerm2 session.
  *
  * Every session in iTerm2 has a unique `id` (a UUID). When a session id is
- * supplied, the generated script walks all windows/tabs/sessions to find it;
+ * supplied, the generated script walks all windows/tabs/sessions to find it
+ * (see findSessionLines for why that walk is careful);
  * otherwise it falls back to the current session of the current window, which
  * preserves the original behaviour of this MCP server.
  */
@@ -28,6 +29,46 @@ export function normalizeSessionId(value: unknown): string | undefined {
 }
 
 /**
+ * AppleScript lines that find a session by id and store it in `sessionVar`
+ * (and its window in `windowVar`), or leave them as `missing value`.
+ *
+ * `repeat with w in windows` iterates by position ("item 2 of windows"), and
+ * AppleScript re-resolves that position every time the variable is used.
+ * iTerm orders windows front to back, so if focus changes mid-script (the
+ * user clicks another window, or a window is created), "item 2" can become a
+ * different window between checking a session's id and writing to it — the
+ * write or read lands in the wrong pane, or fails with "Invalid index"
+ * (-1719). To avoid that, take a snapshot of each list with `get` and turn
+ * each item into iTerm's own stable reference with `contents of` before using
+ * it. A window or tab that disappears mid-walk is skipped.
+ */
+export function findSessionLines(sessionId: string, sessionVar = 'targetSession', windowVar = 'targetWindow'): string[] {
+  const id = validateSessionId(sessionId);
+  return [
+    `set ${sessionVar} to missing value`,
+    `set ${windowVar} to missing value`,
+    `repeat with wRef in (get windows)`,
+    `  try`,
+    `    set w to contents of wRef`,
+    `    repeat with tRef in (get tabs of w)`,
+    `      set t to contents of tRef`,
+    `      repeat with sRef in (get sessions of t)`,
+    `        set s to contents of sRef`,
+    `        if (id of s) is "${id}" then`,
+    `          set ${sessionVar} to s`,
+    `          set ${windowVar} to w`,
+    `          exit repeat`,
+    `        end if`,
+    `      end repeat`,
+    `      if ${sessionVar} is not missing value then exit repeat`,
+    `    end repeat`,
+    `  end try`,
+    `  if ${sessionVar} is not missing value then exit repeat`,
+    `end repeat`,
+  ];
+}
+
+/**
  * Wraps an AppleScript body so it runs inside `tell <session>`.
  * The body may `return` a value.
  */
@@ -42,20 +83,57 @@ end tell`;
 
   const id = validateSessionId(sessionId);
   return `tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        if (id of s) is "${id}" then
-          tell s
-            ${body}
-          end tell
-          return
-        end if
-      end repeat
-    end repeat
-  end repeat
-  error "iTerm session not found: ${id}"
+  ${findSessionLines(id).join('\n  ')}
+  if targetSession is missing value then error "iTerm session not found: ${id}"
+  tell targetSession
+    ${body}
+  end tell
 end tell`;
+}
+
+/**
+ * AppleScript that types `textExpr` and then presses Return as a separate
+ * keystroke. Claude Code treats text that arrives in one burst as a paste, and
+ * a newline inside a paste is inserted rather than submitted — so sending the
+ * text and its newline together (iTerm's default) sometimes leaves the
+ * message sitting unsent in a Claude prompt. Pausing before Return avoids it.
+ */
+export function typeAndSubmitBody(textExpr: string | undefined, delayMs = submitDelayMs()): string {
+  const enter = 'write text (ASCII character 13) newline NO';
+  if (!textExpr) return enter;
+  return `write text ${textExpr} newline NO
+    delay ${(delayMs / 1000).toFixed(2)}
+    ${enter}`;
+}
+
+export function submitDelayMs(env: NodeJS.ProcessEnv = process.env): number {
+  const value = Number(env.ITERM_MCP_SUBMIT_DELAY_MS);
+  return Number.isFinite(value) && value >= 0 ? value : 300;
+}
+
+/** Errors that come from the window list shifting mid-script, worth a retry. */
+export function isTransientItermError(error: unknown): boolean {
+  const message = String((error as Error)?.message ?? error);
+  return /-1719|-1728|Invalid index|iTerm session not found/i.test(message);
+}
+
+/**
+ * Runs an AppleScript call, retrying a couple of times on errors caused by
+ * windows or panes moving while it ran. The lookup happens before any typing,
+ * so a retried call does not type twice.
+ */
+export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3, delayMs = 200): Promise<T> {
+  let lastError: unknown;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      return await fn();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientItermError(error) || i === attempts - 1) throw error;
+      await new Promise(resolve => setTimeout(resolve, delayMs * (i + 1)));
+    }
+  }
+  throw lastError;
 }
 
 /**
@@ -63,4 +141,19 @@ end tell`;
  */
 export function escapeAppleScriptLiteral(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/**
+ * The iTerm session this process is running in, if any.
+ *
+ * iTerm2 sets ITERM_SESSION_ID (e.g. "w0t1p0:9B3C...") in every shell it
+ * starts, and child processes inherit it — so when Claude Code runs in an
+ * iTerm pane, this MCP server sees that pane's id. The part after the colon
+ * is the id AppleScript uses.
+ */
+export function ownSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const raw = env.ITERM_SESSION_ID?.trim();
+  if (!raw) return undefined;
+  const id = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
+  return SESSION_ID_PATTERN.test(id) ? id : undefined;
 }

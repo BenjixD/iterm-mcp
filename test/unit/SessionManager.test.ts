@@ -1,13 +1,14 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager from '../../src/SessionManager.js';
-import { withSession, normalizeSessionId } from '../../src/ItermScript.js';
+import { withSession, normalizeSessionId, ownSessionId, retryTransient, isTransientItermError } from '../../src/ItermScript.js';
 
 describe('SessionManager.createSession', () => {
   let runner;
   let manager;
 
   beforeEach(() => {
+    delete process.env.ITERM_SESSION_ID;
     runner = jest.fn();
     manager = new SessionManager(runner);
   });
@@ -15,9 +16,9 @@ describe('SessionManager.createSession', () => {
   const fakeOutput = (count) =>
     ['12345', ...Array.from({ length: count }, (_, i) => `uuid-${i}`)].join('\n') + '\n';
 
-  test('defaults to a single-pane window', async () => {
+  test('a single-pane window', async () => {
     runner.mockResolvedValue(fakeOutput(1));
-    const result = await manager.createSession();
+    const result = await manager.createSession({ location: 'window' });
     const script = runner.mock.calls[0][0];
 
     expect(script).toContain('create window with default profile');
@@ -33,7 +34,7 @@ describe('SessionManager.createSession', () => {
 
   test('builds a 3x4 grid with 11 splits and row-major session ids', async () => {
     runner.mockResolvedValue(fakeOutput(12));
-    const result = await manager.createSession({ rows: 3, columns: 4 });
+    const result = await manager.createSession({ location: 'window', rows: 3, columns: 4 });
     const script = runner.mock.calls[0][0];
 
     expect(script.match(/split vertically/g)).toHaveLength(3);
@@ -69,6 +70,41 @@ describe('SessionManager.createSession', () => {
     }
   });
 
+  test('defaults to splitting the session this server runs in, kept top-left', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t1p0:OWN-UUID';
+    runner.mockResolvedValue(fakeOutput(4));
+    const result = await manager.createSession({ rows: 2, columns: 2 });
+    const script = runner.mock.calls[0][0];
+
+    expect(result.location).toBe('current');
+    expect(script).not.toContain('create window');
+    expect(script).not.toContain('create tab');
+    expect(script).not.toContain('activate');
+    expect(script).toContain('if (id of s) is "OWN-UUID" then');
+    expect(script).toContain('repeat with sRef in (get sessions of t)');
+    expect(script).toContain('set s_0_0 to s');
+    // Falls back to the focused session if the env id is stale.
+    expect(script).toContain('set s_0_0 to current session of targetWindow');
+    expect(script.match(/split (vertically|horizontally)/g)).toHaveLength(3);
+    expect(result.sessions[0]).toEqual({ row: 0, column: 0, sessionId: 'uuid-0', isOriginal: true });
+    expect(result.sessions[1].isOriginal).toBeUndefined();
+  });
+
+  test('splits the focused session when not running inside iTerm', () => {
+    const script = manager.buildCreateScript('current', 1, 2);
+    expect(script).not.toContain('repeat with w in windows');
+    expect(script).toContain('set s_0_0 to current session of targetWindow');
+  });
+
+  test('an explicit sessionId must exist (no fallback)', async () => {
+    runner.mockResolvedValue(fakeOutput(2));
+    await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('if (id of s) is "OTHER-1" then');
+    expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1"');
+    expect(script).not.toContain('current session of targetWindow');
+  });
+
   test('creates a tab in the current window when location is tab', async () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ location: 'tab', columns: 2 });
@@ -86,7 +122,9 @@ describe('SessionManager.createSession', () => {
     [{ rows: 0 }, 'rows must be an integer between 1 and 3'],
     [{ columns: 5 }, 'columns must be an integer between 1 and 4'],
     [{ columns: 1.5 }, 'columns must be an integer between 1 and 4'],
-    [{ location: 'pane' }, 'location must be "window" or "tab"'],
+    [{ location: 'pane' }, 'location must be "current", "window" or "tab"'],
+    [{ location: 'tab', sessionId: 'ABC' }, 'sessionId can only be used with location "current"'],
+    [{ sessionId: 'a"b' }, 'Invalid session id'],
   ])('rejects invalid options %p', async (options, message) => {
     await expect(manager.createSession(options)).rejects.toThrow(message);
     expect(runner).not.toHaveBeenCalled();
@@ -115,19 +153,47 @@ describe('SessionManager.listSessions / closeSession', () => {
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
     expect(runner.mock.calls[0][0]).toContain('if (id of s) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
   });
 });
 
 describe('ItermScript', () => {
+  test('ownSessionId reads the UUID from ITERM_SESSION_ID', () => {
+    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t1p0:9B3C-AA' })).toBe('9B3C-AA');
+    expect(ownSessionId({})).toBeUndefined();
+    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:bad"id' })).toBeUndefined();
+  });
+
   test('withSession without id targets the current session', () => {
     expect(withSession(undefined, 'return contents')).toContain('tell current session of current window');
   });
 
-  test('withSession with id searches all sessions', () => {
+  test('withSession with id resolves stable references before using them', () => {
     const script = withSession('ABC-1', 'return contents');
+    // Snapshots of each list, dereferenced with `contents of`, never the
+    // live by-position `repeat with w in windows`.
+    expect(script).toContain('repeat with wRef in (get windows)');
+    expect(script).toContain('set w to contents of wRef');
+    expect(script).toContain('set s to contents of sRef');
+    expect(script).not.toMatch(/repeat with \w+ in windows/);
     expect(script).toContain('if (id of s) is "ABC-1" then');
     expect(script).toContain('error "iTerm session not found: ABC-1"');
+    // The body runs against the resolved session, outside the walk.
+    expect(script.indexOf('tell targetSession')).toBeGreaterThan(script.lastIndexOf('end repeat'));
+  });
+
+  test('retryTransient retries index errors but not others', async () => {
+    const flaky = jest.fn()
+      .mockRejectedValueOnce(new Error('execution error: iTerm got an error: Invalid index. (-1719)'))
+      .mockResolvedValue('ok');
+    expect(await retryTransient(flaky, 3, 1)).toBe('ok');
+    expect(flaky).toHaveBeenCalledTimes(2);
+
+    const broken = jest.fn().mockRejectedValue(new Error('syntax error'));
+    await expect(retryTransient(broken, 3, 1)).rejects.toThrow('syntax error');
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(isTransientItermError(new Error('iTerm session not found: X'))).toBe(true);
   });
 
   test('normalizeSessionId treats blank as undefined and validates', () => {
@@ -135,5 +201,45 @@ describe('ItermScript', () => {
     expect(normalizeSessionId('  ')).toBeUndefined();
     expect(normalizeSessionId('w0t0p0:ABC')).toBe('w0t0p0:ABC');
     expect(() => normalizeSessionId("a'b")).toThrow('Invalid session id');
+  });
+});
+
+describe('SessionManager batch operations', () => {
+  test('closeSessions closes concurrently, de-duplicates, and reports failures', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const runner = jest.fn(async (script) => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(r => setTimeout(r, 20));
+      inFlight--;
+      if (script.includes('"GONE"')) throw new Error('iTerm session not found: GONE');
+      return '';
+    });
+    const results = await new SessionManager(runner).closeSessions(['A', 'B', 'A', 'GONE']);
+    expect(maxInFlight).toBe(3);
+    expect(results).toEqual([
+      { sessionId: 'A', ok: true },
+      { sessionId: 'B', ok: true },
+      { sessionId: 'GONE', ok: false, error: 'iTerm session not found: GONE' },
+    ]);
+  });
+
+  test('createSessions runs layouts in order and reports each', async () => {
+    delete process.env.ITERM_SESSION_ID;
+    const order = [];
+    const runner = jest.fn(async (script) => {
+      order.push(script.includes('create window') ? 'window' : 'current');
+      return script.includes('create window') ? '9\nw1\nw2\n' : '8\nc1\nc2\n';
+    });
+    const results = await new SessionManager(runner).createSessions([
+      { columns: 2 },
+      { location: 'window', columns: 2 },
+      { rows: 9 },
+    ]);
+    expect(order).toEqual(['current', 'window']);
+    expect(results[0].ok && results[0].result.sessions[0].isOriginal).toBe(true);
+    expect(results[1].ok && results[1].result.windowId).toBe('9');
+    expect(results[2]).toEqual({ ok: false, error: 'rows must be an integer between 1 and 3 (got 9)' });
   });
 });

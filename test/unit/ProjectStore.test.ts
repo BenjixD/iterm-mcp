@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify } from '../../src/ProjectStore.js';
@@ -84,7 +84,7 @@ describe('AgentLauncher', () => {
       extraArgs: '--permission-mode plan',
     });
 
-    expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth.md'));
+    expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
       `cd '${home}' && claude --name 'Big Thing · API Auth' --permission-mode plan "$(cat '${result.briefPath}')"`
@@ -93,12 +93,38 @@ describe('AgentLauncher', () => {
     const script = runner.mock.calls[0][0];
     expect(script).toContain('if (id of s) is "ABC-1" then');
     expect(script).toContain('set name to "Big Thing · API Auth"');
+    expect(script).toContain('write text (ASCII character 13) newline NO');
     // The command's double quotes are escaped for AppleScript.
     expect(script).toContain('\\"$(cat');
 
     expect(store.get(project.id).sessions[0]).toMatchObject({
       sessionId: 'ABC-1', label: 'API Auth', kind: 'agent', workingDirectory: home, briefPath: result.briefPath,
     });
+  });
+
+  test('gives each pane its own brief file, even with the same default label', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const launcher = new AgentLauncher(store, runner);
+    const a = await launcher.launch({ sessionId: 'AAAA-1', workingDirectory: home, prompt: 'brief A' });
+    const b = await launcher.launch({ sessionId: 'BBBB-2', workingDirectory: home, prompt: 'brief B' });
+    expect(a.label).toBe(b.label);
+    expect(a.briefPath).not.toBe(b.briefPath);
+    expect(readFileSync(a.briefPath, 'utf8')).toBe('brief A\n');
+    expect(readFileSync(b.briefPath, 'utf8')).toBe('brief B\n');
+  });
+
+  test('uses an existing promptFile as the brief', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const shared = join(home, 'rules.md');
+    writeFileSync(shared, 'shared rules\n');
+    const launcher = new AgentLauncher(store, runner);
+    const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
+    expect(result.briefPath).toBe(shared);
+    expect(result.commandLine).toContain(`"$(cat '${shared}')"`);
+    await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
+      .rejects.toThrow('promptFile does not exist');
+    await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: shared, prompt: 'x' }))
+      .rejects.toThrow('not both');
   });
 
   test('starts without a brief or project and with a custom command', async () => {
@@ -111,6 +137,18 @@ describe('AgentLauncher', () => {
     expect(existsSync(join(home, 'briefs'))).toBe(false);
   });
 
+  test('refuses to launch into its own session', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-1';
+    const runner = jest.fn();
+    try {
+      await expect(new AgentLauncher(store, runner).launch({ sessionId: 'OWN-1', workingDirectory: home }))
+        .rejects.toThrow('Refusing to launch');
+      expect(runner).not.toHaveBeenCalled();
+    } finally {
+      delete process.env.ITERM_SESSION_ID;
+    }
+  });
+
   test('rejects missing directories and unknown projects before touching iTerm', async () => {
     const runner = jest.fn();
     const launcher = new AgentLauncher(store, runner);
@@ -119,5 +157,57 @@ describe('AgentLauncher', () => {
     await expect(launcher.launch({ sessionId: 'A', workingDirectory: home, projectId: 'nope' }))
       .rejects.toThrow('Unknown project');
     expect(runner).not.toHaveBeenCalled();
+  });
+});
+
+describe('AgentLauncher.launchMany', () => {
+  test('launches agents concurrently and registers each', async () => {
+    let inFlight = 0;
+    let maxInFlight = 0;
+    const runner = jest.fn(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise(r => setTimeout(r, 30));
+      inFlight--;
+      return '';
+    });
+    const project = store.create({ name: 'P' });
+    const results = await new AgentLauncher(store, runner).launchMany([
+      { sessionId: 'A', workingDirectory: home, label: 'api', prompt: 'brief A', projectId: project.id },
+      { sessionId: 'B', workingDirectory: home, label: 'web', prompt: 'brief B', projectId: project.id },
+      { sessionId: 'C', workingDirectory: home, label: 'db', prompt: 'brief C', projectId: project.id },
+    ]);
+    expect(maxInFlight).toBe(3);
+    expect(results.every(r => r.ok)).toBe(true);
+    expect(store.get(project.id).sessions.map(s => s.label).sort()).toEqual(['api', 'db', 'web']);
+    expect(readFileSync(results[1].result.briefPath, 'utf8')).toBe('brief B\n');
+  });
+
+  test('rejects duplicate sessions and labels in a batch, launching the rest', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const project = store.create({ name: 'P' });
+    const results = await new AgentLauncher(store, runner).launchMany([
+      { sessionId: 'A', workingDirectory: home, label: 'api', projectId: project.id },
+      { sessionId: 'B', workingDirectory: home, label: 'API', projectId: project.id },
+      { sessionId: 'C', workingDirectory: home, label: 'x' },
+      { sessionId: 'C', workingDirectory: home, label: 'y' },
+      { sessionId: 'D', workingDirectory: home, label: 'ok' },
+      { sessionId: 'E', workingDirectory: join(home, 'missing'), label: 'bad' },
+    ]);
+    expect(results.map(r => r.ok)).toEqual([false, false, false, false, true, false]);
+    expect(results[0].error).toContain('label "api" appears more than once');
+    expect(results[2].error).toContain('same sessionId appears more than once');
+    expect(results[5].error).toContain('does not exist');
+    expect(runner).toHaveBeenCalledTimes(1);
+  });
+
+  test('rejects a label already used by another session in the project', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const project = store.create({ name: 'P' });
+    store.addSession(project.id, { sessionId: 'OLD', label: 'api' });
+    await expect(new AgentLauncher(store, runner).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
+      .rejects.toThrow('already used');
+    // Relaunching in the same session with its own label is fine.
+    await new AgentLauncher(store, runner).launch({ sessionId: 'OLD', workingDirectory: home, label: 'api', projectId: project.id });
   });
 });

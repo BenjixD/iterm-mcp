@@ -1,7 +1,7 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
-import { withSession } from './ItermScript.js';
+import { retryTransient, withSession } from './ItermScript.js';
 
 const execPromise = promisify(exec);
 
@@ -36,10 +36,11 @@ class SendControlCharacter {
     }
 
     // AppleScript to send the control character
-    const ascript = withSession(sessionId, `write text (ASCII character ${controlCode})`);
+    // newline NO: send just the control character, not the character plus Return.
+    const ascript = withSession(sessionId, `write text (ASCII character ${controlCode}) newline NO`);
 
     try {
-      await this.executeCommand(`osascript -e '${ascript}'`);
+      await retryTransient(() => this.executeCommand(`osascript -e '${ascript}'`));
     } catch (error: unknown) {
       throw new Error(`Failed to send control character: ${(error as Error).message}`);
     }
