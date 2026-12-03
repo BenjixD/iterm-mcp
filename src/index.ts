@@ -11,6 +11,44 @@ import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { normalizeSessionId } from "./ItermScript.js";
+import ProjectStore, { Project } from "./ProjectStore.js";
+import AgentLauncher from "./AgentLauncher.js";
+
+const projectIdProperty = {
+  type: "string",
+  description: "Project id (from create_project or list_projects)."
+};
+
+const optionalString = (value: unknown): string | undefined =>
+  value === undefined || value === null || String(value).trim() === "" ? undefined : String(value);
+
+/** Adds live status (and optionally recent output) to each session in a project. */
+async function describeProject(project: Project, outputLines = 0) {
+  const live = await new SessionManager().listSessions();
+  const byId = new Map(live.map(s => [s.sessionId, s]));
+  const sessions = await Promise.all(project.sessions.map(async s => {
+    const info = byId.get(s.sessionId);
+    let recentOutput: string | undefined;
+    if (info && outputLines > 0) {
+      try {
+        recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
+      } catch (error) {
+        recentOutput = `(could not read output: ${(error as Error).message})`;
+      }
+    }
+    return {
+      ...s,
+      alive: Boolean(info),
+      windowId: info?.windowId,
+      tabIndex: info?.tabIndex,
+      paneName: info?.name,
+      ...(recentOutput !== undefined ? { recentOutput } : {}),
+    };
+  }));
+  return { ...project, sessions };
+}
+
+const text = (value: string) => ({ content: [{ type: "text", text: value }] });
 
 const sessionIdProperty = {
   type: "string",
@@ -128,6 +166,93 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
           },
           required: ["sessionId"]
         }
+      },
+      {
+        name: "create_project",
+        description: "Creates a project: a named group of iTerm sessions (agents and shells) working toward one goal, possibly across several repos. Projects are saved on disk and survive restarts.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            name: { type: "string", description: "Human-readable project name. The id is derived from it." },
+            description: { type: "string", description: "What the project is for." },
+            designDoc: { type: "string", description: "Absolute path to the design doc / plan the project's tasks come from." }
+          },
+          required: ["name"]
+        }
+      },
+      {
+        name: "list_projects",
+        description: "Lists all projects with their session counts.",
+        inputSchema: { type: "object", properties: {} }
+      },
+      {
+        name: "get_project",
+        description: "Shows a project and each of its sessions: label, kind, working directory, brief file, whether the pane is still open, and optionally the last lines of output from each open pane.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: projectIdProperty,
+            outputLines: { type: "integer", minimum: 0, maximum: 200, description: "If > 0, include this many recent lines of output from each open pane (default 0)." }
+          },
+          required: ["projectId"]
+        }
+      },
+      {
+        name: "add_session_to_project",
+        description: "Adds an existing iTerm session to a project (or updates its entry) and names the pane. Use for plain shells, or for agents you started yourself. A session belongs to at most one project.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: projectIdProperty,
+            sessionId: { type: "string", description: "The iTerm session id." },
+            label: { type: "string", description: "Short task name for the pane, e.g. 'api-auth' or 'logs'." },
+            kind: { type: "string", enum: ["agent", "shell"], description: "Default 'shell'." },
+            workingDirectory: { type: "string", description: "Repo or directory the session works in (recorded only; does not cd)." },
+            notes: { type: "string", description: "Free-form notes, e.g. the action item this session owns." }
+          },
+          required: ["projectId", "sessionId", "label"]
+        }
+      },
+      {
+        name: "remove_session_from_project",
+        description: "Removes a session from a project without closing the pane.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: projectIdProperty,
+            sessionId: { type: "string", description: "The iTerm session id." }
+          },
+          required: ["projectId", "sessionId"]
+        }
+      },
+      {
+        name: "delete_project",
+        description: "Deletes a project from the registry. Panes stay open unless closeSessions is true.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: projectIdProperty,
+            closeSessions: { type: "boolean", description: "Also close every open pane in the project (default false)." }
+          },
+          required: ["projectId"]
+        }
+      },
+      {
+        name: "launch_agent",
+        description: "Starts a new Claude Code agent in an existing iTerm session: cds into workingDirectory and runs `claude` with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
+            workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
+            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session." },
+            label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
+            projectId: { type: "string", description: "Project to register this agent in." },
+            extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
+            command: { type: "string", description: "Agent command. Defaults to $ITERM_MCP_AGENT_COMMAND or 'claude'." }
+          },
+          required: ["sessionId", "workingDirectory"]
+        }
       }
     ]
   };
@@ -220,6 +345,96 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
           text: `Closed session ${sessionId}`
         }]
       };
+    }
+    case "create_project": {
+      const args = request.params.arguments ?? {};
+      const project = new ProjectStore().create({
+        name: String(args.name ?? ""),
+        description: optionalString(args.description),
+        designDoc: optionalString(args.designDoc),
+      });
+      return text(`Created project "${project.name}" with id ${project.id}.\n${JSON.stringify(project, null, 2)}`);
+    }
+    case "list_projects": {
+      const projects = new ProjectStore().list().map(p => ({
+        id: p.id,
+        name: p.name,
+        description: p.description,
+        designDoc: p.designDoc,
+        createdAt: p.createdAt,
+        sessionCount: p.sessions.length,
+      }));
+      return text(projects.length ? JSON.stringify(projects, null, 2) : "No projects yet. Use create_project to make one.");
+    }
+    case "get_project": {
+      const args = request.params.arguments ?? {};
+      const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
+      const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
+      return text(JSON.stringify(await describeProject(project, outputLines), null, 2));
+    }
+    case "add_session_to_project": {
+      const args = request.params.arguments ?? {};
+      const store = new ProjectStore();
+      const project = store.requireProject(String(args.projectId ?? ""));
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const kind = optionalString(args.kind);
+      if (kind !== undefined && kind !== "agent" && kind !== "shell") {
+        throw new Error('kind must be "agent" or "shell"');
+      }
+      const entry = store.addSession(project.id, {
+        sessionId,
+        label: String(args.label ?? ""),
+        kind: kind as "agent" | "shell" | undefined,
+        workingDirectory: optionalString(args.workingDirectory),
+        notes: optionalString(args.notes),
+      });
+      try {
+        await new SessionManager().setSessionName(sessionId, `${project.name} · ${entry.label}`);
+      } catch {
+        // Naming the pane is cosmetic; keep the registration even if it fails.
+      }
+      return text(`Added session ${sessionId} to project ${project.id} as "${entry.label}".`);
+    }
+    case "remove_session_from_project": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const removed = new ProjectStore().removeSession(String(args.projectId ?? ""), sessionId);
+      return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
+    }
+    case "delete_project": {
+      const args = request.params.arguments ?? {};
+      const store = new ProjectStore();
+      const project = store.requireProject(String(args.projectId ?? ""));
+      const closed: string[] = [];
+      if (args.closeSessions === true) {
+        const manager = new SessionManager();
+        const live = new Set((await manager.listSessions()).map(s => s.sessionId));
+        for (const s of project.sessions) {
+          if (live.has(s.sessionId)) {
+            await manager.closeSession(s.sessionId);
+            closed.push(s.sessionId);
+          }
+        }
+      }
+      store.delete(project.id);
+      return text(`Deleted project ${project.id}.${closed.length ? ` Closed ${closed.length} pane(s).` : ""}`);
+    }
+    case "launch_agent": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const result = await new AgentLauncher().launch({
+        sessionId,
+        workingDirectory: String(args.workingDirectory ?? ""),
+        prompt: optionalString(args.prompt),
+        label: optionalString(args.label),
+        projectId: optionalString(args.projectId),
+        extraArgs: optionalString(args.extraArgs),
+        command: optionalString(args.command),
+      });
+      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt). Check it with read_terminal_output.`);
     }
     default:
       throw new Error("Unknown tool");

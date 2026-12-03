@@ -1,0 +1,35 @@
+---
+name: iterm-spawn
+description: Open one new iTerm window, tab or pane and start a fresh Claude Code session (or a plain shell) in it with starting context, optionally adding it to an iTerm project. Use when the user asks to spin up another Claude, a helper agent, a side session, or a new terminal for a single task.
+argument-hint: "[task] [repo path]"
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__add_session_to_project
+---
+
+# Spawn a single session
+
+Use this for one extra session. For a plan with several action items, use the
+`iterm-fanout` skill instead.
+
+1. **Work out the task.** From `$ARGUMENTS` and the conversation: what the new
+   session should do, which directory it works in (ask if unclear), and whether
+   it needs a Claude agent or just a shell (for example to run a dev server or
+   tail logs).
+2. **Pick a project, if any.** If the user mentioned a project, or one from
+   `list_projects` clearly fits, use it. Otherwise don't create one for a single
+   session unless asked.
+3. **Open the session.** `create_session` with `location: "tab"` by default, or
+   `"window"` if the user asked for a window. A 1x1 grid unless they want
+   splits.
+4. **Start it.**
+   - Agent: `launch_agent` with `sessionId`, `workingDirectory`, a short
+     kebab-case `label`, `projectId` if any, and a `prompt` brief. The new
+     session can't see this conversation, so the brief must stand alone: the
+     goal, the relevant context and decisions, the files involved, what done
+     looks like, and that the user may type to it directly. Ask it to end with
+     `STATUS: done | blocked | needs-input — <one sentence>`.
+   - Shell: `write_to_terminal` with `sessionId` to `cd` and run the command,
+     then `add_session_to_project` with `kind: "shell"` if there's a project.
+5. **Check it started.** After a few seconds, `read_terminal_output` on the
+   session (about 15 lines). If it's waiting on a trust or permission prompt,
+   tell the user; don't answer it for them.
+6. **Report** the session id, where it is (window/tab), and what it's doing.

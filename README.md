@@ -15,6 +15,8 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 
 **Multiple Sessions and Split Panes:** The model can open a new window or tab, split it into a grid of up to 3 rows x 4 columns, and run commands in, read from, or close any pane by its session id.
 
+**Projects and Agent Fan-out:** Sessions can be grouped into projects, and the model can start new Claude Code agents in any pane with a starting brief. Bundled skills turn a design doc into a team of parallel workers you drive alongside the orchestrator (see [Skills](#skills)).
+
 **Easy on the Dependencies:** iterm-mcp is built with minimal dependencies. It's designed to be easy to add to Claude Code, Claude Desktop and other MCP clients.
 
 
@@ -52,9 +54,24 @@ Example `create_session` result for `rows: 1, columns: 2`:
 ]
 ```
 
+### Projects and agents
+| Tool | Parameters | What it does |
+| --- | --- | --- |
+| `create_project` | `name`, `description?`, `designDoc?` | Creates a project: a named group of sessions. Returns its `id`. |
+| `list_projects` | none | Lists projects and their session counts. |
+| `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
+| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
+| `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
+| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. Also closes its open panes if `closeSessions` is `true`. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. |
+
+Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
+
 > **Pane sizes:** iTerm halves a pane on every split. Grids with 1, 2 or 4 columns and 1 or 2 rows come out even; 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* to even them out.
 
 ### Example prompts
+* "Read `~/designs/billing-v2.md` and fan the action items out to workers." (uses the `iterm-fanout` skill)
+* "How are the billing-v2 workers doing?" (uses `iterm-project-status`)
 * "Open a 2x2 iTerm grid. Start the dev server in the top-left, run the tests in watch mode top-right, and tail the logs along the bottom."
 * "List my iTerm sessions and tell me which one is running `vim`."
 * "Close the panes you opened."
@@ -88,6 +105,27 @@ claude mcp add iterm-mcp --scope user -- node /absolute/path/to/iterm-mcp/build/
 * `--scope user` makes the server available in every project. `--scope project` writes it into a `.mcp.json` file you can commit and share.
 * Check that it is connected with `claude mcp list`, or `/mcp` inside a session.
 * To remove it: `claude mcp remove iterm-mcp --scope user`.
+
+### Skills
+
+The `skills/` folder has Claude Code skills that use these tools:
+
+| Skill | What it does |
+| --- | --- |
+| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, opens a pane grid, and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
+| `iterm-spawn` | Opens one new tab or window with a Claude session (or a shell) for a single task. |
+| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. |
+| `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Only runs when you invoke `/iterm-project-teardown`. |
+
+Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current:
+
+```bash
+yarn install-skills
+```
+
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
+
+Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 
 ### Claude Desktop
 

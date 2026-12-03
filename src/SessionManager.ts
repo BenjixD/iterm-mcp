@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { escapeAppleScriptLiteral, validateSessionId } from './ItermScript.js';
+import { escapeAppleScriptLiteral, validateSessionId, withSession } from './ItermScript.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -218,5 +218,10 @@ end tell`;
   error "iTerm session not found: ${id}"
 end tell`;
     await this.run(script);
+  }
+
+  /** Sets the name shown in a pane's title bar / tab. */
+  async setSessionName(sessionId: string, name: string): Promise<void> {
+    await this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(name)}"`));
   }
 }
