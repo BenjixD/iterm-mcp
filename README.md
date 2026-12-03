@@ -37,7 +37,7 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
 | `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. About a second later it flags panes where the message may still be sitting unsent (`possiblyUnsent`). |
 | `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
-| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines and whether it settled. |
+| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40), `returnOnApproval?` (default true), `waitThroughApprovals?` (default false) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines, whether it settled, and `looksScrolled` if the pane shows Claude Code's "Jump to bottom" hint. It recognises Claude Code permission and trust prompts: by default it returns as soon as one pane is waiting on one (`needsApproval`, with the prompt's text). With `waitThroughApprovals` it keeps watching until the prompt has been answered and the pane settles. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
 
@@ -51,7 +51,7 @@ The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which 
 | Tool | Parameters | What it does |
 | --- | --- | --- |
 | `create_session` | `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | Splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
-| `list_sessions` | none | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. |
+| `list_sessions` | `projectId?` | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. Panes in a project also show `projectId` and `label`, and the server's own pane is marked `isSelf`. `projectId` lists only that project's panes. |
 | `close_session` | `sessionId` | Closes one pane. |
 | `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
 | `close_sessions` | `sessionIds` | Closes several panes at once. |
@@ -68,14 +68,21 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 ### Projects and agents
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `create_project` | `name`, `description?`, `designDoc?` | Creates a project: a named group of sessions. Returns its `id`. |
+| `create_project` | `name`, `description?`, `designDoc?`, `context?` | Creates a project: a named group of sessions. Returns its `id`. The pane it's called from is recorded as the orchestrator. |
+| `set_project_context` | `projectId`, `context` | Replaces the general context in the project's team file. |
 | `list_projects` | none | Lists projects and their session counts. |
 | `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
-| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
+| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `role?`, `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
 | `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. Labels must be unique within a project. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `role?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{role}}`, `{{teamFile}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Agents in a project start with `--add-dir` for the project folder, so they can read the team file without a permission prompt. Labels must be unique within a project. |
 | `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
+
+#### Team file and sender markers
+
+Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member with their role, repo and pane, and the rules for who is talking. The server rewrites it whenever the project changes.
+
+When `send_to_sessions` or `write_to_terminal` types into an agent in a project, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]`. Each Claude session runs its own copy of the server, which knows its own pane, so the sender comes from the project registry, not from the model. Text you type yourself has no marker, so agents can tell the orchestrator, other agents and you apart. Shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
 
@@ -137,6 +144,23 @@ yarn install-skills
 
 The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_session(s)` still ask for permission, unless you allow them in your Claude Code settings.
 
+To keep the orchestrator from stopping for its own permission prompts during a long run, allow the tools it uses in a loop. For example, in `~/.claude/settings.json`:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__iterm-mcp__wait_for_sessions",
+      "mcp__iterm-mcp__read_terminal_output",
+      "mcp__iterm-mcp__get_project",
+      "mcp__iterm-mcp__send_to_sessions"
+    ]
+  }
+}
+```
+
+Allowing `send_to_sessions` lets the orchestrator type into worker panes without asking. Leave `close_session(s)` and `send_keys` on ask.
+
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 
 ### Claude Desktop
@@ -188,6 +212,17 @@ Run the unit tests:
 ```bash
 yarn test
 ```
+
+Run the end-to-end evals (on a Mac, from an iTerm2 pane). A headless
+orchestrator plays a multi-agent guessing game in real panes, and a grader
+scores the run. See [evals/README.md](evals/README.md).
+```bash
+evals/run.sh --players 3
+```
+
+Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
+started with `launch_agent(s)` inherit `ITERM_MCP_TRACE` and `ITERM_MCP_HOME`
+from the server that launched them.
 
 ### Debugging
 

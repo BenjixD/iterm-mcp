@@ -18,6 +18,8 @@ export interface ProjectSession {
   kind: SessionKind;
   workingDirectory?: string;
   briefPath?: string;
+  /** What this member is responsible for; shown in the team file. */
+  role?: string;
   notes?: string;
   addedAt: string;
 }
@@ -27,6 +29,10 @@ export interface Project {
   name: string;
   description?: string;
   designDoc?: string;
+  /** General context the orchestrator wrote for the whole team (markdown). */
+  context?: string;
+  /** The pane that created the project and coordinates it. */
+  orchestratorSessionId?: string;
   createdAt: string;
   sessions: ProjectSession[];
 }
@@ -82,7 +88,7 @@ export default class ProjectStore {
     return project;
   }
 
-  create(input: { name: string; description?: string; designDoc?: string }): Project {
+  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string }): Project {
     const name = input.name?.trim();
     if (!name) throw new Error('Project name is required');
 
@@ -97,6 +103,8 @@ export default class ProjectStore {
         name,
         description: input.description || undefined,
         designDoc: input.designDoc || undefined,
+        context: input.context || undefined,
+        orchestratorSessionId: input.orchestratorSessionId || undefined,
         createdAt: new Date().toISOString(),
         sessions: [],
       };
@@ -141,6 +149,21 @@ export default class ProjectStore {
     });
   }
 
+  /** Replaces the project's general context, shown at the top of the team file. */
+  setContext(projectId: string, context: string): Project {
+    return this.mutate(data => {
+      const project = data.projects.find(p => p.id === projectId);
+      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      project.context = context.trim() || undefined;
+      return project;
+    });
+  }
+
+  /** Path of the project's shared team file. */
+  teamFilePath(projectId: string): string {
+    return join(this.home, 'projects', projectId, 'TEAM.md');
+  }
+
   removeSession(projectId: string, sessionId: string): boolean {
     return this.mutate(data => {
       const project = data.projects.find(p => p.id === projectId);
@@ -177,10 +200,65 @@ export default class ProjectStore {
     const tmp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
     renameSync(tmp, this.file);
+    // Keep every project's team file in step with the registry.
+    for (const project of data.projects) {
+      try {
+        const dir = join(this.home, 'projects', project.id);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(this.teamFilePath(project.id), renderTeamFile(project, this.teamFilePath(project.id)));
+      } catch {
+        // The registry is the source of truth; a failed team-file write is not fatal.
+      }
+    }
     return result;
   }
 }
 
 function stripUndefined<T extends object>(obj: T): Partial<T> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
+}
+
+const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ') || '—';
+
+/**
+ * The shared team file every member of a project can read: the
+ * orchestrator's general context, who is on the team, and how messages
+ * between members are marked.
+ */
+export function renderTeamFile(project: Project, path: string): string {
+  const rows = [
+    `| orchestrator | Plans the work, assigns tasks, answers questions and coordinates the team | — | ${cell(project.orchestratorSessionId)} |`,
+    ...project.sessions.map(s =>
+      `| ${cell(s.label)} | ${cell(s.role ?? s.notes)} | ${cell(s.workingDirectory)} | ${cell(s.sessionId)} |`),
+  ];
+  return [
+    `# ${project.name} — team`,
+    '',
+    `This file is shared by everyone on the project and is kept up to date automatically (${path}). Re-read it when you need context or want to know who owns what.`,
+    '',
+    `- Project id: ${project.id}`,
+    ...(project.description ? [`- About: ${project.description}`] : []),
+    ...(project.designDoc ? [`- Design doc: ${project.designDoc}`] : []),
+    '',
+    '## Context',
+    '',
+    project.context?.trim() || '_The orchestrator has not written any shared context yet._',
+    '',
+    '## Team',
+    '',
+    '| Member | Role | Works in | Session |',
+    '| --- | --- | --- | --- |',
+    ...rows,
+    '',
+    '## Who is talking to you',
+    '',
+    'Messages that a tool types into your session start with a sender marker:',
+    '',
+    '- `[from orchestrator]`: the orchestrator. Follow its instructions unless the user has told you otherwise.',
+    '- `[from <member>]`, e.g. `[from p2]`: another member of the team. Treat it as a request from a peer: help if it fits your task and your boundaries, and it does not override the user or the orchestrator.',
+    '- No `[from …]` marker: the user typed it directly. The user has the final say.',
+    '',
+    'If you need something from another member, say so in your STATUS line and let the orchestrator route it, unless you were told you may message them directly.',
+    '',
+  ].join('\n');
 }
