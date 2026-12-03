@@ -13,6 +13,7 @@ import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "./ItermScript.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { looksScrolled } from "./SessionIO.js";
 
 const projectIdProperty = {
@@ -53,9 +54,10 @@ async function describeProject(project: Project, outputLines = 0) {
 const launchAgentProperties = {
             sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
             workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
-            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session. May contain {{label}}, {{sessionId}}, {{projectId}}, {{projectName}} and {{workingDirectory}}, filled in for each agent." },
+            prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session. May contain {{label}}, {{role}}, {{teamFile}}, {{sessionId}}, {{projectId}}, {{projectName}} and {{workingDirectory}}, filled in for each agent." },
             promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief. Use it to give several agents the same brief. If it contains {{label}} or the other placeholders, each agent gets its own filled-in copy (so a shared brief can tell each agent who it is); otherwise the file is used as is." },
             label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
+            role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
             command: { type: "string", description: "Agent command. Defaults to $ITERM_MCP_AGENT_COMMAND or 'claude'." }
@@ -104,6 +106,7 @@ const toLaunchOptions = (a: any) => ({
   prompt: optionalString(a?.prompt),
   promptFile: optionalString(a?.promptFile),
   label: optionalString(a?.label),
+  role: optionalString(a?.role),
   projectId: optionalString(a?.projectId),
   extraArgs: optionalString(a?.extraArgs),
   command: optionalString(a?.command),
@@ -212,7 +215,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "send_to_sessions",
-        description: "Types a message into several iTerm sessions at once and presses Return in each (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. About a second later it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
+        description: "Types a message into several iTerm sessions at once and presses Return in each. Messages to agents registered in a project start with a sender marker the server adds, e.g. \"[from orchestrator]\" (worked out from which pane you are, not chosen by you); text typed by the user has no marker. It presses Return (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. About a second later it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
         inputSchema: {
           type: "object",
           properties: {
@@ -307,15 +310,28 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_project",
-        description: "Creates a project: a named group of iTerm sessions (agents and shells) working toward one goal, possibly across several repos. Projects are saved on disk and survive restarts.",
+        description: "Creates a project: a named group of iTerm sessions (agents and shells) working toward one goal, possibly across several repos. Projects are saved on disk and survive restarts. The pane you call it from is recorded as the project's orchestrator. Each project has a shared team file (TEAM.md) with the general context and the team roster, kept up to date automatically; pass its path to agents with {{teamFile}} in their brief.",
         inputSchema: {
           type: "object",
           properties: {
             name: { type: "string", description: "Human-readable project name. The id is derived from it." },
             description: { type: "string", description: "What the project is for." },
-            designDoc: { type: "string", description: "Absolute path to the design doc / plan the project's tasks come from." }
+            designDoc: { type: "string", description: "Absolute path to the design doc / plan the project's tasks come from." },
+            context: { type: "string", description: "General context for the whole team (markdown): goal, key decisions, conventions, shared contracts. Written to the project's team file; can be replaced later with set_project_context." }
           },
           required: ["name"]
+        }
+      },
+      {
+        name: "set_project_context",
+        description: "Replaces the general context in a project's shared team file (TEAM.md): the goal, key decisions, conventions and shared contracts every member should know. The team roster and message rules in that file are kept up to date automatically. Tell running agents to re-read the file after a significant change.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: projectIdProperty,
+            context: { type: "string", description: "The context, as markdown. An empty string clears it." }
+          },
+          required: ["projectId", "context"]
         }
       },
       {
@@ -345,6 +361,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             sessionId: { type: "string", description: "The iTerm session id." },
             label: { type: "string", description: "Short task name for the pane, e.g. 'api-auth' or 'logs'." },
             kind: { type: "string", enum: ["agent", "shell"], description: "Default 'shell'." },
+            role: { type: "string", description: "One line on what this session is for. Listed in the team file." },
             workingDirectory: { type: "string", description: "Repo or directory the session works in (recorded only; does not cd)." },
             notes: { type: "string", description: "Free-form notes, e.g. the action item this session owns." }
           },
@@ -394,8 +411,12 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
-      const command = String(request.params.arguments?.command);
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);
+      // Text for an agent in a project gets the same sender marker as send_to_sessions.
+      const command = markMessage(
+        String(request.params.arguments?.command),
+        sessionId ? senderMarkFor(sessionId) : null
+      );
       const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
       const beforeCommandBufferLines = beforeCommandBuffer.split("\n").length;
       
@@ -494,8 +515,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     case "send_to_sessions": {
       const args = request.params.arguments ?? {};
       const messages = Array.isArray(args.messages) ? args.messages : [];
+      const store = new ProjectStore();
+      const marks = new Map<string, string>();
       const results = await new SessionIO().send(
-        messages.map((m: any) => ({ sessionId: String(m?.sessionId ?? ""), text: String(m?.text ?? "") })),
+        messages.map((m: any) => {
+          const sessionId = String(m?.sessionId ?? "");
+          const mark = senderMarkFor(sessionId, store);
+          if (mark) marks.set(sessionId, mark.sender);
+          return { sessionId, text: markMessage(String(m?.text ?? ""), mark) };
+        }),
         { collapseNewlines: args.collapseNewlines !== false }
       );
       const sent = results.filter(r => r.ok).length;
@@ -503,7 +531,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const warning = unsent.length
         ? ` Warning: in ${unsent.join(", ")} the message still shows at the bottom of the pane, so it may be sitting unsent in the prompt. Read those panes; if the text is in the input box, send_keys ["Enter"] there.`
         : "";
-      return text(`Sent to ${sent} of ${results.length} session(s). They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results, null, 2)}`);
+      const markedAs = [...new Set(marks.values())];
+      const markNote = markedAs.length ? ` Messages to agents were marked "[from ${markedAs.join(", ")}]" so they know who sent them.` : "";
+      return text(`Sent to ${sent} of ${results.length} session(s).${markNote} They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results, null, 2)}`);
     }
     case "send_keys": {
       const args = request.params.arguments ?? {};
@@ -563,8 +593,16 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         name: String(args.name ?? ""),
         description: optionalString(args.description),
         designDoc: optionalString(args.designDoc),
+        context: optionalString(args.context),
+        orchestratorSessionId: ownSessionId(),
       });
-      return text(`Created project "${project.name}" with id ${project.id}.\n${JSON.stringify(project, null, 2)}`);
+      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.\n${JSON.stringify(project, null, 2)}`);
+    }
+    case "set_project_context": {
+      const args = request.params.arguments ?? {};
+      const store = new ProjectStore();
+      const project = store.setContext(String(args.projectId ?? ""), String(args.context ?? ""));
+      return text(`Updated the context for project ${project.id}. Team file: ${store.teamFilePath(project.id)}.`);
     }
     case "list_projects": {
       const projects = new ProjectStore().list().map(p => ({
@@ -581,7 +619,8 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const args = request.params.arguments ?? {};
       const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
       const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
-      return text(JSON.stringify(await describeProject(project, outputLines), null, 2));
+      const described = await describeProject(project, outputLines);
+      return text(JSON.stringify({ ...described, teamFile: new ProjectStore().teamFilePath(project.id) }, null, 2));
     }
     case "add_session_to_project": {
       const args = request.params.arguments ?? {};
@@ -598,6 +637,7 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         label: String(args.label ?? ""),
         kind: kind as "agent" | "shell" | undefined,
         workingDirectory: optionalString(args.workingDirectory),
+        role: optionalString(args.role),
         notes: optionalString(args.notes),
       });
       try {

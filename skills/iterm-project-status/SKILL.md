@@ -69,6 +69,9 @@ workers. Repeat:
      watching. Otherwise ask the user; that's a real reason to stop.
    - **`STATUS: blocked`**: if another worker's output unblocks it, tell it.
      Otherwise report it to the user.
+   - **A decision that changes the plan for everyone**: update the shared
+     context with `set_project_context`, then tell the affected workers to
+     re-read the team file.
    - **Idle with no status line**: send it one nudge, "Continue with your
      task, and end with a STATUS line." Report it if it's still idle after
      that.
@@ -101,6 +104,12 @@ same for one worker or many, and many run **in parallel**:
 
 Don't use `write_to_terminal` for a Claude worker: it waits for the full
 reply before returning, so messaging several workers that way is sequential.
+
+The server puts `[from orchestrator]` in front of each message you send to a
+worker (or `[from <your label>]` if you are a worker yourself), so workers can
+tell your messages from the user's, which carry no marker. Don't type the
+marker yourself. Workers may also message each other the same way; their
+messages are marked with their label.
 
 To tell replies apart from older output, tag each round of questions: start
 every message with a short tag such as `[q3]`, and ask the worker to begin its

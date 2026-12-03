@@ -27,6 +27,8 @@ export interface LaunchAgentOptions {
   promptFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
   label?: string;
+  /** What this agent is responsible for; listed in the project's team file. */
+  role?: string;
   projectId?: string;
   /** Extra CLI flags, e.g. "--permission-mode acceptEdits". */
   extraArgs?: string;
@@ -45,11 +47,11 @@ export interface LaunchAgentResult {
   projectSession?: ProjectSession;
 }
 
-export const BRIEF_PLACEHOLDERS = ['label', 'sessionId', 'projectId', 'projectName', 'workingDirectory'] as const;
+export const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
 
 /**
- * Fills {{label}}, {{sessionId}}, {{projectId}}, {{projectName}} and
- * {{workingDirectory}} in a brief. Unknown {{names}} are an error, so a typo
+ * Fills {{label}}, {{role}}, {{sessionId}}, {{projectId}}, {{projectName}},
+ * {{workingDirectory}} and {{teamFile}} in a brief. Unknown {{names}} are an error, so a typo
  * isn't passed to the agent as literal text. Returns null if the brief has
  * no placeholders.
  */
@@ -90,10 +92,13 @@ export default class AgentLauncher {
     this.run = runner || defaultRunner;
   }
 
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string): string {
+  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string): string {
     const parts = [command];
     // Claude Code's --name sets the title shown in /resume and the terminal.
     if (sessionName && command === 'claude') parts.push(`--name ${shellQuote(sessionName)}`);
+    // --add-dir lets the agent read the project folder (team file, briefs)
+    // without a permission prompt, though it is outside its repo.
+    if (addDir && command === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
     if (extraArgs && extraArgs.trim()) parts.push(extraArgs.trim());
     if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
     return `cd ${shellQuote(workingDirectory)} && ${parts.join(' ')}`;
@@ -177,8 +182,10 @@ export default class AgentLauncher {
     if (template !== undefined) {
       const rendered = renderBrief(template, {
         label,
+        role: options.role?.trim() ?? '',
         sessionId: options.sessionId,
         projectId: project?.id ?? '',
+        teamFile: project ? this.store.teamFilePath(project.id) : '',
         projectName: project?.name ?? '',
         workingDirectory,
       });
@@ -198,7 +205,10 @@ export default class AgentLauncher {
     }
 
     const paneName = project ? `${project.name} · ${label}` : label;
-    const commandLine = this.buildCommandLine(workingDirectory, command, options.extraArgs, briefPath, paneName);
+    const commandLine = this.buildCommandLine(
+      workingDirectory, command, options.extraArgs, briefPath, paneName,
+      project ? this.store.projectDir(project.id) : undefined
+    );
 
     // Name the pane, then type the command. No waiting: the agent is interactive.
     await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
@@ -212,6 +222,7 @@ export default class AgentLauncher {
         kind: 'agent',
         workingDirectory,
         briefPath,
+        role: options.role?.trim() || undefined,
       });
     }
 

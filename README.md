@@ -68,14 +68,21 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 ### Projects and agents
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `create_project` | `name`, `description?`, `designDoc?` | Creates a project: a named group of sessions. Returns its `id`. |
+| `create_project` | `name`, `description?`, `designDoc?`, `context?` | Creates a project: a named group of sessions. Returns its `id`. The pane it's called from is recorded as the orchestrator. |
+| `set_project_context` | `projectId`, `context` | Replaces the general context in the project's team file. |
 | `list_projects` | none | Lists projects and their session counts. |
 | `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
-| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
+| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `role?`, `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
 | `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Labels must be unique within a project. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `role?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{role}}`, `{{teamFile}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Agents in a project start with `--add-dir` for the project folder, so they can read the team file without a permission prompt. Labels must be unique within a project. |
 | `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
+
+#### Team file and sender markers
+
+Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member with their role, repo and pane, and the rules for who is talking. The server rewrites it whenever the project changes.
+
+When `send_to_sessions` or `write_to_terminal` types into an agent in a project, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]`. Each Claude session runs its own copy of the server, which knows its own pane, so the sender comes from the project registry, not from the model. Text you type yourself has no marker, so agents can tell the orchestrator, other agents and you apart. Shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
 
