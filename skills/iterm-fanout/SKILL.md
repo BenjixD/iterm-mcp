@@ -172,8 +172,9 @@ Full design doc, for reference: <absolute path>
 ## Boundaries
 - Work only in <repo path> <and these directories>.
 - Don't edit areas other members own (see the roster in the team file). If you
-  need something from another member, say so in your STATUS line and the
-  orchestrator will route it.
+  need something from another member, or you're blocked, or the user asks
+  for a change that could affect the whole project, send the orchestrator a
+  request as described in the team file ("Making requests to the orchestrator").
 
 ## How to work
 - Start by reading the code you'll change and posting a short plan.

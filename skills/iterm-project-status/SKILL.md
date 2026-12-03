@@ -72,6 +72,10 @@ workers. Repeat:
    - **A decision that changes the plan for everyone**: update the shared
      context with `set_project_context`, then tell the affected workers to
      re-read the team file.
+   - **`[from <label>] REQUEST: …` typed into your pane**: a worker is asking
+     you for something. Answer with `send_to_sessions` if the plan or user
+     instructions settle it; if it is a project-wide change, check with the
+     user first, then update the context with `set_project_context`.
    - **Idle with no status line**: send it one nudge, "Continue with your
      task, and end with a STATUS line." Report it if it's still idle after
      that.

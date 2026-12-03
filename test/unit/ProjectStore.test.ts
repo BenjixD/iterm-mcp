@@ -3,7 +3,7 @@ import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globa
 import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore, { slugify } from '../../src/ProjectStore.js';
+import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
@@ -331,5 +331,24 @@ describe('sender marks', () => {
     expect(markMessage('[from orchestrator] do this', fromP1)).toBe('[from p1] [from orchestrator] do this');
     expect(markMessage('', fromP1)).toBe('');
     expect(markMessage('ls -la', null)).toBe('ls -la');
+  });
+});
+
+describe('team file requests to the orchestrator', () => {
+  const base = { id: 'p', name: 'P', sessions: [], createdAt: '', updatedAt: '' } as any;
+
+  test('tells workers when and how to message the orchestrator', () => {
+    const text = renderTeamFile({ ...base, orchestratorSessionId: 'ORCH-1' }, '/t/TEAM.md');
+    expect(text).toContain('## Making requests to the orchestrator');
+    expect(text).toContain('session id `ORCH-1`');
+    expect(text).toContain('you are blocked');
+    expect(text).toContain('affect the whole project');
+    expect(text).toContain('REQUEST: <what you need');
+  });
+
+  test('falls back to the STATUS line without an orchestrator', () => {
+    const text = renderTeamFile(base, '/t/TEAM.md');
+    expect(text).toContain('no orchestrator session');
+    expect(text).not.toContain('send_to_sessions');
   });
 });
