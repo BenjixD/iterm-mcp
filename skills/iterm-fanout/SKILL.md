@@ -1,0 +1,148 @@
+---
+name: iterm-fanout
+description: Turn a design doc or plan with several action items into parallel Claude Code workers, each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
+argument-hint: "[path to design doc] [max workers]"
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__add_session_to_project
+---
+
+# Fan out a plan into parallel iTerm workers
+
+You are the **orchestrator**. You turn a plan into a small team of Claude Code
+workers, each running in its own iTerm pane, grouped into one project. The user
+will watch and steer the workers directly, so your job is a clean start: the
+right split, a good brief for each worker, and a clear map of who is where.
+
+This skill uses the `iterm-mcp` MCP server tools: `create_project`,
+`create_session`, `launch_agent`, `get_project`, `read_terminal_output`,
+`add_session_to_project`, `close_session`.
+
+## 1. Gather the plan
+
+- Find the source: a design doc path from `$ARGUMENTS`, a doc you just wrote in
+  this conversation, or ask the user. Read it fully.
+- For every action item, note: the repo (absolute path) it touches, what "done"
+  means, what it depends on, and which files or interfaces it shares with other
+  items.
+- If a repo path is unknown, ask. Don't guess paths.
+
+## 2. Decide the workers
+
+Workers are fewer than action items. Group items so each worker can run without
+waiting on another:
+
+- **Merge** items that depend on each other in sequence, or that edit the same
+  files or module, into one worker. The worker does them in order.
+- **Keep separate** items in different repos, or in clearly separate parts of a
+  repo, that only share a contract you can write down (an API shape, a schema,
+  a function signature).
+- **Defer** items that cannot start until another worker finishes. List them as
+  follow-ups rather than launching an idle worker.
+- **Cap concurrency.** Default to at most **6** workers unless the user gave a
+  number (second argument in `$ARGUMENTS`). The user has to be able to follow
+  them all. The hard limit is 12 panes per window (3 rows x 4 columns).
+
+Pick the grid for the worker count `W`:
+
+| W | grid (rows x columns) |
+| --- | --- |
+| 1 | 1x1 |
+| 2 | 1x2 |
+| 3 | 1x3 |
+| 4 | 2x2 |
+| 5-6 | 2x3 |
+| 7-8 | 2x4 |
+| 9 | 3x3 |
+| 10-12 | 3x4 |
+
+If the user wants a spare pane (logs, a dev server, their own shell), count it
+in `W`. Over 12, use a second window.
+
+## 3. Confirm with the user
+
+Before opening anything, show a short table and wait for a yes:
+
+| Pane | Label | Repo | Action items | Depends on / shares |
+| --- | --- | --- | --- | --- |
+
+Also list deferred items, the grid, and the permission mode the workers will
+start in (default: the user's normal mode; never `bypassPermissions` or
+`--dangerously-skip-permissions` unless the user explicitly asks for it).
+Adjust if they push back.
+
+## 4. Create the project and the panes
+
+1. `create_project` with a clear `name`, a one-line `description`, and
+   `designDoc` set to the doc's absolute path.
+2. `create_session` with `location: "window"` and the chosen `rows`/`columns`.
+   Keep the returned session ids. Assign panes to workers in row-major order.
+3. For each worker, call `launch_agent` with:
+   - `sessionId`: its pane
+   - `workingDirectory`: the repo root
+   - `label`: short kebab-case name, e.g. `api-auth`
+   - `projectId`: the project id
+   - `prompt`: the brief (template below)
+   - `extraArgs`: only if the user picked a permission mode, e.g.
+     `--permission-mode plan`
+4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label. If a
+   pane is unused, `close_session` it.
+
+## 5. Write each brief
+
+Each brief is the worker's whole starting context. It cannot see this
+conversation. Include the relevant parts of the design doc inline; the doc path
+is only for reference. Use this shape:
+
+```markdown
+# <Project name> — <worker label>
+
+You are one of <W> Claude Code workers on this project, each in its own iTerm
+pane. The user is watching and may type to you at any time; their instructions
+take priority over this brief.
+
+## Goal of the project
+<2-4 sentences>
+
+## Your task
+<the action item(s) this worker owns, in order, each with what "done" means>
+
+## Context you need
+<the relevant design doc excerpts: decisions, interfaces, data shapes, constraints>
+Full design doc, for reference: <absolute path>
+
+## Boundaries
+- Work only in <repo path> <and these directories>.
+- Other workers own: <label: what they own, repo> (one line each). Don't edit
+  their areas. If you need something from them, say so in your status.
+- Shared contracts you must keep to: <API / schema / signatures>.
+
+## How to work
+- Start by reading the code you'll change and posting a short plan.
+- Work on a branch named <project-id>/<label>. Commit in small steps. Don't push
+  or open a PR unless the user asks.
+- Run the repo's tests for what you change.
+
+## Reporting
+When you finish, get blocked, or need a decision, end your message with one line:
+STATUS: done | blocked | needs-input — <one sentence>
+```
+
+## 6. Check they started
+
+Wait a few seconds, then call `get_project` with `outputLines: 15`. For each
+pane, report whether the worker is running, or stopped at a prompt that needs
+the user (for example "Do you trust the files in this folder?" or a permission
+request). Don't answer trust or permission prompts on the user's behalf.
+
+## 7. Hand over
+
+Give the user:
+
+- The project id and window.
+- A table of pane position (row, column), label, repo, task, and session id.
+- Deferred items and which worker they wait on.
+- How to check in later: "ask me for the status of project `<id>`" (the
+  `iterm-project-status` skill), and how to close it (`iterm-project-teardown`).
+
+Then stop. Don't poll the workers in a loop; the user drives from here. When
+you later find a worker has finished, you may offer to close its pane (see
+`iterm-project-status`), but only close it once the user says yes.

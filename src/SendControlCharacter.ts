@@ -1,6 +1,8 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { withSession } from './ItermScript.js';
+
 const execPromise = promisify(exec);
 
 class SendControlCharacter {
@@ -9,7 +11,7 @@ class SendControlCharacter {
     await execPromise(command);
   }
 
-  async send(letter: string): Promise<void> {
+  async send(letter: string, sessionId?: string): Promise<void> {
     let controlCode: number;
     
     // Handle special cases for telnet escape sequences
@@ -34,16 +36,7 @@ class SendControlCharacter {
     }
 
     // AppleScript to send the control character
-    const ascript = `
-      tell application "iTerm2"
-        tell front window
-          tell current session of current tab
-            -- Send the control character
-            write text (ASCII character ${controlCode})
-          end tell
-        end tell
-      end tell
-    `;
+    const ascript = withSession(sessionId, `write text (ASCII character ${controlCode})`);
 
     try {
       await this.executeCommand(`osascript -e '${ascript}'`);

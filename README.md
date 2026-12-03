@@ -1,17 +1,23 @@
-# iterm-mcp 
-A Model Context Protocol server that provides access to your iTerm session.
+# iterm-mcp
+A Model Context Protocol server that gives the model access to your iTerm sessions: it can run commands, read output, and open new windows, tabs and split-pane grids.
+
+> **This is a fork.** It adds window, tab and pane management (`create_session`, `list_sessions`, `close_session`) and per-pane targeting to the original [iterm-mcp](https://github.com/ferrislucas/iterm-mcp). The npm package and Smithery listing install the original, so build this fork from source to get these features (see [Installation](#installation)).
 
 ![Main Image](.github/images/demo.gif)
 
 ### Features
 
-**Efficient Token Use:** iterm-mcp gives the model the ability to inspect only the output that the model is interested in. The model typically only wants to see the last few lines of output even for long running commands. 
+**Efficient Token Use:** iterm-mcp gives the model the ability to inspect only the output that the model is interested in. The model typically only wants to see the last few lines of output even for long running commands.
 
 **Natural Integration:** You share iTerm with the model. You can ask questions about what's on the screen, or delegate a task to the model and watch as it performs each step.
 
 **Full Terminal Control and REPL support:** The model can start and interact with REPL's as well as send control characters like ctrl-c, ctrl-z, etc.
 
-**Easy on the Dependencies:** iterm-mcp is built with minimal dependencies and is runnable via npx. It's designed to be easy to add to Claude Desktop and other MCP clients. It should just work.
+**Multiple Sessions and Split Panes:** The model can open a new window or tab, split it into a grid of up to 3 rows x 4 columns, and run commands in, read from, or close any pane by its session id.
+
+**Projects and Agent Fan-out:** Sessions can be grouped into projects, and the model can start new Claude Code agents in any pane with a starting brief. Bundled skills turn a design doc into a team of parallel workers you drive alongside the orchestrator (see [Skills](#skills)).
+
+**Easy on the Dependencies:** iterm-mcp is built with minimal dependencies. It's designed to be easy to add to Claude Code, Claude Desktop and other MCP clients.
 
 
 ## Safety Considerations
@@ -19,43 +25,130 @@ A Model Context Protocol server that provides access to your iTerm session.
 * The user is responsible for using the tool safely.
 * No built-in restrictions: iterm-mcp makes no attempt to evaluate the safety of commands that are executed.
 * Models can behave in unexpected ways. The user is expected to monitor activity and abort when appropriate.
-* For multi-step tasks, you may need to interrupt the model if it goes off track. Start with smaller, focused tasks until you're familiar with how the model behaves. 
+* For multi-step tasks, you may need to interrupt the model if it goes off track. Start with smaller, focused tasks until you're familiar with how the model behaves.
 
-### Tools
-- `write_to_terminal` - Writes to the active iTerm terminal, often used to run a command. Returns the number of lines of output produced by the command.
-- `read_terminal_output` - Reads the requested number of lines from the active iTerm terminal.
-- `send_control_character` - Sends a control character to the active iTerm terminal.
+## Tools
 
-### Requirements
+### Terminal I/O
+| Tool | Parameters | What it does |
+| --- | --- | --- |
+| `write_to_terminal` | `command`, `sessionId?` | Writes text to a session, usually to run a command. Returns the number of lines of output the command produced. |
+| `read_terminal_output` | `linesOfOutput`, `sessionId?` | Reads the last N lines from a session. |
+| `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
 
-* iTerm2 must be running
+If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
+
+### Session management
+| Tool | Parameters | What it does |
+| --- | --- | --- |
+| `create_session` | `location?` (`"window"` or `"tab"`, default `"window"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?` | Opens a new window, or a tab in the current window, and splits it into a `rows` x `columns` grid. Returns each pane's `row`, `column` and `sessionId`, and leaves the top-left pane active. |
+| `list_sessions` | none | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. |
+| `close_session` | `sessionId` | Closes one pane. |
+
+Example `create_session` result for `rows: 1, columns: 2`:
+
+```json
+[
+  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-..." },
+  { "row": 0, "column": 1, "sessionId": "0B7D93C5-..." }
+]
+```
+
+### Projects and agents
+| Tool | Parameters | What it does |
+| --- | --- | --- |
+| `create_project` | `name`, `description?`, `designDoc?` | Creates a project: a named group of sessions. Returns its `id`. |
+| `list_projects` | none | Lists projects and their session counts. |
+| `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project, whether its pane is still open, and optionally its last N lines of output. |
+| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
+| `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
+| `delete_project` | `projectId`, `closeSessions?` | Deletes the project. Also closes its open panes if `closeSessions` is `true`. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. |
+
+Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
+
+> **Pane sizes:** iTerm halves a pane on every split. Grids with 1, 2 or 4 columns and 1 or 2 rows come out even; 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* to even them out.
+
+### Example prompts
+* "Read `~/designs/billing-v2.md` and fan the action items out to workers." (uses the `iterm-fanout` skill)
+* "How are the billing-v2 workers doing?" (uses `iterm-project-status`)
+* "Open a 2x2 iTerm grid. Start the dev server in the top-left, run the tests in watch mode top-right, and tail the logs along the bottom."
+* "List my iTerm sessions and tell me which one is running `vim`."
+* "Close the panes you opened."
+
+## Requirements
+
+* macOS with iTerm2 running
 * Node version 18 or greater
+* The first time the server drives iTerm, macOS asks whether the app running your MCP client (your terminal, or Claude Desktop) may control iTerm. Allow it. To change it later, go to System Settings → Privacy & Security → Automation.
 
 
 ## Installation
 
-To use with Claude Desktop, add the server config:
+Build the fork:
 
-On macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-On Windows: `%APPDATA%/Claude/claude_desktop_config.json`
+```bash
+git clone https://github.com/BenjixD/iterm-mcp.git
+cd iterm-mcp
+yarn install
+yarn run build
+```
+
+This produces `build/index.js`. The steps below need its absolute path. Run `yarn run build` again after any change to the source, then restart your MCP client.
+
+### Claude Code
+
+```bash
+claude mcp add iterm-mcp --scope user -- node /absolute/path/to/iterm-mcp/build/index.js
+```
+
+* `--scope user` makes the server available in every project. `--scope project` writes it into a `.mcp.json` file you can commit and share.
+* Check that it is connected with `claude mcp list`, or `/mcp` inside a session.
+* To remove it: `claude mcp remove iterm-mcp --scope user`.
+
+### Skills
+
+The `skills/` folder has Claude Code skills that use these tools:
+
+| Skill | What it does |
+| --- | --- |
+| `iterm-fanout` | Reads a design doc, groups its action items into at most 6 parallel workers (or the number you give), shows you the plan, then creates a project, opens a pane grid, and launches a Claude worker in each pane with a standalone brief. Workers end their turns with a `STATUS: done / blocked / needs-input` line. |
+| `iterm-spawn` | Opens one new tab or window with a Claude session (or a shell) for a single task. |
+| `iterm-project-status` | Reads every pane in a project and reports which workers are working, done, blocked, or waiting on you. Can pass a one-line message to a worker when you ask. When a worker reports done, it checks the repo for uncommitted or unpushed work and asks whether to close that worker's pane; it closes only the ones you approve. |
+| `iterm-project-teardown` | Checks for busy workers and uncommitted or unpushed work, asks you, then closes panes and deletes the project. Claude may start it when every worker is done, but it never closes anything without your yes. |
+
+Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current:
+
+```bash
+yarn install-skills
+```
+
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and bookkeeping tools. `create_session`, `launch_agent`, `write_to_terminal` and `close_session` still ask for permission, unless you allow them in your Claude Code settings.
+
+Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
+
+### Claude Desktop
+
+Add the server to `~/Library/Application Support/Claude/claude_desktop_config.json`, then restart Claude Desktop:
 
 ```json
 {
   "mcpServers": {
     "iterm-mcp": {
-      "command": "npx",
-      "args": [
-        "-y",
-        "iterm-mcp"
-      ]
+      "command": "node",
+      "args": ["/absolute/path/to/iterm-mcp/build/index.js"]
     }
   }
 }
 ```
 
-### Installing via Smithery
+### Original package (without the fork's features)
 
-To install iTerm for Claude Desktop automatically via [Smithery](https://smithery.ai/server/iterm-mcp):
+The original server is on npm and can be run with `npx -y iterm-mcp`. It does not have the session management tools or `sessionId` support.
+
+#### Installing via Smithery
+
+To install the original package for Claude Desktop automatically via [Smithery](https://smithery.ai/server/iterm-mcp):
 
 ```bash
 npx -y @smithery/cli install iterm-mcp --client claude
@@ -79,13 +172,17 @@ For development with auto-rebuild:
 yarn run watch
 ```
 
+Run the unit tests:
+```bash
+yarn test
+```
+
 ### Debugging
 
 Since MCP servers communicate over stdio, debugging can be challenging. We recommend using the [MCP Inspector](https://github.com/modelcontextprotocol/inspector), which is available as a package script:
 
 ```bash
 yarn run inspector
-yarn debug <command>
 ```
 
 The Inspector will provide a URL to access debugging tools in your browser.
