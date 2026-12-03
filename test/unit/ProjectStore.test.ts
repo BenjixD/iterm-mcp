@@ -91,7 +91,7 @@ describe('AgentLauncher', () => {
     );
 
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (id of s) is "ABC-1" then');
+    expect(script).toContain('if (id of session si of tab ti of w) is "ABC-1" then');
     expect(script).toContain('set name to "Big Thing · API Auth"');
     expect(script).toContain('write text (ASCII character 13) newline NO');
     // The command's double quotes are escaped for AppleScript.

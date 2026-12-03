@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { escapeAppleScriptLiteral, findSessionLines, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
+import { LOOKUP_DETAIL_HANDLER, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -35,6 +35,14 @@ export interface CreateSessionResult {
   rows: number;
   columns: number;
   sessions: GridSession[];
+  /**
+   * With location "current": which pane was split. "own" is the pane this
+   * server runs in; "focused" means that pane wasn't known or couldn't be
+   * found, and the focused pane was split instead.
+   */
+  splitTarget?: 'own' | 'requested' | 'focused';
+  /** Why the server's own pane couldn't be used, when splitTarget is "focused". */
+  fallbackReason?: string;
 }
 
 export interface SessionInfo {
@@ -65,6 +73,8 @@ function validateDimension(name: string, value: number, max: number): number {
  */
 export default class SessionManager {
   private run: RunAppleScript;
+  /** Errors from panes that couldn't be read by the last listSessions call. */
+  lastListErrors: string[] = [];
 
   constructor(runner?: RunAppleScript) {
     this.run = runner || defaultRunner;
@@ -93,7 +103,8 @@ export default class SessionManager {
     const stdout = await this.run(script);
 
     const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const [windowId, ...ids] = lines;
+    const [header, ...ids] = lines;
+    const [windowId, note = ''] = (header ?? '').split('|');
     if (!windowId || ids.length !== rows * columns) {
       throw new Error(`Unexpected response from iTerm2 while creating sessions: ${stdout}`);
     }
@@ -105,7 +116,18 @@ export default class SessionManager {
       ...(location === 'current' && i === 0 ? { isOriginal: true } : {}),
     }));
 
-    return { windowId, location, rows, columns, sessions };
+    const result: CreateSessionResult = { windowId, location, rows, columns, sessions };
+    if (location === 'current') {
+      if (note.startsWith('fallback')) {
+        result.splitTarget = 'focused';
+        result.fallbackReason = explicitId === undefined && !ownSessionId()
+          ? 'This server is not running inside an iTerm pane (no ITERM_SESSION_ID), so the focused pane was split.'
+          : `This server's own pane (${ownSessionId()}) was not found, so the focused pane was split instead.${note.slice('fallback:'.length) ? ` Lookup errors: ${note.slice('fallback:'.length)}` : ''}`;
+      } else {
+        result.splitTarget = explicitId ? 'requested' : 'own';
+      }
+    }
+    return result;
   }
 
   /**
@@ -130,14 +152,18 @@ export default class SessionManager {
     if (location === 'current') {
       // Split an existing session in place; it stays the top-left pane.
       lines.push(`set ${name(0, 0)} to missing value`);
+      lines.push(`set lookupErrors to ""`);
       if (current.sessionId) {
         lines.push(...findSessionLines(current.sessionId, name(0, 0), 'targetWindow'));
       }
       if (current.sessionId && current.strict) {
-        lines.push(`if ${name(0, 0)} is missing value then error "iTerm session not found: ${current.sessionId}"`);
+        lines.push(notFoundLine(current.sessionId, name(0, 0)));
       } else {
+        // Say so in the output when falling back, rather than silently
+        // splitting whichever pane has focus.
         lines.push(`if ${name(0, 0)} is missing value then`);
         lines.push(`  if (count of windows) is 0 then error "No iTerm window is open to split"`);
+        lines.push(`  set fallbackNote to "fallback:" & lookupErrors`);
         lines.push(`  set targetWindow to current window`);
         lines.push(`  set ${name(0, 0)} to current session of targetWindow`);
         lines.push(`end if`);
@@ -181,7 +207,7 @@ export default class SessionManager {
     // Focus the top-left pane so un-targeted tools act on it.
     lines.push(`tell ${name(0, 0)} to select`);
 
-    const outputParts = ['((id of targetWindow) as string)'];
+    const outputParts = ['((id of targetWindow) as string) & "|" & fallbackNote'];
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < columns; c++) {
         outputParts.push(`(id of ${name(r, c)})`);
@@ -189,8 +215,10 @@ export default class SessionManager {
     }
     lines.push(`return ${outputParts.join(' & linefeed & ')}`);
 
-    return `tell application "iTerm2"
+    return `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
   ${location === 'current' ? '' : 'activate'}
+  set fallbackNote to ""
   ${lines.join('\n  ')}
 end tell`;
   }
@@ -204,35 +232,41 @@ end tell`;
     set currentId to id of current session of current window
   end try
   set out to ""
-  -- Snapshot each list and use stable references (see findSessionLines),
-  -- so one row never mixes fields from two different panes.
-  repeat with wRef in (get windows)
+  -- Windows by unique id, read once; tabs and panes by position inside each
+  -- window (see findSessionLines). Errors are reported, not swallowed.
+  repeat with wid in (get id of windows)
     try
-      set w to contents of wRef
-      set wid to (id of w) as string
-      set ti to 0
-      repeat with tRef in (get tabs of w)
-        set ti to ti + 1
-        set t to contents of tRef
-        repeat with sRef in (get sessions of t)
+      set w to window id (contents of wid)
+      repeat with ti from 1 to (count of tabs of w)
+        repeat with si from 1 to (count of sessions of tab ti of w)
           try
-            set s to contents of sRef
+            set s to session si of tab ti of w
             set sid to id of s
             set isCur to "false"
             if sid is currentId then set isCur to "true"
-            set out to out & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+            set out to out & "ROW" & sep & (contents of wid) & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+          on error errMsg number errNum
+            set out to out & "ERR" & sep & "window " & (contents of wid) & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
           end try
         end repeat
       end repeat
+    on error errMsg number errNum
+      set out to out & "ERR" & sep & "window " & (contents of wid) & ": " & errMsg & " (" & errNum & ")" & linefeed
     end try
   end repeat
   return out
 end tell`;
 
     const stdout = await retryTransient(() => this.run(script));
-    return stdout
-      .split(/\r?\n/)
-      .filter(line => line.trim() !== '')
+    const all = stdout.split(/\r?\n/).filter(line => line.trim() !== '');
+    const errors = all.filter(l => l.startsWith('ERR\t')).map(l => l.slice(4));
+    const rows = all.filter(l => l.startsWith('ROW\t')).map(l => l.slice(4));
+    // An empty list with errors is a failure, not "no sessions".
+    if (rows.length === 0 && errors.length > 0) {
+      throw new Error(`Could not list iTerm sessions: ${errors.join('; ')}`);
+    }
+    this.lastListErrors = errors;
+    return rows
       .map(line => {
         const [windowId, tabIndex, sessionId, name, tty, isCurrent] = line.split('\t');
         return {
@@ -281,9 +315,10 @@ end tell`;
   /** Closes a single session (pane) by id. */
   async closeSession(sessionId: string): Promise<void> {
     const id = validateSessionId(sessionId);
-    const script = `tell application "iTerm2"
+    const script = `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
   ${findSessionLines(id).join('\n  ')}
-  if targetSession is missing value then error "iTerm session not found: ${id}"
+  ${notFoundLine(id)}
   close targetSession
 end tell`;
     await retryTransient(() => this.run(script));

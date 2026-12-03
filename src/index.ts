@@ -438,8 +438,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const args = request.params.arguments ?? {};
       const manager = new SessionManager();
       const result = await manager.createSession(toCreateOptions(args));
+      const fallback = result.splitTarget === "focused" ? ` Note: ${result.fallbackReason}` : "";
       const where = result.location === "current"
-        ? `Split the original pane (session ${result.sessions[0].sessionId}, kept at row 0, column 0) into a ${result.rows}x${result.columns} grid in window ${result.windowId}. The original pane is still active; if it is your own pane, do not launch agents or type into it.`
+        ? `Split the original pane (session ${result.sessions[0].sessionId}, kept at row 0, column 0) into a ${result.rows}x${result.columns} grid in window ${result.windowId}. The original pane is still active; if it is your own pane, do not launch agents or type into it.${fallback}`
         : `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active.`;
 
       return {
@@ -452,12 +453,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     case "list_sessions": {
       const manager = new SessionManager();
       const sessions = await manager.listSessions();
-      return {
-        content: [{
-          type: "text",
-          text: JSON.stringify(sessions, null, 2)
-        }]
-      };
+      const warn = manager.lastListErrors.length
+        ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`
+        : "";
+      return text(JSON.stringify(sessions, null, 2) + warn);
     }
     case "close_session": {
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);

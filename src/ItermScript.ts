@@ -30,43 +30,55 @@ export function normalizeSessionId(value: unknown): string | undefined {
 
 /**
  * AppleScript lines that find a session by id and store it in `sessionVar`
- * (and its window in `windowVar`), or leave them as `missing value`.
+ * (and its window in `windowVar`), or leave them as `missing value`. Any
+ * errors met along the way are collected in `lookupErrors`.
  *
  * `repeat with w in windows` iterates by position ("item 2 of windows"), and
- * AppleScript re-resolves that position every time the variable is used.
- * iTerm orders windows front to back, so if focus changes mid-script (the
- * user clicks another window, or a window is created), "item 2" can become a
- * different window between checking a session's id and writing to it — the
- * write or read lands in the wrong pane, or fails with "Invalid index"
- * (-1719). To avoid that, take a snapshot of each list with `get` and turn
- * each item into iTerm's own stable reference with `contents of` before using
- * it. A window or tab that disappears mid-walk is skipped.
+ * iTerm orders windows front to back, so a focus change mid-script could make
+ * the same position name a different window: reads and writes landed in the
+ * wrong pane, or failed with "Invalid index" (-1719). So windows are
+ * addressed by their unique id (`window id N`), read once up front. Tabs and
+ * panes are then addressed by position inside that window, which only changes
+ * if that window's own tabs or panes change.
  */
 export function findSessionLines(sessionId: string, sessionVar = 'targetSession', windowVar = 'targetWindow'): string[] {
   const id = validateSessionId(sessionId);
   return [
     `set ${sessionVar} to missing value`,
     `set ${windowVar} to missing value`,
-    `repeat with wRef in (get windows)`,
+    `set lookupErrors to ""`,
+    `repeat with wid in (get id of windows)`,
     `  try`,
-    `    set w to contents of wRef`,
-    `    repeat with tRef in (get tabs of w)`,
-    `      set t to contents of tRef`,
-    `      repeat with sRef in (get sessions of t)`,
-    `        set s to contents of sRef`,
-    `        if (id of s) is "${id}" then`,
-    `          set ${sessionVar} to s`,
+    `    set w to window id (contents of wid)`,
+    `    repeat with ti from 1 to (count of tabs of w)`,
+    `      repeat with si from 1 to (count of sessions of tab ti of w)`,
+    `        if (id of session si of tab ti of w) is "${id}" then`,
+    `          set ${sessionVar} to session si of tab ti of w`,
     `          set ${windowVar} to w`,
     `          exit repeat`,
     `        end if`,
     `      end repeat`,
     `      if ${sessionVar} is not missing value then exit repeat`,
     `    end repeat`,
+    `  on error errMsg number errNum`,
+    `    set lookupErrors to lookupErrors & "window " & (contents of wid) & ": " & errMsg & " (" & errNum & "); "`,
     `  end try`,
     `  if ${sessionVar} is not missing value then exit repeat`,
     `end repeat`,
   ];
 }
+
+/** AppleScript that raises "session not found", with any lookup errors attached. */
+export function notFoundLine(sessionId: string, sessionVar = 'targetSession'): string {
+  const id = validateSessionId(sessionId);
+  return `if ${sessionVar} is missing value then error "iTerm session not found: ${id}" & (my lookupDetail(lookupErrors))`;
+}
+
+/** Handler used by notFoundLine; must sit outside the `tell` block. */
+export const LOOKUP_DETAIL_HANDLER = `on lookupDetail(errs)
+  if errs is "" then return ""
+  return " [lookup errors: " & errs & "]"
+end lookupDetail`;
 
 /**
  * Wraps an AppleScript body so it runs inside `tell <session>`.
@@ -82,9 +94,10 @@ end tell`;
   }
 
   const id = validateSessionId(sessionId);
-  return `tell application "iTerm2"
+  return `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
   ${findSessionLines(id).join('\n  ')}
-  if targetSession is missing value then error "iTerm session not found: ${id}"
+  ${notFoundLine(id)}
   tell targetSession
     ${body}
   end tell

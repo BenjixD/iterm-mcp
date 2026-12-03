@@ -2,7 +2,7 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionIO, { keyExpression, looksUnsent } from '../../src/SessionIO.js';
 
-const idIn = (script) => script.match(/if \(id of s\) is "([^"]+)"/)[1];
+const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
 
 beforeEach(() => {
   delete process.env.ITERM_SESSION_ID;
