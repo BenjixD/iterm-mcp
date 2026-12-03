@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, readFileSync, existsSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify } from '../../src/ProjectStore.js';
@@ -84,7 +84,7 @@ describe('AgentLauncher', () => {
       extraArgs: '--permission-mode plan',
     });
 
-    expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth.md'));
+    expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
       `cd '${home}' && claude --name 'Big Thing · API Auth' --permission-mode plan "$(cat '${result.briefPath}')"`
@@ -93,12 +93,38 @@ describe('AgentLauncher', () => {
     const script = runner.mock.calls[0][0];
     expect(script).toContain('if (id of s) is "ABC-1" then');
     expect(script).toContain('set name to "Big Thing · API Auth"');
+    expect(script).toContain('write text (ASCII character 13) newline NO');
     // The command's double quotes are escaped for AppleScript.
     expect(script).toContain('\\"$(cat');
 
     expect(store.get(project.id).sessions[0]).toMatchObject({
       sessionId: 'ABC-1', label: 'API Auth', kind: 'agent', workingDirectory: home, briefPath: result.briefPath,
     });
+  });
+
+  test('gives each pane its own brief file, even with the same default label', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const launcher = new AgentLauncher(store, runner);
+    const a = await launcher.launch({ sessionId: 'AAAA-1', workingDirectory: home, prompt: 'brief A' });
+    const b = await launcher.launch({ sessionId: 'BBBB-2', workingDirectory: home, prompt: 'brief B' });
+    expect(a.label).toBe(b.label);
+    expect(a.briefPath).not.toBe(b.briefPath);
+    expect(readFileSync(a.briefPath, 'utf8')).toBe('brief A\n');
+    expect(readFileSync(b.briefPath, 'utf8')).toBe('brief B\n');
+  });
+
+  test('uses an existing promptFile as the brief', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const shared = join(home, 'rules.md');
+    writeFileSync(shared, 'shared rules\n');
+    const launcher = new AgentLauncher(store, runner);
+    const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
+    expect(result.briefPath).toBe(shared);
+    expect(result.commandLine).toContain(`"$(cat '${shared}')"`);
+    await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
+      .rejects.toThrow('promptFile does not exist');
+    await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: shared, prompt: 'x' }))
+      .rejects.toThrow('not both');
   });
 
   test('starts without a brief or project and with a custom command', async () => {

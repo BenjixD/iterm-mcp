@@ -95,6 +95,8 @@ Adjust if they push back.
    - `extraArgs`: only if the user picked a permission mode, e.g.
      `--permission-mode plan`
 
+   If every worker gets the same brief, write it once to a file and pass
+   `promptFile` instead of `prompt` in each entry, so the copies can't differ.
    They start concurrently. Labels must be unique within the project. If some
    entries fail, fix those and send just them again.
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
@@ -159,6 +161,10 @@ Give the user:
 - Deferred items and which worker they wait on.
 - How to check in later: "ask me for the status of project `<id>`" (the
   `iterm-project-status` skill), and how to close it (`iterm-project-teardown`).
+
+Before reading worker panes later, see "Reading Claude panes" in
+`iterm-project-status` (scrolled panes, and grey suggestions that look like
+typed input).
 
 Then stop. Don't poll the workers in a loop; the user drives from here. When
 you later find a worker has finished, you may offer to close its pane (see

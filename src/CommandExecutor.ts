@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { openSync, closeSync } from 'node:fs';
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
-import { withSession } from './ItermScript.js';
+import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 
 /**
  * CommandExecutor handles sending commands to iTerm2 via AppleScript.
@@ -41,15 +41,14 @@ class CommandExecutor {
     const escapedCommand = this.escapeForAppleScript(command);
     
     try {
-      // Check if this is a multiline command (which would have been processed differently)
-      if (command.includes('\n')) {
-        // For multiline text, we use parentheses around our prepared string expression
-        // This allows AppleScript to evaluate the string concatenation expression
-        await this._execPromise(`/usr/bin/osascript -e '${withSession(sessionId, `write text (${escapedCommand})`)}'`);
-      } else {
-        // For single line commands, we can use the standard approach with quoted strings
-        await this._execPromise(`/usr/bin/osascript -e '${withSession(sessionId, `write text "${escapedCommand}"`)}'`);
-      }
+      // Multiline text is an AppleScript concatenation expression and needs
+      // parentheses; a single line is a plain quoted string. Either way the
+      // text is typed first and Return is pressed separately (see
+      // typeAndSubmitBody). An empty command just presses Return.
+      const textExpr = command === ''
+        ? undefined
+        : command.includes('\n') ? `(${escapedCommand})` : `"${escapedCommand}"`;
+      await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, typeAndSubmitBody(textExpr))}'`);
       
       // Wait until iTerm2 reports that command processing is complete
       while (await this.isProcessing(sessionId)) {
@@ -191,12 +190,18 @@ class CommandExecutor {
     return str
       .replace(/\\/g, '\\\\')  // Double backslashes
       .replace(/"/g, '\\"')    // Escape double quotes
-      .replace(/\t/g, '\\t');  // Handle tabs
+      .replace(/\t/g, '\\t')  // Handle tabs
+      .replace(/'/g, "'\\''"); // Single quotes would end the shell's quoted osascript argument
+  }
+
+  /** Runs osascript, retrying when the window list shifted mid-script. */
+  private exec(command: string) {
+    return retryTransient(() => this._execPromise(command));
   }
 
   private async retrieveTtyPath(sessionId?: string): Promise<string> {
     try {
-      const { stdout } = await this._execPromise(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get tty)')}'`);
+      const { stdout } = await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get tty)')}'`);
       return stdout.trim();
     } catch (error: unknown) {
       throw new Error(`Failed to retrieve TTY path: ${(error as Error).message}`);
@@ -205,7 +210,7 @@ class CommandExecutor {
 
   private async isProcessing(sessionId?: string): Promise<boolean> {
     try {
-      const { stdout } = await this._execPromise(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get is processing)')}'`);
+      const { stdout } = await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get is processing)')}'`);
       return stdout.trim() === 'true';
     } catch (error: unknown) {
       throw new Error(`Failed to check processing status: ${(error as Error).message}`);

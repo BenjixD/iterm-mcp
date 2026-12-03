@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { escapeAppleScriptLiteral, ownSessionId, validateSessionId, withSession } from './ItermScript.js';
+import { escapeAppleScriptLiteral, findSessionLines, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -129,21 +129,9 @@ export default class SessionManager {
 
     if (location === 'current') {
       // Split an existing session in place; it stays the top-left pane.
-      // `contents of` dereferences the loop item so the reference doesn't
-      // drift to another pane once the tab's session list changes.
       lines.push(`set ${name(0, 0)} to missing value`);
       if (current.sessionId) {
-        const id = validateSessionId(current.sessionId);
-        lines.push(`repeat with w in windows`);
-        lines.push(`  repeat with t in tabs of w`);
-        lines.push(`    repeat with s in sessions of t`);
-        lines.push(`      if (id of s) is "${id}" then`);
-        lines.push(`        set targetWindow to contents of w`);
-        lines.push(`        set ${name(0, 0)} to contents of s`);
-        lines.push(`      end if`);
-        lines.push(`    end repeat`);
-        lines.push(`  end repeat`);
-        lines.push(`end repeat`);
+        lines.push(...findSessionLines(current.sessionId, name(0, 0), 'targetWindow'));
       }
       if (current.sessionId && current.strict) {
         lines.push(`if ${name(0, 0)} is missing value then error "iTerm session not found: ${current.sessionId}"`);
@@ -216,23 +204,32 @@ end tell`;
     set currentId to id of current session of current window
   end try
   set out to ""
-  repeat with w in windows
-    set wid to (id of w) as string
-    set ti to 0
-    repeat with t in tabs of w
-      set ti to ti + 1
-      repeat with s in sessions of t
-        set sid to id of s
-        set isCur to "false"
-        if sid is currentId then set isCur to "true"
-        set out to out & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+  -- Snapshot each list and use stable references (see findSessionLines),
+  -- so one row never mixes fields from two different panes.
+  repeat with wRef in (get windows)
+    try
+      set w to contents of wRef
+      set wid to (id of w) as string
+      set ti to 0
+      repeat with tRef in (get tabs of w)
+        set ti to ti + 1
+        set t to contents of tRef
+        repeat with sRef in (get sessions of t)
+          try
+            set s to contents of sRef
+            set sid to id of s
+            set isCur to "false"
+            if sid is currentId then set isCur to "true"
+            set out to out & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+          end try
+        end repeat
       end repeat
-    end repeat
+    end try
   end repeat
   return out
 end tell`;
 
-    const stdout = await this.run(script);
+    const stdout = await retryTransient(() => this.run(script));
     return stdout
       .split(/\r?\n/)
       .filter(line => line.trim() !== '')
@@ -285,23 +282,15 @@ end tell`;
   async closeSession(sessionId: string): Promise<void> {
     const id = validateSessionId(sessionId);
     const script = `tell application "iTerm2"
-  repeat with w in windows
-    repeat with t in tabs of w
-      repeat with s in sessions of t
-        if (id of s) is "${id}" then
-          close s
-          return
-        end if
-      end repeat
-    end repeat
-  end repeat
-  error "iTerm session not found: ${id}"
+  ${findSessionLines(id).join('\n  ')}
+  if targetSession is missing value then error "iTerm session not found: ${id}"
+  close targetSession
 end tell`;
-    await this.run(script);
+    await retryTransient(() => this.run(script));
   }
 
   /** Sets the name shown in a pane's title bar / tab. */
   async setSessionName(sessionId: string, name: string): Promise<void> {
-    await this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(name)}"`));
+    await retryTransient(() => this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(name)}"`)));
   }
 }

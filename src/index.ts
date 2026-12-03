@@ -53,6 +53,7 @@ const launchAgentProperties = {
             sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
             workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
             prompt: { type: "string", description: "Starting context / brief for the agent. Omit to start an empty session." },
+            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief, as is. Use it to give several agents the same brief without repeating it." },
             label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
@@ -100,6 +101,7 @@ const toLaunchOptions = (a: any) => ({
   sessionId: normalizeSessionId(a?.sessionId) ?? "",
   workingDirectory: String(a?.workingDirectory ?? ""),
   prompt: optionalString(a?.prompt),
+  promptFile: optionalString(a?.promptFile),
   label: optionalString(a?.label),
   projectId: optionalString(a?.projectId),
   extraArgs: optionalString(a?.extraArgs),
@@ -207,7 +209,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "send_to_sessions",
-        description: "Types a message into several iTerm sessions at once and presses Return in each, without waiting for any of them to respond. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
+        description: "Types a message into several iTerm sessions at once and presses Return in each (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. About a second later it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
         inputSchema: {
           type: "object",
           properties: {
@@ -227,6 +229,18 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             collapseNewlines: { type: "boolean", description: "Turn newlines into spaces (default true). Set false only for shell panes that should receive several lines." }
           },
           required: ["messages"]
+        }
+      },
+      {
+        name: "send_keys",
+        description: "Presses keys in one pane, in order, without adding Return: Enter, Escape, Tab, ShiftTab, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, or a single printable character. Use it to submit text left sitting in a prompt (Enter), to jump to the bottom of a scrolled view (End, or Escape), or to move through a menu. Pressing Enter on a permission or trust prompt answers it; never do that for the user.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The iTerm session id." },
+            keys: { type: "array", minItems: 1, items: { type: "string" }, description: "Keys to press, e.g. [\"End\"] or [\"Down\", \"Enter\"]." }
+          },
+          required: ["sessionId", "keys"]
         }
       },
       {
@@ -389,7 +403,9 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       return {
         content: [{
           type: "text",
-          text: `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
+          text: outputLines > 0
+            ? `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
+            : `No new lines were detected after sending the text. That is normal for an interactive app (such as a Claude agent) that redraws its screen, so this count tells you nothing there. Read the terminal output to check what happened. Never assume that the command was executed or that it was successful.`
         }]
       };
     }
@@ -465,7 +481,19 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
         { collapseNewlines: args.collapseNewlines !== false }
       );
       const sent = results.filter(r => r.ok).length;
-      return text(`Sent to ${sent} of ${results.length} session(s). They are working in parallel; use wait_for_sessions to collect replies.\n${JSON.stringify(results, null, 2)}`);
+      const unsent = results.filter(r => r.possiblyUnsent).map(r => r.sessionId);
+      const warning = unsent.length
+        ? ` Warning: in ${unsent.join(", ")} the message still shows at the bottom of the pane, so it may be sitting unsent in the prompt. Read those panes; if the text is in the input box, send_keys ["Enter"] there.`
+        : "";
+      return text(`Sent to ${sent} of ${results.length} session(s). They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results, null, 2)}`);
+    }
+    case "send_keys": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const keys = Array.isArray(args.keys) ? args.keys.map(String) : [];
+      await new SessionIO().sendKeys(sessionId, keys);
+      return text(`Pressed ${keys.join(", ")} in session ${sessionId}. Read the pane to see the result.`);
     }
     case "wait_for_sessions": {
       const args = request.params.arguments ?? {};

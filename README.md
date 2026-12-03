@@ -35,12 +35,15 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `write_to_terminal` | `command`, `sessionId?` | Writes text to a session, usually to run a command. Returns the number of lines of output the command produced. |
 | `read_terminal_output` | `linesOfOutput`, `sessionId?` | Reads the last N lines from a session. |
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
-| `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. |
+| `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. About a second later it flags panes where the message may still be sitting unsent (`possiblyUnsent`). |
+| `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
 | `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines and whether it settled. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
 
 `write_to_terminal` waits until the pane goes quiet, which suits shell commands. In a pane running Claude, that means waiting for the whole reply. To talk to several Claude panes in parallel, send to all of them with one `send_to_sessions` call, then collect the replies with one `wait_for_sessions` call. The total wait is about the slowest reply, not the sum.
+
+Text and Return are sent as two separate keystrokes, 300 ms apart (set `ITERM_MCP_SUBMIT_DELAY_MS` to change it). Claude Code treats text that arrives in one burst as a paste, and a newline inside a paste is inserted rather than submitted, so sending them together sometimes left messages unsent.
 
 The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which iTerm sets in every shell and which the server inherits from Claude Code. If Claude isn't running inside iTerm (Claude Desktop, for example), `"current"` splits the focused pane instead. `launch_agent` refuses to start an agent in the server's own pane.
 
@@ -71,7 +74,7 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 | `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
 | `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. Labels must be unique within a project, since the brief file is named after the label. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. Labels must be unique within a project. |
 | `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.

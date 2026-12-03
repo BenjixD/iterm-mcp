@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager from '../../src/SessionManager.js';
-import { withSession, normalizeSessionId, ownSessionId } from '../../src/ItermScript.js';
+import { withSession, normalizeSessionId, ownSessionId, retryTransient, isTransientItermError } from '../../src/ItermScript.js';
 
 describe('SessionManager.createSession', () => {
   let runner;
@@ -81,7 +81,8 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
     expect(script).toContain('if (id of s) is "OWN-UUID" then');
-    expect(script).toContain('set s_0_0 to contents of s');
+    expect(script).toContain('repeat with sRef in (get sessions of t)');
+    expect(script).toContain('set s_0_0 to s');
     // Falls back to the focused session if the env id is stale.
     expect(script).toContain('set s_0_0 to current session of targetWindow');
     expect(script.match(/split (vertically|horizontally)/g)).toHaveLength(3);
@@ -152,6 +153,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
     expect(runner.mock.calls[0][0]).toContain('if (id of s) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
   });
 });
@@ -167,10 +169,31 @@ describe('ItermScript', () => {
     expect(withSession(undefined, 'return contents')).toContain('tell current session of current window');
   });
 
-  test('withSession with id searches all sessions', () => {
+  test('withSession with id resolves stable references before using them', () => {
     const script = withSession('ABC-1', 'return contents');
+    // Snapshots of each list, dereferenced with `contents of`, never the
+    // live by-position `repeat with w in windows`.
+    expect(script).toContain('repeat with wRef in (get windows)');
+    expect(script).toContain('set w to contents of wRef');
+    expect(script).toContain('set s to contents of sRef');
+    expect(script).not.toMatch(/repeat with \w+ in windows/);
     expect(script).toContain('if (id of s) is "ABC-1" then');
     expect(script).toContain('error "iTerm session not found: ABC-1"');
+    // The body runs against the resolved session, outside the walk.
+    expect(script.indexOf('tell targetSession')).toBeGreaterThan(script.lastIndexOf('end repeat'));
+  });
+
+  test('retryTransient retries index errors but not others', async () => {
+    const flaky = jest.fn()
+      .mockRejectedValueOnce(new Error('execution error: iTerm got an error: Invalid index. (-1719)'))
+      .mockResolvedValue('ok');
+    expect(await retryTransient(flaky, 3, 1)).toBe('ok');
+    expect(flaky).toHaveBeenCalledTimes(2);
+
+    const broken = jest.fn().mockRejectedValue(new Error('syntax error'));
+    await expect(retryTransient(broken, 3, 1)).rejects.toThrow('syntax error');
+    expect(broken).toHaveBeenCalledTimes(1);
+    expect(isTransientItermError(new Error('iTerm session not found: X'))).toBe(true);
   });
 
   test('normalizeSessionId treats blank as undefined and validates', () => {

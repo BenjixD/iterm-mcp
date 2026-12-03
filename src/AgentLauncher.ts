@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { escapeAppleScriptLiteral, ownSessionId, withSession } from './ItermScript.js';
+import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 
 const execFilePromise = promisify(execFile);
@@ -20,6 +20,11 @@ export interface LaunchAgentOptions {
   workingDirectory: string;
   /** Starting context for the agent. Written to a brief file and passed as the initial prompt. */
   prompt?: string;
+  /**
+   * An existing file to use as the brief instead of `prompt`, e.g. one brief
+   * shared by several agents. Used as is; not copied.
+   */
+  promptFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
   label?: string;
   projectId?: string;
@@ -129,22 +134,33 @@ export default class AgentLauncher {
     }
     const command = options.command?.trim() || process.env.ITERM_MCP_AGENT_COMMAND || 'claude';
 
+    const hasPrompt = Boolean(options.prompt && options.prompt.trim());
+    if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
+
     let briefPath: string | undefined;
-    if (options.prompt && options.prompt.trim()) {
+    if (options.promptFile) {
+      briefPath = resolve(expandHome(options.promptFile));
+      if (!existsSync(briefPath) || !statSync(briefPath).isFile()) {
+        throw new Error(`promptFile does not exist or is not a file: ${briefPath}`);
+      }
+    } else if (hasPrompt) {
       const dir = project
         ? join(this.store.projectDir(project.id), 'briefs')
         : join(this.store.home, 'briefs');
       mkdirSync(dir, { recursive: true });
-      briefPath = join(dir, `${slugify(label)}.md`);
-      writeFileSync(briefPath, options.prompt.endsWith('\n') ? options.prompt : options.prompt + '\n');
+      // One file per pane. Naming by label alone let two launches with the
+      // same (or the same default) label overwrite each other's brief before
+      // the shell read it, so an agent could start with another's brief.
+      briefPath = join(dir, `${slugify(label)}--${slugify(options.sessionId).slice(0, 12)}.md`);
+      writeFileSync(briefPath, options.prompt!.endsWith('\n') ? options.prompt! : options.prompt + '\n');
     }
 
     const paneName = project ? `${project.name} · ${label}` : label;
     const commandLine = this.buildCommandLine(workingDirectory, command, options.extraArgs, briefPath, paneName);
 
     // Name the pane, then type the command. No waiting: the agent is interactive.
-    await this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
-            write text "${escapeAppleScriptLiteral(commandLine)}"`));
+    await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
+    ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
 
     let projectSession: ProjectSession | undefined;
     if (project) {
