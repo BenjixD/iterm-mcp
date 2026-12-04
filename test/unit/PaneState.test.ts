@@ -344,3 +344,15 @@ describe('wrapped STATUS lines', () => {
     expect(lastStatus(['     STATUS: done — ok', '     - a bullet']).line).toBe('STATUS: done — ok');
   });
 });
+
+describe('approval waits are capped', () => {
+  test('with waitThroughApprovals, a prompt unanswered for maxApprovalWaitMs ends the wait', async () => {
+    const prompt = ['⏺ Bash(git push)', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
+    const io = new SessionIO(async () => prompt);
+    const started = Date.now();
+    const [r] = await io.wait({ sessionIds: ['A'], waitThroughApprovals: true, maxApprovalWaitMs: 150, pollMs: 10, timeoutMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(r).toMatchObject({ needsApproval: true, state: 'approval' });
+    expect(r.approvalPendingMs).toBeGreaterThanOrEqual(150);
+  });
+});

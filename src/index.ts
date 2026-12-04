@@ -102,6 +102,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       ...(r.unchanged ? { unchanged: true } : {}),
       ...(r.interrupted ? { interrupted: true } : {}),
       ...(r.needsApproval ? { needsApproval: true, approvalPrompt: r.approvalPrompt } : {}),
+      ...(r.approvalPendingMs ? { approvalPendingMinutes: Math.round(r.approvalPendingMs / 6_000) / 10 } : {}),
       ...(r.approvalAnswered ? { approvalAnswered: true } : {}),
       ...(r.looksScrolled ? { looksScrolled: true } : {}),
       ...(r.error ? { error: r.error } : {}),
@@ -119,7 +120,10 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
 
   const approvals = results.filter(r => r.needsApproval).map(r => labels?.get(r.sessionId) ?? r.sessionId);
   if (approvals.length) {
-    summary += ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
+    const stale = results.filter(r => r.approvalPendingMs).map(r => labels?.get(r.sessionId) ?? r.sessionId);
+    summary += stale.length
+      ? ` Still waiting on a permission or trust prompt after ${Math.round(Math.max(...results.map(r => r.approvalPendingMs ?? 0)) / 60_000)} minutes: ${stale.join(", ")}. Remind the user which pane and what it asks; don't answer it yourself.`
+      : ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
   }
   const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
   if (stuck.length) {
@@ -351,6 +355,7 @@ const listTools = async (): Promise<ListToolsResult> => {
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." },
             returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
+            maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long, so you can remind the user (default 180)." },
             returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
             newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." },
             returnOn: { type: "string", enum: ["settled", "status"], description: "With returnWhen \"any\": \"settled\" (default) returns when a pane pauses with anything new; \"status\" only when an agent wrote a STATUS line, needs approval, can't work, or has stopped for 60 seconds." }
@@ -371,7 +376,8 @@ const listTools = async (): Promise<ListToolsResult> => {
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
             returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
             stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
-            waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." }
+            waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." },
+            maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long (default 180)." }
           }
         }
       },
@@ -709,6 +715,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         outputLines: clamp(args.outputLines, 40, 1, 200),
         returnOnApproval: args.returnOnApproval !== false,
         waitThroughApprovals: args.waitThroughApprovals === true,
+        maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
         returnOn: args.returnOn === "status" ? "status" : "settled",
@@ -743,6 +750,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         timeoutMs: clamp(args.timeoutSeconds, 60, 1, 600) * 1000,
         outputLines: clamp(args.outputLines, 30, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
+        maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
         returnOn: args.returnOn === "settled" ? "settled" : "status",
         stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,

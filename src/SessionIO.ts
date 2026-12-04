@@ -121,6 +121,12 @@ export interface WaitOptions {
    */
   waitThroughApprovals?: boolean;
   /**
+   * With waitThroughApprovals: a prompt still unanswered after this long ends
+   * the wait anyway (needsApproval, approvalPendingMs), so the user can be
+   * reminded instead of the caller waiting silently. Default 180000.
+   */
+  maxApprovalWaitMs?: number;
+  /**
    * "all" (default): return once every pane has settled. "any": return as
    * soon as one pane settles with something new or needs approval; the rest
    * come back with `interrupted: true` and their current state. Panes that
@@ -164,6 +170,8 @@ export interface WaitResult {
   needsApproval?: boolean;
   /** The lines of that prompt. */
   approvalPrompt?: string;
+  /** With waitThroughApprovals: how long the prompt had been waiting when maxApprovalWaitMs ended the wait. */
+  approvalPendingMs?: number;
   /** With waitThroughApprovals: an approval prompt appeared and was answered while waiting. */
   approvalAnswered?: boolean;
   /** Watching stopped early because another pane needs attention. */
@@ -390,6 +398,7 @@ export default class SessionIO {
     const outputLines = options.outputLines ?? 40;
     const returnOnApproval = options.returnOnApproval !== false;
     const waitThrough = options.waitThroughApprovals === true;
+    const maxApprovalWaitMs = options.maxApprovalWaitMs ?? 180_000;
     const any = options.returnWhen === 'any';
     const newOnly = options.newOnly !== false;
     const statusOnly = options.returnOn === 'status';
@@ -450,6 +459,7 @@ export default class SessionIO {
       let latest = '';
       let reading: PaneReading = { content: [] };
       let sawApproval = false;
+      let approvalSince: number | undefined;
       while (true) {
         try {
           latest = await this.readContents(id);
@@ -465,7 +475,17 @@ export default class SessionIO {
           if (returnOnApproval || any) stopAll = true;
           return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval }, true));
         }
-        if (approval) sawApproval = true;
+        if (approval) {
+          sawApproval = true;
+          approvalSince ??= t;
+          // Don't wait silently on a prompt nobody is answering.
+          if (t - approvalSince >= maxApprovalWaitMs) {
+            if (returnOnApproval || any) stopAll = true;
+            return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval, approvalPendingMs: t - approvalSince }, true));
+          }
+        } else {
+          approvalSince = undefined;
+        }
         if (reading.state === 'working') sawBusy = true;
 
         let settled = false;
