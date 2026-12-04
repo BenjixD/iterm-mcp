@@ -85,25 +85,45 @@ tool call is waiting you can't hear the user, and workers that need you
    needs-input` / `blocked`, a model the worker can't use, and a worker that
    stopped for 10 minutes without a STATUS line. Events are kept on disk and
    resume from a cursor, so a server restart doesn't lose one.
-3. **Safety net:** a timer that checks every 10 minutes without a model, in
-   case events stop arriving. It stays quiet unless something needs you:
+3. **Safety net:** two timers that run every 10 minutes without a model.
+   The first checks the workers, in case events stop arriving, and stays
+   quiet unless something needs you:
 
    ```js
    await tools.automation.create({ name: "<project>: safety net", trigger: { type: "every", every: "10 minutes" }, action: { type: "code", code: `const r = await tools["iterm-mcp"].watch_project({ projectId: "<id>", timeoutSeconds: 5, outputLines: 5 });
    const text = typeof r === "string" ? r : JSON.stringify(r);
    const hits = text.split("\\n").slice(1).filter(l => /"state":"(approval|needs-input|blocked|model-unavailable|done)"/.test(l) && !/"unchanged":true/.test(l));
    const key = hits.map(l => l.replace(/,"output":.*$/, "")).join("\\n");
-   if (!hits.length || key === (input.state && input.state.key)) return { state: input.state };
+   if (!hits.length || key === (input.state && input.state.key)) return { state: { key: input.state && input.state.key } };
    return { state: { key }, send: { prompt: "[iterm-mcp safety net]\\n" + hits.join("\\n") } };` } });
    ```
 
-   Without events (step 1 failed), make this timer `every: "2 minutes"`.
+   The second tells you if iterm-mcp itself is down: opencode doesn't
+   restart a local MCP server that exited, no events arrive until it is
+   reconnected, and opencode skips any automation that calls an
+   unavailable server (so the first timer can't report it). This one uses
+   only opencode's own tool:
+
+   ```js
+   await tools.automation.create({ name: "iterm-mcp health", trigger: { type: "every", every: "10 minutes" }, action: { type: "code", code: `try {
+     await tools.opencode.list_mcp_events({ server: "iterm-mcp" });
+     return { state: {} };
+   } catch (e) {
+     if (input.state && input.state.down) return { state: input.state };
+     return { state: { down: true }, send: { prompt: "[iterm-mcp health] iterm-mcp is down (" + String(e && e.message || e).slice(0, 200) + "), so no worker events are arriving. Reconnect it: /mcps in opencode, or run opencode api post /api/experimental/mcp/iterm-mcp/connect. Then check the workers with watch_project." } };
+   }` } });
+   ```
+
+   It warns once per outage. Without events (step 1 failed), make the first
+   timer `every: "2 minutes"` and skip the health timer (it checks for
+   events, so it would always report the server as down).
 4. Tell the user in one line that you're watching through automations and
    are free to take other requests, then **end your turn**. When a
    `[iterm-mcp …]` message arrives, handle it (below), then end your turn
    again.
 5. When the work is over (every worker done, or the user says stop), delete
-   these automations with `tools.automation.delete`.
+   these automations with `tools.automation.delete`. Keep the health timer if
+   other projects still use iterm-mcp events.
 
 ### In Claude Code (no automations)
 
