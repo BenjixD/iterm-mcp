@@ -2,10 +2,16 @@
 name: iterm-fanout
 description: Turn a design doc or plan with several action items into parallel agent workers (Claude Code or opencode, matching yours), each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project
 ---
 
 # Fan out a plan into parallel iTerm workers
+
+In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
+them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
+arguments this skill gives. You don't need to `search` for them first. Do
+several calls in one `execute` when they don't depend on each other's
+results.
 
 You are the **orchestrator**. You turn a plan into a small team of agent
 workers, each running in its own iTerm pane, grouped into one project. Workers

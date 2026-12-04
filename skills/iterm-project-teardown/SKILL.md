@@ -7,6 +7,12 @@ allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__it
 
 # Tear down a project
 
+In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
+them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
+arguments this skill gives. You don't need to `search` for them first. Do
+several calls in one `execute` when they don't depend on each other's
+results.
+
 Closing a pane ends whatever runs in it, including a Claude worker mid-task.
 Nothing here is undone easily, so check first and **never close a pane or
 delete the project without the user's explicit yes in this conversation**,

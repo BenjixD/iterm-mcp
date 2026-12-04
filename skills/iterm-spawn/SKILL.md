@@ -7,6 +7,12 @@ allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__it
 
 # Spawn a single session
 
+In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
+them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
+arguments this skill gives. You don't need to `search` for them first. Do
+several calls in one `execute` when they don't depend on each other's
+results.
+
 Use this for one extra session. For a plan with several action items, use the
 `iterm-fanout` skill instead.
 
