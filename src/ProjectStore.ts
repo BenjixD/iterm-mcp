@@ -339,6 +339,7 @@ export function renderTeamFile(project: Project, path: string): string {
     '- Stay within your task and the places your brief names. Don\'t edit what other members own (see the roster).',
     '- For code changes: read what you\'ll change first, work on a branch named `<project id>/<your label>`, commit in small steps, run the tests for what you change, and don\'t push or open a PR unless the user asks. If your task is read-only (a plan, a review, research), don\'t branch or commit.',
     '- Revising your own output when new evidence comes in is expected, not churn. Say briefly what changed.',
+    '- Never print secrets into your session: don\'t `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check that a value is set without printing it.',
     '- Keep replies short: the orchestrator reads your pane. Don\'t repeat your brief or paste long logs; point to files instead.',
     '- When you finish, get blocked, or need a decision, end your message with one line: `STATUS: done | blocked | needs-input — <one sentence>`.',
     '',

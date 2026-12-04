@@ -512,3 +512,11 @@ describe('AgentLauncher brief delivery', () => {
     expect(typed.slice(launchTyped).join('\n')).toContain('Your starting brief is in');
   });
 });
+
+describe('team file safety rules', () => {
+  test('tells members never to print credential files', () => {
+    const text = renderTeamFile({ id: 'p', name: 'P', createdAt: '', sessions: [] }, '/t/TEAM.md');
+    expect(text).toMatch(/Never print secrets/);
+    expect(text).toMatch(/\.yarnrc\.yml/);
+  });
+});
