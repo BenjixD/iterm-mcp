@@ -93,7 +93,7 @@ describe('AgentLauncher', () => {
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
-      `cd '${home}' && claude --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
+      `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
     const script = runner.mock.calls[0][0];
@@ -136,7 +136,7 @@ describe('AgentLauncher', () => {
 
   test('records an opencode agent\'s session id, with or without a project', async () => {
     const runner = jest.fn().mockResolvedValue('');
-    const launcher = new AgentLauncher(store, runner, FAST);
+    const launcher = new AgentLauncher(store, runner, FAST, async () => {});
     const solo = await launcher.launch({ sessionId: 'SOLO', workingDirectory: home, prompt: 'hi', command: 'opencode' });
     expect(solo.agentSessionId).toMatch(/^ses_/);
     expect(solo.commandLine).toContain(`--session '${solo.agentSessionId}'`);
@@ -149,6 +149,40 @@ describe('AgentLauncher', () => {
 
     const claude = await launcher.launch({ sessionId: 'C', workingDirectory: home, command: 'claude' });
     expect(claude.agentSessionId).toBeUndefined();
+  });
+
+  test('workers get Claude Sonnet 5.5 unless told otherwise', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const created: Array<[string, string, object]> = [];
+    const launcher = new AgentLauncher(store, runner, FAST, async (id, dir, model) => { created.push([id, dir, model]); });
+
+    const c = await launcher.launch({ sessionId: 'C1', workingDirectory: home, command: 'claude' });
+    expect(c.model).toBe('claude-sonnet-5-5');
+    expect(c.commandLine).toContain(`claude --model 'claude-sonnet-5-5'`);
+
+    const o = await launcher.launch({ sessionId: 'O1', workingDirectory: home, command: 'opencode', prompt: 'hi' });
+    expect(o.model).toBe('claude-sonnet-5-5');
+    expect(created).toEqual([[o.agentSessionId, home, { providerID: 'anthropic', id: 'claude-sonnet-5-5' }]]);
+    expect(o.commandLine).not.toContain('--model');
+
+    const picked = await launcher.launch({ sessionId: 'C2', workingDirectory: home, command: 'claude', model: 'anthropic/claude-opus-5-5' });
+    expect(picked.commandLine).toContain(`--model 'claude-opus-5-5'`);
+    const own = await launcher.launch({ sessionId: 'C3', workingDirectory: home, command: 'claude', extraArgs: '--model haiku' });
+    expect(own.commandLine).not.toContain('sonnet');
+    expect(own.model).toBeUndefined();
+    const cliDefault = await launcher.launch({ sessionId: 'C4', workingDirectory: home, command: 'claude', model: 'default' });
+    expect(cliDefault.commandLine).not.toContain('--model');
+    const shell = await launcher.launch({ sessionId: 'S1', workingDirectory: home, command: 'bash' });
+    expect(shell.commandLine).not.toContain('--model');
+  });
+
+  test('an opencode worker still starts if its model cannot be set', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const launcher = new AgentLauncher(store, runner, FAST, async () => { throw new Error('unknown model'); });
+    const o = await launcher.launch({ sessionId: 'O2', workingDirectory: home, command: 'opencode', model: 'nope/x' });
+    expect(o.model).toBeUndefined();
+    expect(o.warning).toMatch(/Could not set the model to nope\/x \(unknown model\)/);
+    expect(runner).toHaveBeenCalled();
   });
 
   test('starts without a brief or project and with a custom command', async () => {

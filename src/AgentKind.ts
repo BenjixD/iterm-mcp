@@ -17,6 +17,51 @@ export function agentKindOf(command: string): AgentKind | undefined {
   return undefined;
 }
 
+/** The model workers get unless told otherwise. */
+export const DEFAULT_WORKER_MODEL = 'claude-sonnet-5-5';
+
+/**
+ * The model a new agent should use: explicit, then $ITERM_MCP_WORKER_MODEL,
+ * then DEFAULT_WORKER_MODEL. "default" (or "") leaves it to the agent CLI.
+ */
+export function resolveWorkerModel(explicit?: string, env: NodeJS.ProcessEnv = process.env): string | undefined {
+  const value = explicit !== undefined ? explicit : env.ITERM_MCP_WORKER_MODEL ?? DEFAULT_WORKER_MODEL;
+  const trimmed = value.trim();
+  return trimmed === '' || trimmed.toLowerCase() === 'default' ? undefined : trimmed;
+}
+
+/** Does a command line already pick a model (--model / -m)? */
+export function choosesModel(extraArgs?: string): boolean {
+  return /(^|\s)(--model|-m)(\s|=|$)/.test(extraArgs ?? '');
+}
+
+/**
+ * A model as Claude Code takes it: "anthropic/claude-sonnet-5-5" and
+ * "claude-sonnet-5-5#high" both become "claude-sonnet-5-5".
+ */
+export function claudeModelName(model: string): string {
+  const noVariant = model.split('#')[0];
+  return noVariant.includes('/') ? noVariant.slice(noVariant.indexOf('/') + 1) : noVariant;
+}
+
+export interface OpencodeModelRef {
+  providerID: string;
+  id: string;
+  variant?: string;
+}
+
+/**
+ * A model as opencode takes it, from "provider/model#variant". A bare model
+ * name ("claude-sonnet-5-5") is taken to be Anthropic's.
+ */
+export function opencodeModelRef(model: string): OpencodeModelRef {
+  const [ref, variant] = model.split('#');
+  const slash = ref.indexOf('/');
+  const providerID = slash === -1 ? 'anthropic' : ref.slice(0, slash);
+  const id = slash === -1 ? ref : ref.slice(slash + 1);
+  return { providerID, id, ...(variant ? { variant } : {}) };
+}
+
 export interface ProcessEntry {
   pid: number;
   ppid: number;

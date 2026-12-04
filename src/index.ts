@@ -95,6 +95,7 @@ const launchAgentProperties = {
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
+            model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' (opencode assumes the anthropic provider) or 'provider/model' for opencode. 'default' leaves it to the agent CLI." },
             command: { type: "string", description: "Agent command. Leave it out to start the same agent CLI you are running in (claude or opencode). Defaults to $ITERM_MCP_AGENT_COMMAND if set." }
 };
 
@@ -144,6 +145,7 @@ const toLaunchOptions = (a: any) => ({
   role: optionalString(a?.role),
   projectId: optionalString(a?.projectId),
   extraArgs: optionalString(a?.extraArgs),
+  model: optionalString(a?.model),
   command: optionalString(a?.command),
 });
 
@@ -749,7 +751,7 @@ async function handleToolCall(request: CallToolRequest) {
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const result = await new AgentLauncher().launch(toLaunchOptions(args));
-      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
+      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
     }
     default:
       throw new Error("Unknown tool");

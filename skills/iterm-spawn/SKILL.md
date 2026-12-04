@@ -33,7 +33,8 @@ Use this for one extra session. For a plan with several action items, use the
    grid instead.
 4. **Start it.**
    - Agent: `launch_agent` with `sessionId`, `workingDirectory`, a short
-     kebab-case `label`, `projectId` if any, and a `prompt` brief. The new
+     kebab-case `label`, `projectId` if any, and a `prompt` brief. It runs
+     Claude Sonnet 5.5 unless the user asked for another model (`model`). The new
      session can't see this conversation, so the brief must stand alone: the
      goal, the relevant context and decisions, the files involved, what done
      looks like, and that the user may type to it directly. Ask it to end with
