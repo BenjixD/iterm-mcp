@@ -299,3 +299,48 @@ describe('returnOn status', () => {
     expect(a.waitedMs).toBeGreaterThanOrEqual(140);
   });
 });
+
+import { isReflowed, joinWrapped, reflowWidth } from '../../src/PaneState.js';
+
+describe('reflowed opencode panes', () => {
+  test('rows that iTerm joined are split back at the old width', () => {
+    const screen = fixture('opencode-reflowed-done.txt');
+    expect(reflowWidth(screen.split('\n'))).toBe(78);
+    expect(isReflowed(screen)).toBe(true);
+    expect(isReflowed(fixture('opencode-done-narrow.txt'))).toBe(false);
+    expect(isReflowed(fixture('opencode-sidebar-busy.txt'))).toBe(false);
+  });
+  test('a finished worker on a reflowed pane is done, not unsent, with its whole STATUS line', () => {
+    const r = readPane(fixture('opencode-reflowed-done.txt'), false);
+    expect(r.state).toBe('done');
+    expect(r.confidence).toBeUndefined();
+    expect(r.status.line).toBe('STATUS: done — plan written to plans/SIG-117635.md and feedback appended; the Pod Security level needs an owner decision before the chart phase.');
+    expect(opencodeInputBox(fixture('opencode-reflowed-done.txt')).text).toEqual([]);
+  });
+  test('gutter-only rows in the input box are not unsent text', () => {
+    const screen = ['     hi', '', '  ┃', '  ┃      ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
+    expect(opencodeInputBox(screen).text).toEqual([]);
+    expect(readPane(screen, false).state).toBe('idle');
+  });
+  test('unsent and starting are always low confidence', () => {
+    const box = ['', '  ┃', '  ┃  the brief', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
+    expect(readPane(box, false)).toMatchObject({ state: 'unsent', confidence: 'low' });
+  });
+});
+
+describe('wrapped STATUS lines', () => {
+  test('rows of a wrapped STATUS line are joined', () => {
+    const r = readPane(fixture('opencode-wrapped-status.txt'), false);
+    expect(r.status.line).toBe('STATUS: done — reordered stack is #13439 (aws staging) → #13430 (gcp staging) → #13435 (aws production), all drafts, with CI running; #13437 is dead and replaced by #13439.');
+    expect(lastStatus(['⏺ STATUS: blocked — needs the', '  staging token', '', '✻ Worked for 3s']).line).toBe('STATUS: blocked — needs the staging token');
+  });
+  test('a URL broken mid-token is joined without a space', () => {
+    expect(joinWrapped(['STATUS: done — PR https://github.com/sigmacomputing/mono-', 'node/pull/51494'])).toBe('STATUS: done — PR https://github.com/sigmacomputing/mono-node/pull/51494');
+    expect(joinWrapped(['PR https://github.com/org/repo/pull', '/12 merged'])).toBe('PR https://github.com/org/repo/pull/12 merged');
+    expect(joinWrapped(['see https://x.com/a', 'and then'])).toBe('see https://x.com/a and then');
+  });
+  test('the next paragraph or a bullet is not part of it', () => {
+    expect(lastStatus(['     STATUS: done — ok', '', '     Next steps']).line).toBe('STATUS: done — ok');
+    expect(lastStatus(['     STATUS: done — ok', '     - a bullet']).line).toBe('STATUS: done — ok');
+  });
+});

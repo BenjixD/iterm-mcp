@@ -90,11 +90,61 @@ export function isOpencodeTabBar(line: string): boolean {
 }
 
 /**
+ * The row width of a reflowed opencode screen, or undefined if it isn't
+ * reflowed. When a pane is narrowed after opencode drew it, iTerm can join
+ * its rows, each padded to the old width, into one long line, so the input
+ * box border "╹▀▀▀" ends up far from the start of its line. The old width is
+ * the one that puts the border back at column 2 and makes the most chunks
+ * start like a row (with spaces or a gutter).
+ */
+export function reflowWidth(lines: string[]): number | undefined {
+  let border = -1;
+  for (const line of lines) {
+    const i = line.indexOf('╹');
+    if (i !== -1) border = i;
+  }
+  if (border <= 10) return undefined;
+  let best: { score: number; width: number } | undefined;
+  for (let width = 40; width <= 300; width++) {
+    if (border > width && (border - 2) % width !== 0) continue;
+    let starts = 0;
+    let rowLike = 0;
+    for (const line of lines) {
+      for (let k = width; k < line.length; k += width) {
+        starts++;
+        if (' ┃╹'.includes(line[k])) rowLike++;
+      }
+    }
+    if (starts === 0) continue;
+    const score = rowLike / starts;
+    if (!best || score > best.score) best = { score, width };
+  }
+  return best && best.score >= 0.8 ? best.width : undefined;
+}
+
+/** Splits rows that iTerm joined back into rows of the given width. */
+function unreflow(lines: string[], width: number): string[] {
+  return lines.flatMap(line => {
+    if (line.length <= width) return [line];
+    const rows: string[] = [];
+    for (let k = 0; k < line.length; k += width) rows.push(line.slice(k, k + width).replace(/\s+$/, ''));
+    return rows;
+  });
+}
+
+/** Was this opencode screen reflowed (rows joined), so readings from it are less certain? */
+export function isReflowed(screen: string): boolean {
+  return reflowWidth(screen.split('\n').map(l => l.replace(/\s+$/, ''))) !== undefined;
+}
+
+/**
  * An opencode screen without its tab bar and sidebar, so only the
  * conversation column, input box and footer are left.
  */
 export function cropOpencode(screen: string): string[] {
-  const lines = screen.split('\n').map(l => l.replace(/\s+$/, ''));
+  let lines = screen.split('\n').map(l => l.replace(/\s+$/, ''));
+  const reflowed = reflowWidth(lines);
+  if (reflowed !== undefined) lines = unreflow(lines, reflowed);
   const first = lines.findIndex(l => l.trim() !== '');
   if (first !== -1 && first <= 1 && isOpencodeTabBar(lines[first])) lines[first] = '';
   const border = lines.map(l => l.includes('╹▀')).lastIndexOf(true);
@@ -164,9 +214,39 @@ export function lastStatus(lines: string[]): PaneStatus | undefined {
     const line = lines[i];
     if (/^\s*[┃>❯]/.test(line)) continue;
     const m = line.match(STATUS_LINE);
-    if (m) return { kind: m[1].toLowerCase() as PaneStatus['kind'], line: line.trim().replace(/^[⏺●•]\s*/, '') };
+    if (m) {
+      const parts = [line.trim().replace(/^[⏺●•]\s*/, '')];
+      // A long STATUS line wraps in a narrow pane: take the rows that continue it.
+      const indent = line.indexOf('STATUS');
+      for (let j = i + 1; j < lines.length && parts.length < 6; j++) {
+        const next = lines[j];
+        const lead = next.match(/^\s*/)![0].length;
+        if (next.trim() === '' || lead < indent - 2 || lead > indent + 2) break;
+        if (/^\s*[┃>❯⏺●•✻✽✶✳✢·*-]/.test(next) || STATUS_LINE.test(next)) break;
+        parts.push(next.trim());
+      }
+      return { kind: m[1].toLowerCase() as PaneStatus['kind'], line: joinWrapped(parts) };
+    }
   }
   return undefined;
+}
+
+/**
+ * Joins the rows of a wrapped line. Words get a space between them, but a
+ * URL or path that was broken mid-token ("…/mono-" + "node/pull/1") is
+ * joined back without one.
+ */
+export function joinWrapped(parts: string[]): string {
+  let out = '';
+  for (const part of parts.map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
+    if (!out) { out = part; continue; }
+    const lastToken = out.split(' ').pop() ?? '';
+    const firstToken = part.split(' ')[0];
+    const inUrl = /:\/\/|^\//.test(lastToken);
+    const brokenMidToken = inUrl && (/[-/._?=&#%~]$/.test(lastToken) || (/\//.test(firstToken) && !/:\/\//.test(firstToken)));
+    out += (brokenMidToken ? '' : ' ') + part;
+  }
+  return out;
 }
 
 /**
@@ -196,6 +276,12 @@ export interface PaneReading {
   status?: PaneStatus;
   /** Why the pane is in its state, for states that need action (model-unavailable, unsent, starting). */
   reason?: string;
+  /**
+   * "low" when the state is a guess that may be wrong: unsent and starting
+   * always (they are read from what the screen lacks), and any state without
+   * a STATUS line on a screen whose rows iTerm joined back together.
+   */
+  confidence?: 'low';
   content: string[];
 }
 
@@ -219,6 +305,8 @@ export function opencodeInputBox(screen: string): OpencodeInputBox | undefined {
   const modelLine = last && / · /.test(last[0]) ? last[0] : undefined;
   const text = (modelLine ? filled.slice(0, -1) : filled)
     .map(([r]) => r)
+    // Rows of only gutters or borders (left over from a reflowed screen) hold no text.
+    .filter(r => /[\p{L}\p{N}]/u.test(r))
     .filter(r => !/^Ask anything\b/i.test(r));
   return { text, ...(modelLine ? { modelLine } : {}) };
 }
@@ -269,7 +357,8 @@ export function readPane(screen: string, approval: boolean): PaneReading {
     state = 'starting';
     reason = 'No reply from the agent on screen yet: it may still be starting up or waiting for its brief.';
   } else state = 'idle';
-  return { ui, state, ...(status ? { status } : {}), ...(reason ? { reason } : {}), content };
+  const low = state === 'unsent' || state === 'starting' || (!status && ui === 'opencode' && isReflowed(screen));
+  return { ui, state, ...(status ? { status } : {}), ...(reason ? { reason } : {}), ...(low ? { confidence: 'low' as const } : {}), content };
 }
 
 /**

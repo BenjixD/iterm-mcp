@@ -97,6 +97,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       ...(r.state ? { state: r.state } : {}),
       ...(r.status ? { status: r.status.line } : {}),
       ...(r.reason && (!r.unchanged || r.otherTab) ? { reason: r.reason } : {}),
+      ...(r.confidence ? { confidence: r.confidence } : {}),
       ...(r.settled ? {} : { settled: false }),
       ...(r.unchanged ? { unchanged: true } : {}),
       ...(r.interrupted ? { interrupted: true } : {}),

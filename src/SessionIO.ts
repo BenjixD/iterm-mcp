@@ -176,6 +176,8 @@ export interface WaitResult {
   status?: PaneStatus;
   /** Why the pane is in its state, for model-unavailable, unsent and starting. */
   reason?: string;
+  /** "low" when the state is a guess from the screen that may be wrong (see PaneReading). */
+  confidence?: 'low';
   /** opencode: the pane shows another session (tab) than the one its agent was launched on. */
   otherTab?: { showing: string; launched: string; running?: boolean };
   /** `output` holds only lines added since this pane was last returned to you. */
@@ -423,6 +425,7 @@ export default class SessionIO {
         ...(reading.state ? { state: reading.state } : {}),
         ...(reading.status ? { status: reading.status } : {}),
         ...(reading.reason ? { reason: reading.reason } : {}),
+        ...(reading.confidence ? { confidence: reading.confidence } : {}),
         // Drop the agent UI's chrome before taking the last lines, so they are content.
         output: compactOutput(lines.join('\n'), reading.status?.line).split('\n').slice(-limit).join('\n'),
         ...(fresh !== undefined ? { outputIsNew: true } : {}),
