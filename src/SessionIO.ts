@@ -176,6 +176,8 @@ export interface WaitResult {
   status?: PaneStatus;
   /** Why the pane is in its state, for model-unavailable, unsent and starting. */
   reason?: string;
+  /** opencode: the pane shows another session (tab) than the one its agent was launched on. */
+  otherTab?: { showing: string; launched: string; running?: boolean };
   /** `output` holds only lines added since this pane was last returned to you. */
   outputIsNew?: boolean;
   /** Nothing was added since this pane was last returned to you. */

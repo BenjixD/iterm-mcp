@@ -84,6 +84,9 @@ workers. Repeat:
      tell the user which worker and why.
    - **`unsent`**: text, often the brief, is sitting in its input box. Read
      the pane; if it's your message or the brief, `send_keys ["Enter"]`.
+   - **A reason saying the pane shows another opencode session**: the
+     worker's pane switched to a different tab, so what you see isn't its
+     work. Ask the user to click the named tab in that pane.
    - **`starting`**: no reply on screen yet. Leave it for a round or two; if
      it is still starting, read the pane to see why.
    - **The user wants a worker on another model** (now, or "once it's

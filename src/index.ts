@@ -13,7 +13,7 @@ import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { MAX_WORKERS_PER_WINDOW, WorkerLayout } from "./Layout.js";
 import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, paneFromItermSessionId, withCaller } from "./ItermScript.js";
-import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
+import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import ModelSwitcher from "./ModelSwitcher.js";
@@ -59,6 +59,31 @@ async function describeProject(project: Project, outputLines = 0) {
 }
 
 /**
+ * Flags opencode panes that show another session (tab) than the one their
+ * agent was launched on, e.g. a stale tab from a failed launch: their screen
+ * state is of the wrong session. Uses opencode's own view of the launched
+ * session where it can.
+ */
+async function markOtherTabs(results: WaitResult[], paneNames?: Map<string, string>): Promise<void> {
+  const store = new ProjectStore();
+  const launchedOn = new Map<string, string>();
+  for (const a of store.agents()) launchedOn.set(a.sessionId, a.agentSessionId);
+  for (const p of store.list()) for (const s of p.sessions) if (s.agentSessionId) launchedOn.set(s.sessionId, s.agentSessionId);
+  const candidates = results.filter(r => r.ui === "opencode" && launchedOn.has(r.sessionId) && !r.error);
+  if (candidates.length === 0) return;
+  const names = paneNames ?? new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
+  await Promise.all(candidates.map(async r => {
+    const name = names.get(r.sessionId);
+    if (!name) return;
+    const tab = await checkOpencodeTab(name, launchedOn.get(r.sessionId)!).catch(() => undefined);
+    if (!tab) return;
+    r.otherTab = tab;
+    if (tab.running) r.state = "working";
+    r.reason = `This pane shows another opencode session ("${tab.showing}"), not the one its agent was launched on ("${tab.launched}")${tab.running ? ", which is still working" : ""}, so the state and output here are of the wrong session. Ask the user to switch that pane back to the "${tab.launched}" tab.`;
+  }));
+}
+
+/**
  * A wait result as text: one summary line, then one compact JSON line per
  * pane (no indentation, empty output left out), panes with news first.
  */
@@ -75,7 +100,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
       ...(r.status ? { status: r.status.line } : {}),
-      ...(r.reason && !r.unchanged ? { reason: r.reason } : {}),
+      ...(r.reason && (!r.unchanged || r.otherTab) ? { reason: r.reason } : {}),
       ...(r.settled ? {} : { settled: false }),
       ...(r.unchanged ? { unchanged: true } : {}),
       ...(r.interrupted ? { interrupted: true } : {}),
@@ -710,6 +735,7 @@ async function handleToolCall(request: CallToolRequest) {
         newOnly: args.newOnly !== false,
         returnOn: args.returnOn === "status" ? "status" : "settled",
       });
+      await markOtherTabs(results);
       return text(formatWaitResults(results, "wait_for_sessions"));
     }
     case "watch_project": {
@@ -743,6 +769,7 @@ async function handleToolCall(request: CallToolRequest) {
         returnOn: args.returnOn === "settled" ? "settled" : "status",
         stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
       });
+      await markOtherTabs(results);
       return text(formatWaitResults(results, "watch_project", labels));
     }
     case "create_sessions": {

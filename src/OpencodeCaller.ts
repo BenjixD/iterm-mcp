@@ -221,6 +221,39 @@ export async function switchOpencodeModel(agentSessionId: string, model: Opencod
   await execFilePromise(opencodeExecutable(), ['api', 'post', `/api/session/${agentSessionId}/model`, '--data', JSON.stringify({ model })], { timeout: 15_000 });
 }
 
+/** Ids of the opencode sessions that are running a turn right now. */
+export async function activeOpencodeSessions(): Promise<Set<string>> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', '/api/session/active'], { timeout: 10_000 });
+  return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
+}
+
+export interface TabCheck {
+  /** The title of the session the pane shows, from its name. */
+  showing: string;
+  /** The title of the session the agent was launched on. */
+  launched: string;
+  /** Whether the launched session is running a turn. */
+  running?: boolean;
+}
+
+/**
+ * Does an opencode pane show a different session (tab) than the one its agent
+ * was launched on? opencode names the pane after the session it shows ("OC |
+ * <title>"). Returns the mismatch, or undefined if it matches or can't tell.
+ */
+export async function checkOpencodeTab(
+  paneName: string,
+  agentSessionId: string,
+  deps: { sessionTitle: (id: string) => Promise<string | undefined>; active: () => Promise<Set<string>> } = { sessionTitle: opencodeSessionTitle, active: activeOpencodeSessions },
+): Promise<TabCheck | undefined> {
+  const showing = titleFromPaneName(paneName);
+  if (showing === undefined) return undefined;
+  const launched = await deps.sessionTitle(agentSessionId).catch(() => undefined);
+  if (!launched || titlesMatch(showing, launched)) return undefined;
+  const running = await deps.active().then(ids => ids.has(agentSessionId)).catch(() => undefined);
+  return { showing, launched, ...(running !== undefined ? { running } : {}) };
+}
+
 /** Deletes an opencode session, e.g. one a worker was started on that never got going. */
 export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
   await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
