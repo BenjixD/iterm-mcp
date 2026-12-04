@@ -1,6 +1,8 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { LOOKUP_DETAIL_HANDLER, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
+import { LOOKUP_DETAIL_HANDLER, conciseError, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
+
+import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -43,6 +45,19 @@ export interface CreateSessionResult {
   splitTarget?: 'own' | 'requested' | 'focused';
   /** Why the server's own pane couldn't be used, when splitTarget is "focused". */
   fallbackReason?: string;
+}
+
+export interface WorkerPanesResult {
+  windowId: string;
+  layout: WorkerLayout;
+  /** The pane that was split ("side" and "bottom"): the orchestrator's own. */
+  orchestratorSessionId?: string;
+  /** In order. `strip` is the row ("side", "window") or column ("bottom"); `size` is columns x rows. */
+  workers: Array<{ sessionId: string; strip: number; index: number; size: string }>;
+  /** With addTo: the worker pane that was split to make room. */
+  addedTo?: string;
+  /** False when even the best layout leaves workers smaller than MIN_WORKER_COLUMNS x MIN_WORKER_ROWS. */
+  readable: boolean;
 }
 
 export interface SessionInfo {
@@ -223,6 +238,166 @@ tell application "iTerm2"
 end tell`;
   }
 
+  /** A pane's size in characters: the given one, else this server's own, else the focused one. */
+  async paneSize(sessionId?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
+    const id = sessionId ? validateSessionId(sessionId) : ownSessionId();
+    const script = `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
+  set targetSession to missing value
+  set lookupErrors to ""
+  ${id ? findSessionLines(id).join('\n  ') : ''}
+  ${id && sessionId ? notFoundLine(id) : ''}
+  if targetSession is missing value then set targetSession to current session of current window
+  return (id of targetSession) & "|" & (columns of targetSession) & "|" & (rows of targetSession)
+end tell`;
+    const [sid, columns, rows] = (await retryTransient(() => this.run(script))).trim().split('|');
+    return { sessionId: sid, columns: Number(columns), rows: Number(rows) };
+  }
+
+  /**
+   * Opens `workers` panes for agent workers, grouped together, sized from the
+   * orchestrator pane (see planLayout). "side" and "bottom" split the
+   * orchestrator's pane once and keep it as the larger part; "window" opens
+   * a new window.
+   */
+  async createWorkerPanes(options: { workers: number; layout?: WorkerLayout | 'auto'; sessionId?: string; addTo?: string; profile?: string }): Promise<WorkerPanesResult> {
+    if (options.addTo) return this.addWorkerPanes(options.addTo, options.workers, options.profile);
+    const target = await this.paneSize(options.sessionId);
+    const prefer = options.layout && options.layout !== 'auto' ? options.layout : undefined;
+    const plan = planLayout(options.workers, target.columns, target.rows, prefer);
+    return this.createFromPlan(plan, target.sessionId, options.profile);
+  }
+
+  /**
+   * Adds workers to an existing group by splitting one of its panes, so the
+   * orchestrator's pane isn't split again. iTerm shares space equally among
+   * siblings, so the group rebalances. Stacks when the panes stay tall
+   * enough, else goes side by side, else opens a new window.
+   */
+  private async addWorkerPanes(addTo: string, workers: number, profile?: string): Promise<WorkerPanesResult> {
+    const target = await this.paneSize(addTo);
+    const n = workers + 1;
+    const stack = Math.floor((target.rows - workers) / n) >= MIN_WORKER_ROWS;
+    const beside = Math.floor((target.columns - workers) / n) >= MIN_WORKER_COLUMNS;
+    if (!stack && !beside) {
+      const plan = planLayout(workers, target.columns, target.rows, 'window');
+      return this.createFromPlan(plan, target.sessionId, profile);
+    }
+    const plan: LayoutPlan = {
+      layout: stack ? 'side' : 'bottom',
+      strips: Array(n).fill(1),
+      workerColumns: stack ? target.columns : Math.floor((target.columns - workers) / n),
+      workerRows: stack ? Math.floor((target.rows - workers) / n) : target.rows,
+      readable: true,
+    };
+    const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
+    const split = stack ? 'split horizontally' : 'split vertically';
+    const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
+    for (let i = 1; i <= workers; i++) lines.push(`tell c_${i - 1} to set c_${i} to (${split} ${withProfile})`);
+    lines.push('delay 0.2');
+    const out = [`((id of targetWindow) as string) & "|"`];
+    for (let i = 1; i <= workers; i++) out.push(`(id of c_${i}) & "|0|${i}|" & (columns of c_${i}) & "x" & (rows of c_${i})`);
+    lines.push(`return ${out.join(' & linefeed & ')}`);
+    const stdout = await this.run(`${LOOKUP_DETAIL_HANDLER}\ntell application "iTerm2"\n  ${lines.join('\n  ')}\nend tell`);
+    const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const workersOut = cells.map(cell => {
+      const [sessionId, strip, index, size] = cell.split('|');
+      return { sessionId, strip: Number(strip), index: Number(index), size };
+    });
+    return { windowId: (header ?? '').split('|')[0], layout: plan.layout, workers: workersOut, readable: true, addedTo: target.sessionId };
+  }
+
+  /**
+   * Opens a new window and returns its pane once its size has settled: a new
+   * window reports a default size for a moment before iTerm sizes it.
+   */
+  private async openWindow(profile?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
+    const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
+    const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${withProfile})\n  return id of current session of w\nend tell`)).trim();
+    let last = await this.paneSize(sessionId);
+    for (let i = 0; i < 8; i++) {
+      await new Promise(resolve => setTimeout(resolve, this.settlePollMs));
+      const now = await this.paneSize(sessionId);
+      if (now.columns === last.columns && now.rows === last.rows && i > 0) return now;
+      last = now;
+    }
+    return last;
+  }
+
+  /** Delay between size checks while a new window settles (tests set it to 0). */
+  settlePollMs = 250;
+
+  private async createFromPlan(plan: LayoutPlan, orchestratorId: string, profile?: string): Promise<WorkerPanesResult> {
+    if (plan.layout === 'window') {
+      // Plan inside the real window, which may be much bigger than the pane we came from.
+      const count = plan.strips.reduce((a, b) => a + b, 0);
+      const win = await this.openWindow(profile);
+      plan = planLayout(count, win.columns, win.rows, 'window');
+      orchestratorId = win.sessionId;
+    }
+    const stdout = await this.run(this.buildWorkerScript(plan, orchestratorId, profile));
+    const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const [windowId, orchestrator] = (header ?? '').split('|');
+    const count = plan.strips.reduce((a, b) => a + b, 0);
+    if (!windowId || cells.length !== count) {
+      throw new Error(`Unexpected response from iTerm2 while creating worker panes: ${stdout}`);
+    }
+    const workers = cells.map(cell => {
+      const [sessionId, strip, index, size] = cell.split('|');
+      return { sessionId, strip: Number(strip), index: Number(index), size };
+    });
+    return {
+      windowId,
+      layout: plan.layout,
+      ...(plan.layout !== 'window' ? { orchestratorSessionId: orchestrator } : {}),
+      workers,
+      readable: plan.readable,
+    };
+  }
+
+  buildWorkerScript(plan: LayoutPlan, orchestratorId: string, profile?: string): string {
+    const withProfile = profile && profile.trim() !== ''
+      ? `with profile "${escapeAppleScriptLiteral(profile)}"`
+      : 'with default profile';
+    const byRows = plan.layout !== 'bottom';
+    const stripSplit = byRows ? 'split horizontally' : 'split vertically';
+    const cellSplit = byRows ? 'split vertically' : 'split horizontally';
+    const lines: string[] = [];
+    if (plan.layout === 'window') {
+      // orchestratorId is the new window's first pane (see createFromPlan): fill that window.
+      lines.push(`set lookupErrors to ""`);
+      lines.push(...findSessionLines(validateSessionId(orchestratorId), 'c_0_0', 'targetWindow'));
+      lines.push(notFoundLine(orchestratorId, 'c_0_0'));
+    } else {
+      lines.push(`set lookupErrors to ""`);
+      lines.push(...findSessionLines(validateSessionId(orchestratorId), 'orch', 'targetWindow'));
+      lines.push(notFoundLine(orchestratorId, 'orch'));
+      lines.push(`tell orch to set c_0_0 to (${plan.layout === 'side' ? 'split vertically' : 'split horizontally'} ${withProfile})`);
+    }
+    // Strips first, each split from the previous one so they stay in order;
+    // then the cells within each strip.
+    for (let s = 1; s < plan.strips.length; s++) {
+      lines.push(`tell c_${s - 1}_0 to set c_${s}_0 to (${stripSplit} ${withProfile})`);
+    }
+    plan.strips.forEach((count, s) => {
+      for (let i = 1; i < count; i++) lines.push(`tell c_${s}_${i - 1} to set c_${s}_${i} to (${cellSplit} ${withProfile})`);
+    });
+    if (plan.layout !== 'window') lines.push(`tell orch to select`);
+    lines.push(`delay 0.2`);
+    const out = [`((id of targetWindow) as string) & "|" & ${plan.layout === 'window' ? '""' : '(id of orch)'}`];
+    plan.strips.forEach((count, s) => {
+      for (let i = 0; i < count; i++) {
+        out.push(`(id of c_${s}_${i}) & "|${s}|${i}|" & (columns of c_${s}_${i}) & "x" & (rows of c_${s}_${i})`);
+      }
+    });
+    lines.push(`return ${out.join(' & linefeed & ')}`);
+    return `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
+  ${plan.layout === 'window' ? 'activate' : ''}
+  ${lines.join('\n  ')}
+end tell`;
+  }
+
   /** Lists every session in every iTerm2 window. */
   async listSessions(): Promise<SessionInfo[]> {
     const script = `tell application "iTerm2"
@@ -294,14 +469,14 @@ end tell`;
       try {
         results.push({ ok: true, result: await this.createSession(layout) });
       } catch (error) {
-        results.push({ ok: false, error: (error as Error).message });
+        results.push({ ok: false, error: conciseError(error) });
       }
     }
     return results;
   }
 
   /** Closes several sessions concurrently; each succeeds or fails on its own. */
-  async closeSessions(sessionIds: string[]): Promise<Array<{ sessionId: string; ok: boolean; error?: string }>> {
+  async closeSessions(sessionIds: string[]): Promise<Array<{ sessionId: string; ok: boolean; alreadyClosed?: boolean; error?: string }>> {
     if (!Array.isArray(sessionIds) || sessionIds.length === 0) throw new Error('sessionIds must be a non-empty array');
     const unique = [...new Set(sessionIds.map(String))];
     return Promise.all(unique.map(async sessionId => {
@@ -309,7 +484,9 @@ end tell`;
         await this.closeSession(sessionId);
         return { sessionId, ok: true };
       } catch (error) {
-        return { sessionId, ok: false, error: (error as Error).message };
+        // Already gone (the agent exited, or the user closed it): that is what the caller wanted.
+        if (/iTerm session not found/.test(String((error as Error)?.message))) return { sessionId, ok: true, alreadyClosed: true };
+        return { sessionId, ok: false, error: conciseError(error) };
       }
     }));
   }

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { callerAgentSessionId, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
-import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane } from './PaneState.js';
+import { callerAgentSessionId, conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -310,7 +310,7 @@ export default class SessionIO {
         lastSentAt.set(id, this.now());
         return { result: { sessionId: id, ok: true, ...(collapse && hasNewline ? { collapsed: true } : {}) }, typed };
       } catch (error) {
-        return { result: { sessionId: String(sessionId), ok: false, error: (error as Error).message }, typed };
+        return { result: { sessionId: String(sessionId), ok: false, error: conciseError(error) }, typed };
       }
     }));
 
@@ -397,7 +397,8 @@ export default class SessionIO {
         ...(reading.ui ? { ui: reading.ui } : {}),
         ...(reading.state ? { state: reading.state } : {}),
         ...(reading.status ? { status: reading.status } : {}),
-        output: lines.slice(-limit).join('\n'),
+        // Drop the agent UI's chrome before taking the last lines, so they are content.
+        output: compactOutput(lines.join('\n'), reading.status?.line).split('\n').slice(-limit).join('\n'),
         ...(fresh !== undefined ? { outputIsNew: true } : {}),
         ...(fresh !== undefined && fresh.length === 0 ? { unchanged: true } : {}),
         ...(looksScrolled(latest) ? { looksScrolled: true } : {}),
@@ -410,7 +411,7 @@ export default class SessionIO {
       try {
         id = validateSessionId(String(rawId ?? ''));
       } catch (error) {
-        return finish({ sessionId: String(rawId), settled: false, waitedMs: 0, error: (error as Error).message });
+        return finish({ sessionId: String(rawId), settled: false, waitedMs: 0, error: conciseError(error) });
       }
 
       let previous: string | undefined;
@@ -425,7 +426,7 @@ export default class SessionIO {
           latest = await this.readContents(id);
         } catch (error) {
           if (any) stopAll = true;
-          return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: (error as Error).message });
+          return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: conciseError(error) });
         }
         const t = this.now();
         const approval = detectApprovalPrompt(latest);

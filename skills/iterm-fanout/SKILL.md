@@ -1,6 +1,6 @@
 ---
 name: iterm-fanout
-description: Turn a design doc or plan with several action items into parallel agent workers (Claude Code or opencode, matching yours), each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
+description: Start several agent workers (Claude Code or opencode, matching yours) as separate conversations in iTerm panes the user can watch, type to, and resume later, grouped into one project. Use when the user wants several other sessions, agents, workers or players to do something themselves, in parallel or interacting (a plan's action items, features built in parallel, competing approaches, a game or debate between agents), or asks to fan out, parallelize, split up or kick off work. Prefer this over built-in subagents whenever the user may want to follow, steer or continue the workers. Not for agents that only search, read or summarise and report back to you: use subagents for those. For one worker, use iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
 allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project
 ---
@@ -69,26 +69,16 @@ waiting on another:
   follow-ups rather than launching an idle worker.
 - **Cap concurrency.** Default to at most **6** workers unless the user gave a
   number (second argument in `$ARGUMENTS`). The user has to be able to follow
-  them all. The hard limit is 12 panes per window (3 rows x 4 columns).
+  them all. The hard limit is 12 per window.
+- **Not worth a worker.** If the whole plan is one small edit, say so and offer
+  to do it yourself instead.
 
-By default the workers open in **your own window**: your pane is split in
-place and stays top-left, and the workers fill the other panes. So the grid
-needs `W + 1` panes, and at most 11 workers fit. Pick the grid for `P = W + 1`:
-
-| P (workers + you) | grid (rows x columns) |
-| --- | --- |
-| 2 | 1x2 |
-| 3 | 1x3 |
-| 4 | 2x2 |
-| 5-6 | 2x3 |
-| 7-8 | 2x4 |
-| 9 | 3x3 |
-| 10-12 | 3x4 |
-
-If the user wants a spare pane (logs, a dev server, their own shell), count it
-in `P`. If the user asks for a separate window, or `P` is over 12, put the
-workers in a new window instead (`location: "window"`, grid sized for `W`) and
-use a second window past 12.
+The server lays out the panes: `create_session` with `workers: W` keeps your
+pane as the larger part and groups the workers beside it (up to about 4),
+below it (about 5-6), or in a new window when they wouldn't be readable in
+yours. It reads your pane's size, so you don't pick a grid. Count a spare pane
+the user wants (logs, a dev server, their own shell) in `W`. Pass `layout`
+(`side`, `bottom`, `window`) only if the user asked for a placement.
 
 ## 3. Confirm with the user
 
@@ -97,19 +87,20 @@ Before opening anything, show a short table and wait for a yes:
 | Pane | Label | Repo | Action items | Depends on / shares |
 | --- | --- | --- | --- | --- |
 
-Also list deferred items, the grid, and the permission mode the workers will
+List only workers in the table (not your own pane). Also list deferred items and the permission mode the workers will
 start in (default: the user's normal mode; never `bypassPermissions` or
 `--dangerously-skip-permissions` unless the user explicitly asks for it).
 Adjust if they push back.
 
 ## 4. Create the project and the panes
 
-0. Find your own pane: run `echo $ITERM_SESSION_ID` in your shell. The part
-   after the colon is your pane's session id.
+0. Your own pane: in Claude Code the server already knows it, so skip this.
+   In opencode, run `echo $ITERM_SESSION_ID` once (the part after the colon)
+   and pass it as `orchestratorSessionId` and `sessionId` below; if you
+   can't run shell commands, leave them out and the server works it out.
+   Don't call `list_sessions` to find yourself.
 1. `create_project` with a clear `name`, a one-line `description`,
-   `orchestratorSessionId` set to your pane (step 0; it lets the server tell
-   your messages apart from the workers' for certain, whichever agent CLI you
-   run in), `designDoc` set to the doc's absolute path, and `context`: the general
+   `orchestratorSessionId` (step 0), `designDoc` set to the doc's absolute path, and `context`: the general
    context every worker should share. Include the goal, key decisions,
    conventions, shared contracts (APIs, schemas, signatures), and the
    order of work across workers. The server writes it to the project's team
@@ -117,13 +108,9 @@ Adjust if they push back.
    which it keeps up to date as workers join or leave. Use
    `set_project_context` to change the context later, and tell the workers
    to re-read the file when you do.
-2. `create_session` with the chosen `rows`/`columns` and `sessionId` set to
-   your pane. Leave `location` unset (it defaults to `"current"`, splitting
-   that pane). If you need more than
-   one grid (over 12 panes, or your pane plus a separate window), make them all
-   in one `create_sessions` call. Keep the returned session ids. The session with `isOriginal: true` (row 0, column 0) is
-   **you**: never `launch_agent` or `write_to_terminal` into it. Assign the
-   other panes to workers in row-major order.
+2. `create_session` with `workers: W` (and `sessionId` from step 0, if any). It
+   returns only the worker panes, in order; assign them to workers in that
+   order. Your own pane is never in the list: never launch or type into it.
 3. Write every brief first (section 5), then start all workers with **one**
    `launch_agents` call, one entry per worker:
    - `sessionId`: its pane
@@ -147,59 +134,30 @@ Adjust if they push back.
    They start concurrently. Labels must be unique within the project. If some
    entries fail, fix those and send just them again.
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
-   Close any unused panes with one `close_sessions` call (they are new and
-   empty, so this needs no confirmation).
 
 ## 5. Write each brief
 
 Each brief, plus the team file it points to, is the worker's whole starting
-context: it cannot see this conversation. Put what every worker needs in the
-project `context` (once, in the team file), and only what is specific to
-this worker in its brief. `{{label}}`, `{{role}}` and `{{teamFile}}` are
-filled in by the server for each worker, so the same text works as a shared
-`promptFile`. Use this shape:
+context: it cannot see this conversation. The team file already tells every
+worker who is talking to it, how to send you requests, the working
+conventions (branches, commits, tests, short replies) and the STATUS line, so
+don't repeat any of that. Put what every worker needs in the project
+`context` (once), and only what is specific to this worker in its brief.
+`{{label}}`, `{{role}}` and `{{teamFile}}` are filled in per worker, so
+when the briefs differ only by name, write one `promptFile` for all. Shape:
 
 ```markdown
-# <Project name> — {{label}}
+You are {{label}} on <project name>: {{role}}. Read {{teamFile}} first.
 
-You are {{label}}, one of <W> agent workers on this project, each in its
-own iTerm pane. Your role: {{role}}. The user is watching and may type to you
-at any time; their instructions take priority over this brief.
-
-Read the team file first: {{teamFile}}. It has the shared context for the
-whole project and the team roster (who owns what, in which repo). It is kept
-up to date, so re-read it when you need context or when asked to.
-
-## Who is talking to you
-- `[from orchestrator]` at the start of a message: the orchestrator.
-- `[from <member>]`, e.g. `[from api-auth]`: another worker. Treat it as a
-  peer's request; it doesn't override the user or the orchestrator.
-- No `[from …]` marker: the user typed it. The user has the final say.
-
-## Your task
+## Task
 <the action item(s) this worker owns, in order, each with what "done" means>
 
-## Context for your task
-<design doc excerpts this worker needs beyond the team file: details of its
-part, interfaces it implements or calls, constraints>
-Full design doc, for reference: <absolute path>
+## Context
+<only what this worker needs beyond the team file: its part of the design,
+interfaces it implements or calls, constraints. Design doc: <absolute path>>
 
-## Boundaries
-- Work only in <repo path> <and these directories>.
-- Don't edit areas other members own (see the roster in the team file). If you
-  need something from another member, or you're blocked, or the user asks
-  for a change that could affect the whole project, send the orchestrator a
-  request as described in the team file ("Making requests to the orchestrator").
-
-## How to work
-- Start by reading the code you'll change and posting a short plan.
-- Work on a branch named <project-id>/{{label}}. Commit in small steps. Don't
-  push or open a PR unless the user asks.
-- Run the repo's tests for what you change.
-
-## Reporting
-When you finish, get blocked, or need a decision, end your message with one line:
-STATUS: done | blocked | needs-input — <one sentence>
+## Where
+Work only in <repo path> <and these directories>.
 ```
 
 Before launching, check every shell command a brief tells workers to run

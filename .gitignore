@@ -5,3 +5,4 @@ build/
 tmp
 evals/runs/
 evals/workspace/
+evals/routing/results/

@@ -11,13 +11,16 @@ import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
+import { MAX_WORKERS_PER_WINDOW, WorkerLayout } from "./Layout.js";
 import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, paneFromItermSessionId, withCaller } from "./ItermScript.js";
 import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
+import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
+import { SERVER_INSTRUCTIONS } from "./instructions.js";
 
 const projectIdProperty = {
   type: "string",
@@ -61,10 +64,25 @@ async function describeProject(project: Project, outputLines = 0) {
 function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<string, string>): string {
   const news = (r: WaitResult) => Boolean(r.needsApproval || r.error || (r.settled && !r.unchanged));
   const ordered = [...results].sort((a, b) => Number(news(b)) - Number(news(a)));
+  // Only what the next step needs: who, state, status, flags that aren't the
+  // usual case, and the new output without the agent UI's chrome.
   const lines = ordered.map(r => {
-    const { output, ...rest } = r;
     const label = labels?.get(r.sessionId);
-    return JSON.stringify({ ...(label ? { label } : {}), ...rest, ...(output ? { output } : {}) });
+    const output = r.output && !r.unchanged ? compactOutput(r.output, r.status?.line) : "";
+    return JSON.stringify({
+      ...(label ? { label } : {}),
+      sessionId: r.sessionId,
+      ...(r.state ? { state: r.state } : {}),
+      ...(r.status ? { status: r.status.line } : {}),
+      ...(r.settled ? {} : { settled: false }),
+      ...(r.unchanged ? { unchanged: true } : {}),
+      ...(r.interrupted ? { interrupted: true } : {}),
+      ...(r.needsApproval ? { needsApproval: true, approvalPrompt: r.approvalPrompt } : {}),
+      ...(r.approvalAnswered ? { approvalAnswered: true } : {}),
+      ...(r.looksScrolled ? { looksScrolled: true } : {}),
+      ...(r.error ? { error: r.error } : {}),
+      ...(output ? { output } : {}),
+    });
   });
 
   const count = (f: (r: WaitResult) => unknown) => results.filter(f).length;
@@ -97,6 +115,24 @@ const launchAgentProperties = {
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
             model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' (opencode assumes the anthropic provider) or 'provider/model' for opencode. 'default' leaves it to the agent CLI." },
             command: { type: "string", description: "Agent command. Leave it out to start the same agent CLI you are running in (claude or opencode). Defaults to $ITERM_MCP_AGENT_COMMAND if set." }
+};
+
+const workerPaneProperties = {
+            workers: {
+              type: "integer",
+              minimum: 1,
+              maximum: MAX_WORKERS_PER_WINDOW,
+              description: "Open exactly this many panes for agent workers, grouped together and sized to stay readable, while your pane keeps the larger part. Use this for workers instead of rows/columns. Returns only the worker panes."
+            },
+            addTo: {
+              type: "string",
+              description: "With workers: add them to an existing group of worker panes by splitting this worker pane (e.g. the last one you opened), instead of splitting your own pane again."
+            },
+            layout: {
+              type: "string",
+              enum: ["auto", "side", "bottom", "window"],
+              description: "With workers: \"auto\" (default) picks from your pane's size: beside your pane (side), below it (bottom), or a new window when they wouldn't be readable in this one. Set it only if the user asked for a placement."
+            },
 };
 
 const createSessionProperties = {
@@ -168,6 +204,13 @@ const server = new Server(
   }
 );
 
+// SDK 0.6.0 predates server instructions, so add them to its initialize result.
+if (!process.env.ITERM_MCP_NO_INSTRUCTIONS) {
+  const internals = server as unknown as { _oninitialize: (request: unknown) => Promise<Record<string, unknown>> };
+  const initialize = internals._oninitialize.bind(server);
+  internals._oninitialize = async (request: unknown) => ({ ...(await initialize(request)), instructions: SERVER_INSTRUCTIONS });
+}
+
 server.setRequestHandler(ListToolsRequestSchema, async () => {
   return {
     tools: [
@@ -218,10 +261,11 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_session",
-        description: `Divides an iTerm pane into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. By default (location "current") it splits the pane you are running in, in place: that original pane stays top-left (isOriginal: true) and the rest are new. When the original pane is your own, never launch an agent or type commands into it. Use location "window" or "tab" for a fresh window or tab instead. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
+        description: `Opens panes. For agent workers, pass workers: N: the panes are grouped beside or below your pane (or in a new window) and sized to stay readable. Otherwise it divides an iTerm pane into a grid of split panes, at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. By default (location "current") it splits the pane you are running in, in place: that original pane stays top-left (isOriginal: true) and the rest are new. When the original pane is your own, never launch an agent or type commands into it. Use location "window" or "tab" for a fresh window or tab instead. Returns the session id of every pane; pass a session id to the other tools to target that pane.`,
         inputSchema: {
           type: "object",
           properties: {
+            ...workerPaneProperties,
             ...createSessionProperties
           }
         }
@@ -520,6 +564,17 @@ async function handleToolCall(request: CallToolRequest) {
     case "create_session": {
       const args = request.params.arguments ?? {};
       const manager = new SessionManager();
+      if (args.workers !== undefined) {
+        const layout = optionalString(args.layout) as WorkerLayout | "auto" | undefined;
+        if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
+        const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout, sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile) });
+        const where = r.addedTo
+          ? `next to worker pane ${r.addedTo}, in the same group`
+          : r.layout === "window"
+          ? "in a new window"
+          : `${r.layout === "side" ? "to the right of" : "below"} your pane (${r.orchestratorSessionId}), which keeps the larger part; never launch an agent or type into it`;
+        return text(`Opened ${r.workers.length} worker pane(s) ${where}. Workers in order (size is columns x rows):${r.readable ? "" : " Warning: the panes are smaller than 80x12 and may be hard to read; consider fewer workers."}\n${JSON.stringify(r.workers.map(w => ({ sessionId: w.sessionId, size: w.size })))}`);
+      }
       const result = await manager.createSession(toCreateOptions(args));
       const fallback = result.splitTarget === "focused" ? ` Note: ${result.fallbackReason}` : "";
       const where = result.location === "current"
@@ -529,7 +584,7 @@ async function handleToolCall(request: CallToolRequest) {
       return {
         content: [{
           type: "text",
-          text: `${where} Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions, null, 2)}`
+          text: `${where} Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions)}`
         }]
       };
     }
@@ -550,7 +605,7 @@ async function handleToolCall(request: CallToolRequest) {
       const warn = manager.lastListErrors.length
         ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`
         : "";
-      return text(JSON.stringify(sessions, null, 2) + warn);
+      return text(JSON.stringify(sessions) + warn);
     }
     case "close_session": {
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);
@@ -588,7 +643,7 @@ async function handleToolCall(request: CallToolRequest) {
         : "";
       const markedAs = [...new Set(marks.values())];
       const markNote = markedAs.length ? ` Messages to agents were marked "[from ${markedAs.join(", ")}]" so they know who sent them.` : "";
-      return text(`Sent to ${sent} of ${results.length} session(s).${markNote} They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results, null, 2)}`);
+      return text(`Sent to ${sent} of ${results.length} session(s).${markNote} They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results)}`);
     }
     case "send_keys": {
       const args = request.params.arguments ?? {};
@@ -638,14 +693,17 @@ async function handleToolCall(request: CallToolRequest) {
       const layouts = Array.isArray(args.layouts) ? args.layouts.map(toCreateOptions) : [];
       const results = await new SessionManager().createSessions(layouts);
       const ok = results.filter(r => r.ok).length;
-      return text(`Created ${ok} of ${results.length} layout(s). Panes marked isOriginal are pre-existing; if one is your own pane, don't launch agents or type into it.\n${JSON.stringify(results, null, 2)}`);
+      return text(`Created ${ok} of ${results.length} layout(s). Panes marked isOriginal are pre-existing; if one is your own pane, don't launch agents or type into it.\n${JSON.stringify(results)}`);
     }
     case "launch_agents": {
       const args = request.params.arguments ?? {};
       const agents = Array.isArray(args.agents) ? args.agents.map(toLaunchOptions) : [];
       const results = await new AgentLauncher().launchMany(agents);
       const ok = results.filter(r => r.ok).length;
-      return text(`Started ${ok} of ${results.length} agent(s). Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(results, null, 2)}`);
+      const brief = results.map(r => r.ok
+        ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
+        : r);
+      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}. Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
     }
     case "close_sessions": {
       const args = request.params.arguments ?? {};
@@ -653,7 +711,7 @@ async function handleToolCall(request: CallToolRequest) {
       const results = await new SessionManager().closeSessions(ids);
       new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
       const ok = results.filter(r => r.ok).length;
-      return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results, null, 2)}`);
+      return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
@@ -666,7 +724,7 @@ async function handleToolCall(request: CallToolRequest) {
         orchestratorSessionId: orchestrator.pane,
         orchestratorAgentSessionId: orchestrator.agentSessionId,
       });
-      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project, null, 2)}`);
+      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project)}`);
     }
     case "set_project_context": {
       const args = request.params.arguments ?? {};
@@ -683,14 +741,14 @@ async function handleToolCall(request: CallToolRequest) {
         createdAt: p.createdAt,
         sessionCount: p.sessions.length,
       }));
-      return text(projects.length ? JSON.stringify(projects, null, 2) : "No projects yet. Use create_project to make one.");
+      return text(projects.length ? JSON.stringify(projects) : "No projects yet. Use create_project to make one.");
     }
     case "get_project": {
       const args = request.params.arguments ?? {};
       const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
       const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
       const described = await describeProject(project, outputLines);
-      return text(JSON.stringify({ ...described, teamFile: new ProjectStore().teamFilePath(project.id) }, null, 2));
+      return text(JSON.stringify({ ...described, teamFile: new ProjectStore().teamFilePath(project.id) }));
     }
     case "add_session_to_project": {
       const args = request.params.arguments ?? {};
@@ -739,7 +797,7 @@ async function handleToolCall(request: CallToolRequest) {
           const failed = results.filter(r => !r.ok);
           closed = results.length - failed.length;
           if (failed.length) {
-            return text(`Closed ${closed} pane(s), but ${failed.length} could not be closed, so project ${project.id} was kept.\n${JSON.stringify(failed, null, 2)}`);
+            return text(`Closed ${closed} pane(s), but ${failed.length} could not be closed, so project ${project.id} was kept.\n${JSON.stringify(failed)}`);
           }
         }
       }
@@ -751,7 +809,7 @@ async function handleToolCall(request: CallToolRequest) {
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const result = await new AgentLauncher().launch(toLaunchOptions(args));
-      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
+      return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
     }
     default:
       throw new Error("Unknown tool");
@@ -803,6 +861,11 @@ async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => P
 
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const started = Date.now();
+  if (process.env.ITERM_MCP_DRY_RUN) {
+    const result = text(`Dry run: ${request.params.name} was not executed. Stop here and say which tool you would have used and why.`);
+    traceToolCall(request.params.name, request.params.arguments, started, result);
+    return result;
+  }
   try {
     const result = await asCaller(request, () => handleToolCall(request));
     traceToolCall(request.params.name, request.params.arguments, started, result);

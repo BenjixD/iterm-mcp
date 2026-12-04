@@ -50,7 +50,7 @@ The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which 
 ### Session management
 | Tool | Parameters | What it does |
 | --- | --- | --- |
-| `create_session` | `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | Splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
+| `create_session` | `workers?` (1-12), `layout?` (`"auto"`, `"side"`, `"bottom"`, `"window"`), `addTo?`, `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | With `workers: N`, opens exactly N panes for agent workers, grouped together, and returns only those. It reads your pane's size: up to about 4 workers stack beside your pane, 5-6 go below it, and more (or any that wouldn't stay at least 80x12 characters) go to a new window, planned at that window's real size. Your pane keeps at least half the window and at least 80x20. `addTo` adds workers to an existing group by splitting one of its panes, so your pane isn't split again. Without `workers`, it splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
 | `list_sessions` | `projectId?` | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. Panes in a project also show `projectId` and `label`, and the server's own pane is marked `isSelf`. `projectId` lists only that project's panes. |
 | `close_session` | `sessionId` | Closes one pane. |
 | `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
@@ -241,6 +241,21 @@ scores the run. See [evals/README.md](evals/README.md).
 ```bash
 evals/run.sh --players 3
 ```
+
+Run the routing evals: realistic prompts, run headless in Claude Code and
+opencode with the server in dry-run mode (`ITERM_MCP_DRY_RUN=1`, so no panes
+open), checking whether the agent picks iTerm workers or a subagent, and how
+many workers it proposes for a plan. See
+[evals/routing/RESULTS.md](evals/routing/RESULTS.md).
+```bash
+node evals/routing/run.mjs --cli opencode --repeat 3
+node evals/routing/run.mjs --cli opencode --sizing
+```
+
+The server sends instructions in its initialize result (`src/instructions.ts`),
+which Claude Code and opencode put in the system prompt: when to use iTerm
+workers instead of built-in subagents. Set `ITERM_MCP_NO_INSTRUCTIONS=1` to
+leave them out.
 
 Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
 started with `launch_agent(s)` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and

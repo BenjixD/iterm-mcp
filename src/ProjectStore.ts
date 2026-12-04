@@ -333,5 +333,13 @@ export function renderTeamFile(project: Project, path: string): string {
           'This project has no orchestrator session, so put requests in your STATUS line instead.',
           '',
         ]),
+    '## How everyone works',
+    '',
+    '- The user is watching your pane and may type to you at any time; their instructions come first.',
+    '- Stay within your task and the places your brief names. Don\'t edit what other members own (see the roster).',
+    '- For code: read what you\'ll change first, work on a branch named `<project id>/<your label>`, commit in small steps, run the tests for what you change, and don\'t push or open a PR unless the user asks.',
+    '- Keep replies short: the orchestrator reads your pane. Don\'t repeat your brief or paste long logs; point to files instead.',
+    '- When you finish, get blocked, or need a decision, end your message with one line: `STATUS: done | blocked | needs-input — <one sentence>`.',
+    '',
   ].join('\n');
 }

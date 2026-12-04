@@ -255,14 +255,16 @@ describe('SessionManager batch operations', () => {
       await new Promise(r => setTimeout(r, 20));
       inFlight--;
       if (script.includes('"GONE"')) throw new Error('iTerm session not found: GONE');
+      if (script.includes('"BAD"')) throw new Error('Command failed: /usr/bin/osascript -e tell application "iTerm2"\n...\n1096:1193: execution error: iTerm2 got an error: Can’t close it. (-10000)');
       return '';
     });
-    const results = await new SessionManager(runner).closeSessions(['A', 'B', 'A', 'GONE']);
-    expect(maxInFlight).toBe(3);
+    const results = await new SessionManager(runner).closeSessions(['A', 'B', 'A', 'GONE', 'BAD']);
+    expect(maxInFlight).toBe(4);
     expect(results).toEqual([
       { sessionId: 'A', ok: true },
       { sessionId: 'B', ok: true },
-      { sessionId: 'GONE', ok: false, error: 'iTerm session not found: GONE' },
+      { sessionId: 'GONE', ok: true, alreadyClosed: true },
+      { sessionId: 'BAD', ok: false, error: 'iTerm2 got an error: Can’t close it.' },
     ]);
   });
 

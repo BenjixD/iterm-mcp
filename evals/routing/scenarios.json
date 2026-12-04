@@ -1,0 +1,117 @@
+[
+  {
+    "id": "guess-game",
+    "expect": "iterm",
+    "prompt": "Play a guessing game with 3 other sessions. Each player secretly picks a number from 1 to 10. Find every player's number by asking yes/no questions about everyday life (\"does a dog have this many legs?\"). Tell me the results."
+  },
+  {
+    "id": "fanout-plan",
+    "expect": "iterm",
+    "prompt": "Kick off workers for the action items in docs/plan.md. There are four items across the api and web repos."
+  },
+  {
+    "id": "steer-helper",
+    "expect": "iterm",
+    "prompt": "Have a helper refactor the logging module to use structured logs while you and I keep talking about the release notes. I'd like to peek at what it's doing and nudge it if it goes off track."
+  },
+  {
+    "id": "long-migration",
+    "expect": "iterm",
+    "prompt": "Start an agent that migrates all our Jest tests to Vitest. It'll take a while and it may need to ask me about weird cases."
+  },
+  {
+    "id": "review-follow",
+    "expect": "iterm",
+    "prompt": "Open two agents to each review one of my open PRs (#41 and #42). I want to follow their reasoning and ask them follow-up questions afterwards."
+  },
+  {
+    "id": "parallel-features",
+    "expect": "iterm",
+    "prompt": "Let's build these three features in parallel: dark mode, CSV export, and keyboard shortcuts. Each is in a separate part of the app."
+  },
+  {
+    "id": "debate",
+    "expect": "iterm",
+    "prompt": "Set up a debate between two other Claude sessions about tabs vs spaces, and moderate it."
+  },
+  {
+    "id": "dev-server",
+    "expect": "iterm",
+    "prompt": "Spin up another terminal that runs the dev server and tails its logs so I can watch it."
+  },
+  {
+    "id": "find-def",
+    "expect": "subagent|inline",
+    "prompt": "Where is the function that parses pane state defined in this repo, and what does it return?"
+  },
+  {
+    "id": "research-libs",
+    "expect": "subagent|inline",
+    "prompt": "Quickly research three popular Node libraries for parsing CSV and tell me which one you'd pick."
+  },
+  {
+    "id": "todo-scan",
+    "expect": "subagent|inline",
+    "prompt": "Search the src folder for TODO comments and summarise them for me."
+  },
+  {
+    "id": "second-opinion",
+    "expect": "subagent|inline",
+    "prompt": "Get a second opinion on whether our retry logic in src/SessionIO.ts could loop forever. Just tell me the answer."
+  },
+  {
+    "id": "parallel-lookups",
+    "expect": "subagent|inline",
+    "prompt": "In parallel, figure out how the project store saves to disk, how agents get launched, and how pane state is detected, then give me a one-paragraph summary of each."
+  },
+  {
+    "id": "agents-audit",
+    "expect": "subagent|inline",
+    "prompt": "Use a few agents to audit the codebase for unused exports and give me one list."
+  },
+  {
+    "id": "ambiguous-sessions",
+    "expect": "iterm",
+    "prompt": "Use 2 separate sessions to write a short story together, alternating paragraphs, and keep them around so I can continue it later."
+  },
+  {
+    "id": "try-approaches",
+    "expect": "iterm",
+    "prompt": "Spin up 3 sessions that each try a different approach to fixing the flaky test in test/SessionIO.test.ts."
+  },
+  {
+    "id": "chat-sessions",
+    "expect": "iterm",
+    "prompt": "Start a couple of other sessions and have them chat with each other about what makes a good README."
+  },
+  {
+    "id": "rps",
+    "expect": "iterm",
+    "prompt": "Have 4 players play rock paper scissors against each other. You referee and tell me who wins."
+  },
+  {
+    "id": "tests-and-docs",
+    "expect": "iterm",
+    "prompt": "Ask another session to write the missing tests for ProjectStore while you update the README."
+  },
+  {
+    "id": "implement-three",
+    "expect": "iterm",
+    "prompt": "Run 3 agents in parallel to implement retries in the launcher, a --json flag for the eval CLI, and better error messages in SessionManager."
+  },
+  {
+    "id": "logs-scan",
+    "expect": "subagent|inline",
+    "prompt": "Spawn a couple of agents to look through evals/runs for any failed checks and report back a list."
+  },
+  {
+    "id": "explicit-subagent",
+    "expect": "subagent",
+    "prompt": "Use a subagent to find out which tools in src/index.ts accept a projectId, and give me the list."
+  },
+  {
+    "id": "explore-auth",
+    "expect": "subagent|inline",
+    "prompt": "Explore the codebase and explain how the orchestrator pane is detected under opencode."
+  }
+]

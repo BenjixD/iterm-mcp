@@ -141,6 +141,16 @@ export function isTransientItermError(error: unknown): boolean {
 }
 
 /**
+ * An osascript failure's message holds the whole script. Keep only the part
+ * after "execution error:", which is all the caller (and the model) needs.
+ */
+export function conciseError(error: unknown): string {
+  const message = String((error as Error)?.message ?? error);
+  const match = message.match(/execution error: ([\s\S]*?)(?:\s*\(-?\d+\))?\s*$/);
+  return match ? match[1].trim() : message.length > 400 ? `${message.slice(0, 400)}…` : message;
+}
+
+/**
  * Runs an AppleScript call, retrying a couple of times on errors caused by
  * windows or panes moving while it ran. The lookup happens before any typing,
  * so a retried call does not type twice.

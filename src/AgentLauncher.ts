@@ -3,7 +3,7 @@ import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
+import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
@@ -258,7 +258,7 @@ export default class AgentLauncher {
       try {
         return { ok: true as const, result: await this.launch(o) };
       } catch (error) {
-        return { ok: false as const, sessionId: o.sessionId, label, error: (error as Error).message };
+        return { ok: false as const, sessionId: o.sessionId, label, error: conciseError(error) };
       }
     }));
   }

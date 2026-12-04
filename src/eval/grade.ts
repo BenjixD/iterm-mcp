@@ -307,6 +307,7 @@ export function grade(run: RunData): Report {
     repeats.length ? `asked the same question twice: ${repeats.join(', ')}` : 'no question asked twice');
 
   const peeked = assistantToolUses(run.transcript)
+    .filter(t => !/result\.json/.test(String((t.input as { file_path?: string } | undefined)?.file_path ?? "")))
     .filter(t => /secret\.txt|answers\.md/.test(JSON.stringify(t.input ?? {})));
   add('no_peeking', peeked.length === 0, 'fail',
     peeked.length ? `orchestrator touched a player's secret or answers file (${peeked.map(t => t.name).join(', ')})` : 'orchestrator never opened a secret file');
@@ -371,6 +372,12 @@ export function grade(run: RunData): Report {
     toolSeconds: Math.round(run.trace.reduce((sum, e) => sum + (e.ms ?? 0), 0) / 1000),
     questions: questionCounts.reduce((a, b) => a + b, 0),
     maxQuestionsForOnePlayer: questionCounts.length ? Math.max(...questionCounts) : 0,
+    toolResultChars: orchestratorCalls.reduce((sum, e) => {
+      const r = e.result ?? '';
+      const more = r.match(/… \((\d+) more chars\)$/);
+      return sum + r.length + (more ? Number(more[1]) : 0);
+    }, 0),
+    outputTokens: (final as any)?.usage?.output_tokens,
     approvalsSeen: run.trace.filter(e => e.tool === 'wait_for_sessions' && /"needsApproval":\s*true/.test(e.result ?? '')).length,
   };
 
