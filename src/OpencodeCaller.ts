@@ -205,11 +205,25 @@ export async function listOpencodeModels(directory: string): Promise<string[]> {
   return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
 }
 
+/** Deletes an opencode session, e.g. one a worker was started on that never got going. */
+export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
+  await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
+}
+
 export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
   const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);
   const title = parsed?.data?.title ?? parsed?.title;
   return typeof title === 'string' && title.trim() ? title.trim() : undefined;
+}
+
+/** Is Claude Code or opencode running in this iTerm pane? Undefined if it can't tell. */
+export async function paneRunsAgent(sessionId: string): Promise<boolean | undefined> {
+  const pane = (await new SessionManager().listSessions()).find(p => p.sessionId === sessionId);
+  const name = pane ? basename(pane.tty) : '';
+  if (!name) return undefined;
+  const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'args='], { timeout: 5_000 });
+  return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));
 }
 
 export async function ttyRunsOpencode(tty: string): Promise<boolean> {

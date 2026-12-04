@@ -496,6 +496,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       {
+        name: "relaunch_agent",
+        description: "Restarts the agent in a pane, keeping its label, role, brief, working directory and project entry: quits the running agent (Ctrl-C until it has exited), then starts it again with the same brief, optionally on another model or with other flags. Use it for a worker whose model is unavailable, whose brief never went in, or that should start over. An opencode session that never got a reply is deleted so it doesn't linger as a tab. The new agent starts from its brief; it does not keep the old conversation. Returns the same result as launch_agent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The pane the agent runs in." },
+            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." },
+            model: launchAgentProperties.model,
+            extraArgs: launchAgentProperties.extraArgs,
+            command: launchAgentProperties.command,
+            workingDirectory: { type: "string", description: "Only for a pane not registered in a project (or to change it)." },
+            promptFile: { type: "string", description: "Only for a pane not registered in a project, or to start it on a different brief." },
+            label: { type: "string", description: "Only to change the label." },
+            role: { type: "string", description: "Only to change the role." }
+          },
+          required: ["sessionId"]
+        }
+      },
+      {
         name: "launch_agent",
         description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
         inputSchema: {
@@ -812,6 +831,26 @@ async function handleToolCall(request: CallToolRequest) {
       }
       store.delete(project.id);
       return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
+    }
+    case "relaunch_agent": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const result = await new AgentLauncher().relaunch({
+        sessionId,
+        projectId: optionalString(args.projectId),
+        model: optionalString(args.model),
+        extraArgs: optionalString(args.extraArgs),
+        command: optionalString(args.command),
+        workingDirectory: optionalString(args.workingDirectory),
+        promptFile: optionalString(args.promptFile),
+        label: optionalString(args.label),
+        role: optionalString(args.role),
+      });
+      const head = `${result.quitPrevious ? "Quit the old agent and restarted" : "Started"} "${result.label}" in session ${sessionId}.${result.removedAgentSessionId ? ` Deleted its old opencode session ${result.removedAgentSessionId}, which never got a reply.` : ""}`;
+      const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
+      if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
+      return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
     }
     case "launch_agent": {
       const args = request.params.arguments ?? {};

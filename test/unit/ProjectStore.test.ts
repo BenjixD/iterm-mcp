@@ -136,7 +136,7 @@ describe('AgentLauncher', () => {
 
   test('records an opencode agent\'s session id, with or without a project', async () => {
     const runner = jest.fn().mockResolvedValue('');
-    const launcher = new AgentLauncher(store, runner, FAST, async () => {}, async () => []);
+    const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => {}, listModels: async () => [] });
     const solo = await launcher.launch({ sessionId: 'SOLO', workingDirectory: home, prompt: 'hi', command: 'opencode' });
     expect(solo.agentSessionId).toMatch(/^ses_/);
     expect(solo.commandLine).toContain(`--session '${solo.agentSessionId}'`);
@@ -154,7 +154,7 @@ describe('AgentLauncher', () => {
   test('workers get Claude Sonnet 5.5 unless told otherwise', async () => {
     const runner = jest.fn().mockResolvedValue('');
     const created: Array<[string, string, object]> = [];
-    const launcher = new AgentLauncher(store, runner, FAST, async (id, dir, model) => { created.push([id, dir, model]); }, async () => []);
+    const launcher = new AgentLauncher(store, runner, FAST, { createSession: async (id, dir, model) => { created.push([id, dir, model]); }, listModels: async () => [] });
 
     const c = await launcher.launch({ sessionId: 'C1', workingDirectory: home, command: 'claude' });
     expect(c.model).toBe('claude-sonnet-5-5');
@@ -178,7 +178,7 @@ describe('AgentLauncher', () => {
 
   test('an opencode worker still starts if its model cannot be set', async () => {
     const runner = jest.fn().mockResolvedValue('');
-    const launcher = new AgentLauncher(store, runner, FAST, async () => { throw new Error('unknown model'); }, async () => []);
+    const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => { throw new Error('unknown model'); }, listModels: async () => [] });
     const o = await launcher.launch({ sessionId: 'O2', workingDirectory: home, command: 'opencode', model: 'nope/x' });
     expect(o.model).toBeUndefined();
     expect(o.warning).toMatch(/Could not set the model to nope\/x \(unknown model\)/);
@@ -188,7 +188,7 @@ describe('AgentLauncher', () => {
   test('opencode: a model not allowed in the directory fails before anything is typed', async () => {
     const runner = jest.fn().mockResolvedValue('');
     const models = async () => ['google/gemini-3.8-flash', 'openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-sonnet-5.5'];
-    const launcher = new AgentLauncher(store, runner, FAST, async () => {}, models);
+    const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => {}, listModels: models });
     await expect(launcher.launch({ sessionId: 'O3', workingDirectory: home, command: 'opencode', model: 'claude-opus-4-8' }))
       .rejects.toThrow(/claude-opus-4-8 is not available to opencode in .*Pick one of: openrouter\/anthropic\/claude-opus-5$/);
     expect(runner).not.toHaveBeenCalled();
@@ -203,7 +203,7 @@ describe('AgentLauncher', () => {
     const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
     const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
     const typed = (screen) => jest.fn(async (script) => script.includes('return contents') ? screen : '');
-    const launcher = (screen) => new AgentLauncher(store, typed(screen), fast, async () => {}, async () => []);
+    const launcher = (screen) => new AgentLauncher(store, typed(screen), fast, { createSession: async () => {}, listModels: async () => [] });
 
     const bad = await launcher(unavailable).launchMany([{ sessionId: 'U1', workingDirectory: home, command: 'opencode', prompt: 'go', label: 'u1' }]);
     expect(bad[0]).toMatchObject({ ok: false, launched: true, state: 'model-unavailable', label: 'u1' });
@@ -217,6 +217,49 @@ describe('AgentLauncher', () => {
     const good = await launcher(done).launch({ sessionId: 'U3', workingDirectory: home, command: 'opencode', prompt: 'go' });
     expect(good).toMatchObject({ briefSubmitted: true });
     expect(good.problem).toBeUndefined();
+  });
+
+  test('relaunch_agent: quits the old agent and restarts it with the same label, role and brief on a new model', async () => {
+    const unavailable = readFileSync(new URL('../fixtures/opencode-model-unavailable.txt', import.meta.url), 'utf8');
+    const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
+    store.create({ name: 'Team' });
+    const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
+    let screen = unavailable;
+    const scripts = [];
+    const runner = jest.fn(async (script) => { scripts.push(script); return script.includes('return contents') ? screen : ''; });
+    let running = true;
+    const deleted = [];
+    const deps = {
+      createSession: async () => {}, listModels: async () => [],
+      deleteSession: async (id) => { deleted.push(id); },
+      agentRunning: async () => running,
+    };
+    const launcher = new AgentLauncher(store, runner, fast, deps);
+    const first = await launcher.launch({ sessionId: 'R1', workingDirectory: home, command: 'opencode', prompt: 'You are {{label}}', label: 'proxy', role: 'Owns the proxy', projectId: 'team' });
+    expect(first.problem.state).toBe('model-unavailable');
+
+    // The second Ctrl-C quits it; then the new agent comes up fine.
+    let ctrlC = 0;
+    runner.mockImplementation(async (script) => {
+      scripts.push(script);
+      if (script.includes('ASCII character 3)')) { if (++ctrlC === 2) { running = false; screen = '$ '; } return ''; }
+      if (script.includes('opencode --session')) screen = done;
+      return script.includes('return contents') ? screen : '';
+    });
+    const again = await launcher.relaunch({ sessionId: 'R1', model: 'openrouter/anthropic/claude-opus-5.5', command: 'opencode' });
+    expect(ctrlC).toBe(2);
+    expect(again).toMatchObject({ label: 'proxy', quitPrevious: true, briefSubmitted: true, model: 'openrouter/anthropic/claude-opus-5.5', briefPath: first.briefPath, removedAgentSessionId: first.agentSessionId });
+    expect(again.problem).toBeUndefined();
+    expect(deleted).toEqual([first.agentSessionId]);
+    expect(readFileSync(first.briefPath, 'utf8')).toBe('You are proxy\n');
+    const entry = store.get('team').sessions.find(s => s.sessionId === 'R1');
+    expect(entry).toMatchObject({ label: 'proxy', role: 'Owns the proxy', agentSessionId: again.agentSessionId });
+    expect(store.get('team').sessions).toHaveLength(1);
+  });
+
+  test('relaunch_agent needs a working directory for a pane outside any project', async () => {
+    const launcher = new AgentLauncher(store, jest.fn().mockResolvedValue(''), FAST, { agentRunning: async () => false });
+    await expect(launcher.relaunch({ sessionId: 'LOOSE' })).rejects.toThrow(/pass workingDirectory/);
   });
 
   test('starts without a brief or project and with a custom command', async () => {

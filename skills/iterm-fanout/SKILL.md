@@ -132,7 +132,12 @@ Adjust if they push back.
    with that filled in. `{{projectName}}`, `{{projectId}}`,
    `{{workingDirectory}}` and `{{sessionId}}` work the same way.
    They start concurrently. Labels must be unique within the project. If some
-   entries fail, fix those and send just them again.
+   entries fail, fix those and send just them again. An entry with
+   `launched: true` is different: the agent is running and registered but
+   can't work (`state` `model-unavailable` or `unsent`, reason in `error`).
+   Don't launch it again; `relaunch_agent` with its `sessionId` (and, for
+   `model-unavailable`, a `model` the error or `opencode models` in that
+   directory lists).
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
 
 ## 5. Write each brief

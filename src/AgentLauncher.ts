@@ -9,8 +9,8 @@ import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
-import { createOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './OpencodeCaller.js';
-import { readPane } from './PaneState.js';
+import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
+import { contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -89,6 +89,27 @@ export interface LaunchAgentResult {
   projectSession?: ProjectSession;
 }
 
+export interface RelaunchAgentOptions {
+  sessionId: string;
+  /** Defaults to the project the pane is registered in. */
+  projectId?: string;
+  model?: string;
+  extraArgs?: string;
+  command?: string;
+  /** Only needed for a pane that isn't registered in a project, or to override. */
+  workingDirectory?: string;
+  promptFile?: string;
+  label?: string;
+  role?: string;
+}
+
+export interface RelaunchAgentResult extends LaunchAgentResult {
+  /** An agent was running in the pane and was quit first. */
+  quitPrevious: boolean;
+  /** The old opencode session, deleted because it never got a reply. */
+  removedAgentSessionId?: string;
+}
+
 export const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
 
 /**
@@ -159,6 +180,15 @@ export interface BriefDeliveryOptions {
   unsentMs?: number;
 }
 
+/** What the launcher asks of opencode's service and the OS; replaceable in tests. */
+export interface OpencodeOps {
+  createSession: typeof createOpencodeSession;
+  listModels: typeof listOpencodeModels;
+  deleteSession: typeof deleteOpencodeSession;
+  /** Is an agent process running in the pane? Undefined if it can't tell. */
+  agentRunning: typeof paneRunsAgent;
+}
+
 export type StartCheck =
   | { submitted: true }
   | { submitted: false; problem?: LaunchAgentResult['problem']; note?: string };
@@ -168,8 +198,7 @@ export default class AgentLauncher {
   private store: ProjectStore;
   private io: SessionIO;
   private delivery: BriefDeliveryOptions;
-  private createOpencodeSession: typeof createOpencodeSession;
-  private listModels: typeof listOpencodeModels;
+  private opencode: OpencodeOps;
   /** Pending brief deliveries, so callers (and tests) can wait for them. */
   readonly pendingDeliveries = new Set<Promise<boolean>>();
 
@@ -177,15 +206,13 @@ export default class AgentLauncher {
     store: ProjectStore = new ProjectStore(),
     runner?: RunAppleScript,
     delivery: BriefDeliveryOptions = {},
-    opencodeSessions: typeof createOpencodeSession = createOpencodeSession,
-    opencodeModels: typeof listOpencodeModels = listOpencodeModels,
+    opencode: Partial<OpencodeOps> = {},
   ) {
     this.store = store;
     this.run = runner || defaultRunner;
     this.io = new SessionIO(runner);
     this.delivery = delivery;
-    this.createOpencodeSession = opencodeSessions;
-    this.listModels = opencodeModels;
+    this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
   }
 
   /**
@@ -324,6 +351,87 @@ export default class AgentLauncher {
     }));
   }
 
+  /**
+   * Quits the agent running in a pane (Ctrl-C until its UI is gone) and waits
+   * for the shell. Resolves true once no agent UI shows.
+   */
+  async quitAgent(sessionId: string, opts: { attempts?: number; waitMs?: number; pollMs?: number } = {}): Promise<boolean> {
+    const attempts = opts.attempts ?? 4;
+    const waitMs = opts.waitMs ?? 2_500;
+    const pollMs = opts.pollMs ?? 250;
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+    for (let i = 0; i <= attempts; i++) {
+      const start = Date.now();
+      do {
+        // Claude Code leaves its last screen behind when it quits, so ask the
+        // OS first and go by the screen only if that can't tell.
+        const running = await this.opencode.agentRunning(sessionId).catch(() => undefined);
+        if (running === false) return true;
+        if (running === undefined) {
+          const screen = await this.io.readContents(sessionId);
+          if (!detectUi(screen) && !detectApprovalPrompt(screen)) return true;
+        }
+        if (i === 0) break; // nothing sent yet
+        await sleep(pollMs);
+      } while (Date.now() - start < waitMs);
+      if (i === attempts) break;
+      await retryTransient(() => this.run(withSession(sessionId, 'write text (ASCII character 3) newline NO')));
+    }
+    return false;
+  }
+
+  /**
+   * Restarts the agent in a pane with the same label, role, brief, working
+   * directory and project, optionally on another model or with other flags.
+   * The old agent is quit first. An opencode session that never got a reply
+   * (a failed start) is deleted, so it doesn't linger as a tab.
+   */
+  async relaunch(options: RelaunchAgentOptions): Promise<RelaunchAgentResult> {
+    if (!options.sessionId) throw new Error('sessionId is required');
+    const project = options.projectId
+      ? this.store.requireProject(options.projectId)
+      : this.store.list().find(p => p.sessions.some(s => s.sessionId === options.sessionId));
+    const entry = project?.sessions.find(s => s.sessionId === options.sessionId);
+    if (options.projectId && !entry) throw new Error(`Session ${options.sessionId} is not in project ${options.projectId}.`);
+    const workingDirectory = options.workingDirectory ?? entry?.workingDirectory;
+    if (!workingDirectory) throw new Error(`Session ${options.sessionId} is not registered in a project, so pass workingDirectory (and promptFile, label, role) to relaunch it.`);
+
+    const before = await this.io.readContents(options.sessionId);
+    const ui = detectUi(before);
+    const neverReplied = ui ? !hasAgentReply(contentLines(before, ui), ui) : false;
+    const running = await this.opencode.agentRunning(options.sessionId).catch(() => undefined);
+    if (running ?? Boolean(ui || detectApprovalPrompt(before))) {
+      if (!(await this.quitAgent(options.sessionId))) {
+        throw new Error(`Could not quit the agent in ${options.sessionId}: it still shows its UI after several Ctrl-C. Read the pane.`);
+      }
+    }
+
+    const oldAgentSessionId = entry?.agentSessionId ?? this.store.agents().find(a => a.sessionId === options.sessionId)?.agentSessionId;
+    let removedOldSession = false;
+    if (oldAgentSessionId && neverReplied) {
+      try {
+        await this.opencode.deleteSession(oldAgentSessionId);
+        removedOldSession = true;
+      } catch {
+        // Cosmetic: a leftover tab.
+      }
+    }
+
+    const promptFile = options.promptFile ?? entry?.briefPath;
+    const result = await this.launch({
+      sessionId: options.sessionId,
+      workingDirectory,
+      ...(promptFile ? { promptFile } : {}),
+      label: options.label ?? entry?.label,
+      role: options.role ?? entry?.role,
+      projectId: project?.id,
+      extraArgs: options.extraArgs,
+      model: options.model,
+      command: options.command,
+    });
+    return { ...result, quitPrevious: Boolean(running ?? ui), ...(removedOldSession ? { removedAgentSessionId: oldAgentSessionId } : {}) };
+  }
+
   async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
@@ -401,7 +509,7 @@ export default class AgentLauncher {
       // Fail before starting anything if the model can't be used here.
       let available: string[] = [];
       try {
-        available = await this.listModels(workingDirectory);
+        available = await this.opencode.listModels(workingDirectory);
       } catch {
         // Can't tell; let opencode decide.
       }
@@ -416,7 +524,7 @@ export default class AgentLauncher {
         }
       }
       try {
-        await this.createOpencodeSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
+        await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
       } catch (error) {
         warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
         model = undefined;

@@ -63,8 +63,9 @@ workers. Repeat:
 
 1. `watch_project` with the project id. It returns as soon as **one** worker
    has news and doesn't wait for the slowest. Each worker comes back with a
-   `state` (`working`, `idle`, `done`, `blocked`, `needs-input`, `approval`),
-   its last `status` line, and only the output added since you last saw it.
+   `state` (`working`, `starting`, `idle`, `done`, `blocked`, `needs-input`,
+   `approval`, `unsent`, `model-unavailable`), a `reason` for the states that
+   need action, its last `status` line, and only the output added since you last saw it.
    Workers with `unchanged: true` have nothing new; skip them. Workers marked
    `interrupted` are still working; leave them alone.
 2. Handle the workers with news, all in the same turn. Go by `state`, and
@@ -74,6 +75,15 @@ workers. Repeat:
      asking to run `jot -r 1 1 10`; answer it in that pane, I'm watching."
      Never answer it yourself. Then go to step 1 with
      `waitThroughApprovals: true` and `timeoutSeconds: 600`.
+   - **`model-unavailable`**: the agent can't send anything on that model in
+     its directory (usually the repo's opencode config doesn't allow the
+     provider). Restart it on an allowed model with `relaunch_agent`
+     (`model`, e.g. one from `opencode models` run in that directory), and
+     tell the user which worker and why.
+   - **`unsent`**: text, often the brief, is sitting in its input box. Read
+     the pane; if it's your message or the brief, `send_keys ["Enter"]`.
+   - **`starting`**: no reply on screen yet. Leave it for a round or two; if
+     it is still starting, read the pane to see why.
    - **`done`**: note it. `watch_project` won't stop for it again unless it
      writes something new.
    - **`needs-input`, or `idle` ending in a question**: if the design doc or the user's
