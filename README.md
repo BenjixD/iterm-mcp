@@ -37,7 +37,7 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 | `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
 | `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. Newlines become spaces by default, so a Claude prompt isn't submitted early. About a second later it flags panes where the message may still be sitting unsent (`possiblyUnsent`). |
 | `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
-| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40), `returnOnApproval?` (default true), `waitThroughApprovals?` (default false) | Watches several panes at the same time and returns when each has stopped changing for `settleSeconds`, or at the timeout. Returns each pane's last lines, whether it settled, and `looksScrolled` if the pane shows Claude Code's "Jump to bottom" hint. It recognises Claude Code permission and trust prompts: by default it returns as soon as one pane is waiting on one (`needsApproval`, with the prompt's text). With `waitThroughApprovals` it keeps watching until the prompt has been answered and the pane settles. |
+| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 40), `returnWhen?` (`"all"` or `"any"`, default `"all"`), `newOnly?` (default true), `returnOnApproval?` (default true), `waitThroughApprovals?` (default false) | Watches several panes at the same time. A Claude Code or opencode pane settles about a second after the agent stops working (the server reads the CLI's busy marker, `esc to interrupt` / `esc interrupt`). Other panes settle once they have not changed for `settleSeconds`. With `"all"` it returns when every pane has settled. With `"any"` it returns as soon as one pane settles with something new, and the others come back marked `interrupted` with a few lines each. Agent panes get a `state` (`working`, `idle`, `done`, `blocked`, `needs-input` or `approval`) and their last `STATUS:` line. The input box, footer and opencode sidebar are left out of `output`, and by default it holds only the lines added since that pane was last returned to the same caller (`outputIsNew`; `unchanged: true` if there is nothing new). It recognises Claude Code and opencode permission and trust prompts: by default it returns as soon as one pane is waiting on one (`needsApproval`, with the prompt's text). With `waitThroughApprovals` it keeps watching until the prompt has been answered and the pane settles. |
 
 If `sessionId` is left out, these act on the active session of the frontmost window, as in the original server.
 
@@ -75,8 +75,9 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 | `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `role?`, `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
 | `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. |
 | `delete_project` | `projectId`, `closeSessions?` | Deletes the project. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
-| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `role?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs] -- "$(cat <brief>)"` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{role}}`, `{{teamFile}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Agents in a project start with `--add-dir` for the project folder, so they can read the team file without a permission prompt; a `--` precedes the brief so `--add-dir` (variadic) does not swallow it. Labels must be unique within a project. |
+| `launch_agent` | `sessionId`, `workingDirectory`, `prompt?` or `promptFile?`, `label?`, `role?`, `projectId?`, `extraArgs?`, `command?` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs]` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. The brief is not passed on the command line (it would fire before any trust or permission prompt is answered and be lost): once the pane shows Claude's input box with no prompt up, the server types "Your starting brief is in <file>. Read it now and follow it." (`opencode` gets it with `--prompt`, since it has no trust prompt to wait for; other commands get it as an argument). Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{role}}`, `{{teamFile}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Agents in a project start with `--add-dir` for the project folder, so they can read the team file without a permission prompt. Labels must be unique within a project. |
 | `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
+| `watch_project` | `projectId`, `timeoutSeconds?` (default 300), `outputLines?` (default 30), `waitThroughApprovals?` | Watches every live agent in the project and returns as soon as one has news: it finished, wrote a `STATUS:` line, went idle, or is waiting on a prompt. Results are labelled, panes with news first. It runs `wait_for_sessions` with `returnWhen: "any"`, so agents that are quiet with nothing new don't end the wait. |
 
 #### Team file and sender markers
 
@@ -84,7 +85,9 @@ Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It 
 
 When `send_to_sessions` or `write_to_terminal` types into an agent in a project, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]`. Each Claude session runs its own copy of the server, which knows its own pane, so the sender comes from the project registry, not from the model. Text you type yourself has no marker, so agents can tell the orchestrator, other agents and you apart. Shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
 
-Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder, and `ITERM_MCP_AGENT_COMMAND` to launch something other than `claude`. `launch_agent` assumes the pane's shell is bash or zsh.
+Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder.
+
+Workers run the same agent CLI as the orchestrator: if the server was started by Claude Code they run `claude`, and if it was started by opencode they run `opencode`. The server finds out by looking for the nearest `claude` or `opencode` process above it, then at the `CLAUDECODE` / `OPENCODE` environment variables, and falls back to `claude`. opencode workers get their brief with `opencode --prompt "<brief>"` (opencode has no trust prompt to wait for) and don't get `--name` or `--add-dir`, which opencode doesn't have. `ITERM_MCP_AGENT_COMMAND`, or `command` on a single launch, overrides the choice. `launch_agent` assumes the pane's shell is bash or zsh.
 
 > **Pane sizes:** iTerm halves a pane on every split. Grids with 1, 2 or 4 columns and 1 or 2 rows come out even; 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* to even them out.
 
@@ -162,6 +165,23 @@ To keep the orchestrator from stopping for its own permission prompts during a l
 Allowing `send_to_sessions` lets the orchestrator type into worker panes without asking. Leave `close_session(s)` and `send_keys` on ask.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
+
+### opencode
+
+```sh
+opencode mcp add iterm-mcp --global -- node /absolute/path/to/iterm-mcp/build/index.js
+opencode mcp list
+```
+
+opencode reads skills from `~/.claude/skills` too, so the `install-skills` step below covers both. By default opencode puts MCP tools behind Code Mode, so a model has to search for a tool before it can call it. The skills give the exact call (`tools["iterm-mcp"].<tool>(...)`) to skip that. To list the tools to the model directly instead, set `"codemode": false` on the server in `~/.config/opencode/opencode.json` (`mcp.servers["iterm-mcp"]`). The skills name tools as `mcp__iterm-mcp__<tool>` only in their Claude Code `allowed-tools` header, which opencode ignores.
+
+opencode starts MCP servers from its background service and shares them between sessions, so `ITERM_SESSION_ID` doesn't tell the server which pane is calling. It works that out per call from the session id opencode sends:
+
+* Agents it launched, in a project or not, are started with `opencode --session <id>` and recorded in `~/.iterm-mcp/projects.json`.
+* An orchestrator confirms its pane by passing `orchestratorSessionId` (from `echo $ITERM_SESSION_ID`) to `create_project`; the skills do this. The server checks the pane runs opencode and isn't another agent's.
+* Otherwise it looks for the one opencode pane titled `OC | <session title>`, and failing that guesses the focused pane. A guess is only kept for a few seconds and is never saved as the caller's pane.
+
+Under Claude Code each session runs its own copy of the server inside its pane, so its environment decides and `orchestratorSessionId` can't override it. The same skills and tools work for either CLI, and for mixed teams.
 
 ### Claude Desktop
 

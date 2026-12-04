@@ -2,10 +2,16 @@
 name: iterm-project-status
 description: Check on an iTerm project's sessions — which workers are running, done, blocked or waiting on the user — message one or many workers in parallel and collect their replies, or close a worker that has finished (after the user confirms). Use when the user asks how the workers/agents/panes are doing, for a project status or standup, to ask or tell one or more workers something, or when a worker looks finished.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project
 ---
 
 # Project status
+
+In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
+them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
+arguments this skill gives. You don't need to `search` for them first. Do
+several calls in one `execute` when they don't depend on each other's
+results.
 
 ## When to stop and ask
 
@@ -55,19 +61,25 @@ what you're waiting for and keep watching.
 Use this after a fan-out, or when the user asks you to keep an eye on the
 workers. Repeat:
 
-1. `wait_for_sessions` on every worker that isn't done, with
-   `timeoutSeconds: 300` and `outputLines: 30`.
-2. Handle what comes back, all in the same turn:
-   - **`needsApproval`**: tell the user in one line per pane which pane (row,
+1. `watch_project` with the project id. It returns as soon as **one** worker
+   has news and doesn't wait for the slowest. Each worker comes back with a
+   `state` (`working`, `idle`, `done`, `blocked`, `needs-input`, `approval`),
+   its last `status` line, and only the output added since you last saw it.
+   Workers with `unchanged: true` have nothing new; skip them. Workers marked
+   `interrupted` are still working; leave them alone.
+2. Handle the workers with news, all in the same turn. Go by `state`, and
+   read `output` only for the detail:
+   - **`approval`** (`needsApproval`): tell the user in one line per pane which pane (row,
      column, label) and the prompt's first line, e.g. "p2 (row 1, col 0) is
      asking to run `jot -r 1 1 10`; answer it in that pane, I'm watching."
      Never answer it yourself. Then go to step 1 with
      `waitThroughApprovals: true` and `timeoutSeconds: 600`.
-   - **`STATUS: done`**: note it and stop watching that worker.
-   - **`STATUS: needs-input` or a question**: if the design doc or the user's
+   - **`done`**: note it. `watch_project` won't stop for it again unless it
+     writes something new.
+   - **`needs-input`, or `idle` ending in a question**: if the design doc or the user's
      instructions answer it, send the answer (`send_to_sessions`) and keep
      watching. Otherwise ask the user; that's a real reason to stop.
-   - **`STATUS: blocked`**: if another worker's output unblocks it, tell it.
+   - **`blocked`**: if another worker's output unblocks it, tell it.
      Otherwise report it to the user.
    - **A decision that changes the plan for everyone**: update the shared
      context with `set_project_context`, then tell the affected workers to
@@ -76,11 +88,11 @@ workers. Repeat:
      you for something. Answer with `send_to_sessions` if the plan or user
      instructions settle it; if it is a project-wide change, check with the
      user first, then update the context with `set_project_context`.
-   - **Idle with no status line**: send it one nudge, "Continue with your
+   - **`idle` with no status line or question**: send it one nudge, "Continue with your
      task, and end with a STATUS line." Report it if it's still idle after
      that.
-   - **Still working at the timeout (`settled: false`)**: nothing to do; go
-     back to step 1.
+   - **Nothing settled at the timeout**: everyone is still working; go back
+     to step 1.
 3. Every few rounds, or when something changes, post one short progress line
    (e.g. "p1 done, p2 working, p3 waiting on your approval"). Don't ask
    whether to continue.
@@ -95,18 +107,21 @@ Only when the user asks you to, or approves your suggestion. This works the
 same for one worker or many, and many run **in parallel**:
 
 1. `send_to_sessions` with one `{sessionId, text}` entry per worker, all in a
-   single call. Each message is typed into that worker's Claude prompt and
+   single call. Each message is typed into that worker's input box and
    submitted, and the call returns straight away. Different workers can get
    different questions.
 2. `wait_for_sessions` with all their `sessionIds`, in a single call. It
-   watches every pane at once and returns when each has stopped changing, so
-   the total wait is about the slowest worker's reply, not the sum. Use
-   `timeoutSeconds` around 120 for a question, more for real work. Panes still
-   busy come back with `settled: false`; report them as still working and
-   don't wait again unless the user wants you to.
-3. Read each worker's reply from its `output` and report them together.
+   watches every pane at once and returns when every agent has stopped
+   working, so the total wait is about the slowest worker's reply, not the
+   sum. Use `timeoutSeconds` around 120 for a question, more for real work.
+   Panes still busy come back with `settled: false`; report them as still
+   working and don't wait again unless the user wants you to. To act on each
+   reply as it arrives instead, pass `returnWhen: "any"` and call again for
+   the rest.
+3. Each worker's `output` holds only what it added since you last looked,
+   which is its reply. Report them together.
 
-Don't use `write_to_terminal` for a Claude worker: it waits for the full
+Don't use `write_to_terminal` for an agent worker: it waits for the full
 reply before returning, so messaging several workers that way is sequential.
 
 The server puts `[from orchestrator]` in front of each message you send to a
@@ -132,13 +147,14 @@ Rules:
   mid-task, leave it out and tell the user.
 - Never answer a permission or trust prompt in a worker's pane.
 
-## Reading Claude panes
+## Reading agent panes
 
 The read tools return plain text: no colors, and only what the pane shows.
 
 - **Scrolled panes.** `wait_for_sessions` and `get_project` mark a pane
   `looksScrolled` when it shows Claude Code's "Jump to bottom" hint, and
-  `read_terminal_output` adds a note. Without the hint there is no sign: a
+  `read_terminal_output` adds a note. opencode panes never show the hint.
+  Without the hint there is no sign: a
   pane that keeps showing the same old content may also be scrolled. Either
   way the worker's view is scrolled up and you aren't seeing new output. `send_keys` with `["End"]` and read again. If that doesn't help, try
   `["Escape"]`. If it's still stuck, ask the user to scroll that pane to the
@@ -160,7 +176,7 @@ The read tools return plain text: no colors, and only what the pane shows.
 
 You may suggest closing a worker's pane when you judge its work is finished,
 but **never close it without the user's explicit yes** for that worker, in
-this conversation. Closing the pane ends that Claude session.
+this conversation. Closing the pane ends that agent session.
 
 1. **Check it is really finished.**
    - Its last output has `STATUS: done`, or a clear finished summary, and it
@@ -175,6 +191,9 @@ this conversation. Closing the pane ends that Claude session.
    > `<label>` (row r, column c) reports done: <its one-line summary>.
    > Repo: <clean / N uncommitted files / N unpushed commits>.
    > Close its pane? It can be reopened later with `claude --resume "<project> · <label>"` in that repo.
+
+   For an opencode worker, say instead that it can be reopened by running
+   `opencode` in that repo and picking it from the session list.
 
    Treat anything other than a clear yes for a given worker as no. A yes
    for one worker doesn't cover the others, and an earlier yes doesn't cover

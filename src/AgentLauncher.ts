@@ -5,6 +5,9 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
+import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
+import { AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, orchestratorAgent } from './AgentKind.js';
+import { newOpencodeSessionId } from './OpencodeCaller.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -32,8 +35,22 @@ export interface LaunchAgentOptions {
   projectId?: string;
   /** Extra CLI flags, e.g. "--permission-mode acceptEdits". */
   extraArgs?: string;
-  /** Agent command to run. Defaults to $ITERM_MCP_AGENT_COMMAND or "claude". */
+  /**
+   * Agent command to run. Defaults to $ITERM_MCP_AGENT_COMMAND, then to the
+   * agent this server runs under (claude or opencode), then to "claude".
+   */
   command?: string;
+}
+
+/** The command a new agent runs: explicit, then env override, then the orchestrator's own CLI. */
+export function resolveAgentCommand(
+  explicit?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  detect: () => AgentKind | undefined = orchestratorAgent,
+): string {
+  return explicit?.trim()
+    || env.ITERM_MCP_AGENT_COMMAND?.trim()
+    || DEFAULT_AGENT_COMMAND[detect() ?? 'claude'];
 }
 
 export interface LaunchAgentResult {
@@ -41,8 +58,12 @@ export interface LaunchAgentResult {
   label: string;
   workingDirectory: string;
   briefPath?: string;
+  /** The opencode session id the agent was started with (--session). */
+  agentSessionId?: string;
   /** True if the brief had {{placeholders}} that were filled in for this agent. */
   templated?: boolean;
+  /** The brief is typed into the agent once its input box is ready, not passed on the command line. */
+  briefDelivery?: 'when-ready';
   commandLine: string;
   projectSession?: ProjectSession;
 }
@@ -89,28 +110,93 @@ export function expandHome(path: string): string {
  */
 export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE'] as const;
 
+/** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
+const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
+
+/**
+ * Is the pane at Claude Code's empty input box, ready to take a message? False
+ * while a trust or permission dialog is up, or before Claude has started.
+ */
+export function claudeReadyForInput(screen: string): boolean {
+  return !detectApprovalPrompt(screen) && CLAUDE_READY_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
+}
+
+/** Message typed into a new agent to hand it its brief. */
+export function briefMessage(briefPath: string): string {
+  return `Your starting brief is in ${briefPath}. Read it now and follow it.`;
+}
+
+export interface BriefDeliveryOptions {
+  /** Give up after this long (a person may take a while to answer a trust prompt). */
+  timeoutMs?: number;
+  pollMs?: number;
+  /** The input box must look ready for this long before typing, so late dialogs are caught. */
+  stableMs?: number;
+}
+
 export default class AgentLauncher {
   private run: RunAppleScript;
   private store: ProjectStore;
+  private io: SessionIO;
+  private delivery: BriefDeliveryOptions;
+  /** Pending brief deliveries, so callers (and tests) can wait for them. */
+  readonly pendingDeliveries = new Set<Promise<boolean>>();
 
-  constructor(store: ProjectStore = new ProjectStore(), runner?: RunAppleScript) {
+  constructor(store: ProjectStore = new ProjectStore(), runner?: RunAppleScript, delivery: BriefDeliveryOptions = {}) {
     this.store = store;
     this.run = runner || defaultRunner;
+    this.io = new SessionIO(runner);
+    this.delivery = delivery;
   }
 
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env): string {
+  /**
+   * Types the brief into a freshly started Claude once its input box is ready.
+   * Passing the brief on the command line fired it before Claude had cleared
+   * its trust / permission dialogs, and it was lost. Resolves true if sent.
+   */
+  private async deliverBrief(sessionId: string, briefPath: string): Promise<boolean> {
+    const timeoutMs = this.delivery.timeoutMs ?? 15 * 60_000;
+    const pollMs = this.delivery.pollMs ?? 1_000;
+    const stableMs = this.delivery.stableMs ?? 2_000;
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+    const start = Date.now();
+    let readySince: number | undefined;
+    while (Date.now() - start < timeoutMs) {
+      await sleep(pollMs);
+      let screen: string;
+      try {
+        screen = await this.io.readContents(sessionId);
+      } catch {
+        return false; // pane gone
+      }
+      if (!claudeReadyForInput(screen)) { readySince = undefined; continue; }
+      readySince ??= Date.now();
+      if (Date.now() - readySince < stableMs) continue;
+      const [result] = await this.io.send([{ sessionId, text: briefMessage(briefPath) }], { verify: false });
+      return result.ok;
+    }
+    return false;
+  }
+
+  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string): string {
+    const kind = agentKindOf(command);
     const parts = [command];
+    // A session id chosen here lets the shared server tell which pane an
+    // opencode worker's calls come from (see OpencodeCaller).
+    if (agentSessionId && kind === 'opencode') parts.push(`--session ${shellQuote(agentSessionId)}`);
     // Claude Code's --name sets the title shown in /resume and the terminal.
-    if (sessionName && command === 'claude') parts.push(`--name ${shellQuote(sessionName)}`);
+    if (sessionName && kind === 'claude') parts.push(`--name ${shellQuote(sessionName)}`);
     // --add-dir lets the agent read the project folder (team file, briefs)
     // without a permission prompt, though it is outside its repo.
-    if (addDir && command === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
+    if (addDir && kind === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
     const extra = extraArgs?.trim();
     if (extra) parts.push(extra);
     // --add-dir (and other variadic flags) swallow following positionals, so
     // end option parsing before the brief; skip it if extraArgs already did.
-    if (briefPath && command === 'claude' && !(extra && /(^|\s)--$/.test(extra))) parts.push('--');
-    if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
+    if (briefPath && kind === 'claude' && !(extra && /(^|\s)--$/.test(extra))) parts.push('--');
+    // opencode's positional argument is a directory; the prompt is a flag.
+    if (briefPath && kind === 'opencode') parts.push(`--prompt "$(cat ${shellQuote(briefPath)})"`);
+    else if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
     // New panes start from iTerm's login shell, not this process, so pass on
     // the settings that must match across the team (registry, trace file).
     const env = FORWARDED_ENV
@@ -175,7 +261,7 @@ export default class AgentLauncher {
     if (clash) {
       throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
     }
-    const command = options.command?.trim() || process.env.ITERM_MCP_AGENT_COMMAND || 'claude';
+    const command = resolveAgentCommand(options.command);
 
     const hasPrompt = Boolean(options.prompt && options.prompt.trim());
     if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
@@ -220,10 +306,19 @@ export default class AgentLauncher {
     }
 
     const paneName = project ? `${project.name} · ${label}` : label;
+    // For claude the brief is typed once the session is ready (see deliverBrief);
+    // other commands, opencode included, get it on the command line.
+    const deferBrief = Boolean(briefPath) && agentKindOf(command) === 'claude';
+    const agentSessionId = agentKindOf(command) === 'opencode' ? newOpencodeSessionId() : undefined;
     const commandLine = this.buildCommandLine(
-      workingDirectory, command, options.extraArgs, briefPath, paneName,
-      project ? this.store.projectDir(project.id) : undefined
+      workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneName,
+      project ? this.store.projectDir(project.id) : undefined, process.env, agentSessionId
     );
+
+    // Recorded before the agent starts, so its first call is already traceable.
+    if (agentSessionId) {
+      this.store.recordAgent({ agentSessionId, sessionId: options.sessionId, label, projectId: project?.id });
+    }
 
     // Name the pane, then type the command. No waiting: the agent is interactive.
     await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
@@ -238,9 +333,16 @@ export default class AgentLauncher {
         workingDirectory,
         briefPath,
         role: options.role?.trim() || undefined,
+        agentSessionId,
       });
     }
 
-    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(templated ? { templated } : {}), commandLine, projectSession };
+    if (deferBrief) {
+      const p = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
+      this.pendingDeliveries.add(p);
+      void p.finally(() => this.pendingDeliveries.delete(p));
+    }
+
+    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
   }
 }

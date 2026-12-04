@@ -2,6 +2,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { retryTransient, withSession } from './ItermScript.js';
+import { tailLines } from './SessionIO.js';
 
 const execPromise = promisify(exec);
 
@@ -11,8 +12,7 @@ export default class TtyOutputReader {
     if (!linesOfOutput) {
       return buffer;
     }
-    const lines = buffer.split('\n');
-    return lines.slice(-linesOfOutput - 1).join('\n');
+    return tailLines(buffer, linesOfOutput + 1);
   }
 
   static async retrieveBuffer(sessionId?: string): Promise<string> {

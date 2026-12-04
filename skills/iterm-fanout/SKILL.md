@@ -1,14 +1,22 @@
 ---
 name: iterm-fanout
-description: Turn a design doc or plan with several action items into parallel Claude Code workers, each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
+description: Turn a design doc or plan with several action items into parallel agent workers (Claude Code or opencode, matching yours), each in its own iTerm pane with a starting brief, grouped into an iTerm project the user can drive alongside you. Use when the user asks to fan out, parallelize, split up, or "kick off" work from a plan across one or more repos, or to open terminals/agents for each task.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project
 ---
 
 # Fan out a plan into parallel iTerm workers
 
-You are the **orchestrator**. You turn a plan into a small team of Claude Code
-workers, each running in its own iTerm pane, grouped into one project. The user
+In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
+them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
+arguments this skill gives. You don't need to `search` for them first. Do
+several calls in one `execute` when they don't depend on each other's
+results.
+
+You are the **orchestrator**. You turn a plan into a small team of agent
+workers, each running in its own iTerm pane, grouped into one project. Workers
+run the same agent CLI you do (Claude Code or opencode); `launch_agents` picks
+it, so leave `command` out. The user
 will watch and steer the workers directly, so your job is a clean start: the
 right split, a good brief for each worker, and a clear map of who is where.
 
@@ -96,8 +104,12 @@ Adjust if they push back.
 
 ## 4. Create the project and the panes
 
+0. Find your own pane: run `echo $ITERM_SESSION_ID` in your shell. The part
+   after the colon is your pane's session id.
 1. `create_project` with a clear `name`, a one-line `description`,
-   `designDoc` set to the doc's absolute path, and `context`: the general
+   `orchestratorSessionId` set to your pane (step 0; it lets the server tell
+   your messages apart from the workers' for certain, whichever agent CLI you
+   run in), `designDoc` set to the doc's absolute path, and `context`: the general
    context every worker should share. Include the goal, key decisions,
    conventions, shared contracts (APIs, schemas, signatures), and the
    order of work across workers. The server writes it to the project's team
@@ -105,8 +117,9 @@ Adjust if they push back.
    which it keeps up to date as workers join or leave. Use
    `set_project_context` to change the context later, and tell the workers
    to re-read the file when you do.
-2. `create_session` with the chosen `rows`/`columns`. Leave `location` unset
-   (it defaults to `"current"`, splitting your own pane). If you need more than
+2. `create_session` with the chosen `rows`/`columns` and `sessionId` set to
+   your pane. Leave `location` unset (it defaults to `"current"`, splitting
+   that pane). If you need more than
    one grid (over 12 panes, or your pane plus a separate window), make them all
    in one `create_sessions` call. Keep the returned session ids. The session with `isOriginal: true` (row 0, column 0) is
    **you**: never `launch_agent` or `write_to_terminal` into it. Assign the
@@ -147,7 +160,7 @@ filled in by the server for each worker, so the same text works as a shared
 ```markdown
 # <Project name> — {{label}}
 
-You are {{label}}, one of <W> Claude Code workers on this project, each in its
+You are {{label}}, one of <W> agent workers on this project, each in its
 own iTerm pane. Your role: {{role}}. The user is watching and may type to you
 at any time; their instructions take priority over this brief.
 
@@ -206,7 +219,8 @@ call `wait_for_sessions` again on all workers with
 `waitThroughApprovals: true` and `timeoutSeconds: 600`. That keeps watching
 until they've answered and the workers settle. Claude Code remembers a trusted
 folder, so the trust prompt only appears the first time workers start in a
-given directory.
+given directory. opencode has no trust prompt; its permission requests show
+"Permission required" with "Allow once / Always allow / Reject".
 
 ## 7. Hand over, then watch
 
@@ -222,6 +236,6 @@ Then, unless the user said they'll drive alone, keep watching: follow
 needs the user, or the watch time runs out. Don't stop after the hand-over to
 ask whether to keep going.
 
-Before reading worker panes, see "Reading Claude panes" in
+Before reading worker panes, see "Reading agent panes" in
 `iterm-project-status` (scrolled panes, and grey suggestions that look like
 typed input). Close finished workers only after the user says yes.

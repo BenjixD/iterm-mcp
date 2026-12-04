@@ -21,6 +21,8 @@ export interface ProjectSession {
   /** What this member is responsible for; shown in the team file. */
   role?: string;
   notes?: string;
+  /** The agent's own session id, for opencode workers (passed as --session). */
+  agentSessionId?: string;
   addedAt: string;
 }
 
@@ -33,13 +35,31 @@ export interface Project {
   context?: string;
   /** The pane that created the project and coordinates it. */
   orchestratorSessionId?: string;
+  /** The orchestrator's opencode session id, when it runs in opencode. */
+  orchestratorAgentSessionId?: string;
   createdAt: string;
   sessions: ProjectSession[];
 }
 
+/**
+ * An agent this server launched with a session id it chose (opencode), so a
+ * call carrying that id can be traced to its pane, in a project or not.
+ */
+export interface AgentRecord {
+  agentSessionId: string;
+  /** The iTerm pane it runs in. */
+  sessionId: string;
+  label?: string;
+  projectId?: string;
+  launchedAt: string;
+}
+
+const MAX_AGENT_RECORDS = 500;
+
 interface StoreFile {
   version: 1;
   projects: Project[];
+  agents?: AgentRecord[];
 }
 
 export function defaultHome(): string {
@@ -88,7 +108,7 @@ export default class ProjectStore {
     return project;
   }
 
-  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string }): Project {
+  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string; orchestratorAgentSessionId?: string }): Project {
     const name = input.name?.trim();
     if (!name) throw new Error('Project name is required');
 
@@ -105,6 +125,7 @@ export default class ProjectStore {
         designDoc: input.designDoc || undefined,
         context: input.context || undefined,
         orchestratorSessionId: input.orchestratorSessionId || undefined,
+        orchestratorAgentSessionId: input.orchestratorAgentSessionId || undefined,
         createdAt: new Date().toISOString(),
         sessions: [],
       };
@@ -183,11 +204,42 @@ export default class ProjectStore {
     });
   }
 
+  /** Records the pane of an agent launched with a known session id. One record per pane. */
+  recordAgent(record: Omit<AgentRecord, 'launchedAt'>): AgentRecord {
+    return this.mutate(data => {
+      const entry: AgentRecord = { ...stripUndefined(record), launchedAt: new Date().toISOString() } as AgentRecord;
+      const others = (data.agents ?? []).filter(a => a.sessionId !== record.sessionId && a.agentSessionId !== record.agentSessionId);
+      data.agents = [...others, entry].slice(-MAX_AGENT_RECORDS);
+      return entry;
+    });
+  }
+
+  /** Drops the agent records of panes that were closed. */
+  forgetAgentPanes(paneIds: string[]): void {
+    const gone = new Set(paneIds);
+    if (!(this.read().agents ?? []).some(a => gone.has(a.sessionId))) return;
+    this.mutate(data => {
+      data.agents = (data.agents ?? []).filter(a => !gone.has(a.sessionId));
+    });
+  }
+
+  agents(): AgentRecord[] {
+    return this.read().agents ?? [];
+  }
+
+  findAgent(agentSessionId: string): AgentRecord | undefined {
+    return this.agents().find(a => a.agentSessionId === agentSessionId);
+  }
+
   private read(): StoreFile {
     if (!existsSync(this.file)) return { version: 1, projects: [] };
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8'));
-      return { version: 1, projects: Array.isArray(parsed.projects) ? parsed.projects : [] };
+      return {
+        version: 1,
+        projects: Array.isArray(parsed.projects) ? parsed.projects : [],
+        ...(Array.isArray(parsed.agents) ? { agents: parsed.agents } : {}),
+      };
     } catch (error) {
       throw new Error(`Could not read ${this.file}: ${(error as Error).message}`);
     }

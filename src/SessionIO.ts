@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { callerAgentSessionId, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -119,6 +120,25 @@ export interface WaitOptions {
    * answered it and the pane settles again (or the timeout). Default false.
    */
   waitThroughApprovals?: boolean;
+  /**
+   * "all" (default): return once every pane has settled. "any": return as
+   * soon as one pane settles with something new or needs approval; the rest
+   * come back with `interrupted: true` and their current state. Panes that
+   * are quiet with nothing new since the last wait don't end an "any" wait.
+   */
+  returnWhen?: 'all' | 'any';
+  /**
+   * Agent panes (Claude Code, opencode) count as settled once they have not
+   * been working for this long, instead of waiting for settleMs of no
+   * change. Default 1000.
+   */
+  idleMs?: number;
+  /**
+   * Return only the lines added since the last wait returned this pane to
+   * the same caller (default true). Falls back to the last lines if the
+   * earlier output can't be found on screen.
+   */
+  newOnly?: boolean;
 }
 
 export interface WaitResult {
@@ -130,8 +150,18 @@ export interface WaitResult {
   approvalPrompt?: string;
   /** With waitThroughApprovals: an approval prompt appeared and was answered while waiting. */
   approvalAnswered?: boolean;
-  /** Watching stopped early because another pane needs approval. */
+  /** Watching stopped early because another pane needs attention. */
   interrupted?: boolean;
+  /** Which agent CLI the pane shows, if recognised. */
+  ui?: AgentUi;
+  /** For agent panes: working, idle, done, blocked, needs-input or approval. */
+  state?: PaneState;
+  /** The agent's last STATUS line, if it wrote one. */
+  status?: PaneStatus;
+  /** `output` holds only lines added since this pane was last returned to you. */
+  outputIsNew?: boolean;
+  /** Nothing was added since this pane was last returned to you. */
+  unchanged?: boolean;
   /**
    * The pane shows Claude Code's "Jump to bottom" hint, so its view is
    * scrolled up and the output may be old. Only detects that hint.
@@ -148,11 +178,16 @@ const APPROVAL_PATTERNS = [
   /yes, and don'?t ask again/i,
   /no, and tell claude what to do differently/i,
   /^\s*[❯>]\s*1\.\s*yes\b/im,
+  // Claude Code, when --add-dir names a folder it hasn't seen.
+  /is this a directory you created or one you trust/i,
+  // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
+  /permission required/i,
+  /allow once\s+always allow\s+reject/i,
 ];
 
 /**
- * If the bottom of the screen shows a Claude Code approval prompt (a
- * permission request or the folder-trust question), return its lines.
+ * If the bottom of the screen shows a Claude Code or opencode approval prompt
+ * (a permission request or the folder-trust question), return its lines.
  * A heuristic based on the prompt wording.
  */
 export function detectApprovalPrompt(screen: string): string | null {
@@ -172,9 +207,63 @@ export function looksScrolled(screen: string): boolean {
   return /jump to bottom/i.test(screen.split('\n').slice(-8).join('\n'));
 }
 
-function lastLines(text: string, n: number): string {
-  const lines = text.replace(/\s+$/, '').split('\n');
-  return lines.slice(-n).join('\n');
+/** When this server last typed into each pane. */
+const lastSentAt = new Map<string, number>();
+/**
+ * Per caller and pane: the content lines wait() last returned, so the next
+ * wait can return only what's new. One server may serve several opencode
+ * sessions, so it is keyed by caller too.
+ */
+const seenContent = new Map<string, string[]>();
+const seenKey = (sessionId: string) => `${callerAgentSessionId() ?? ownSessionId() ?? ''}\u0000${sessionId}`;
+
+/** Forgets sends and seen output (for tests). */
+export function resetWaitMemory(): void {
+  lastSentAt.clear();
+  seenContent.clear();
+}
+
+/**
+ * What has to stop changing for a pane to count as settled. opencode's top
+ * line lists recent sessions, with a spinner next to any that is running, so
+ * an idle opencode pane kept changing while any other session (say, the
+ * orchestrator) worked. Spinners there are ignored; spinners anywhere else
+ * still count, since they mean the pane's own agent is busy.
+ */
+export function settleKey(screen: string): string {
+  const nl = screen.indexOf('\n');
+  const first = nl === -1 ? screen : screen.slice(0, nl);
+  const rest = nl === -1 ? '' : screen.slice(nl);
+  return first.replace(/[\u2800-\u28FF]/g, ' ') + rest;
+}
+
+/**
+ * An agent that was just sent a message may not show it is working for a
+ * moment; until then an idle screen doesn't mean the reply is in.
+ */
+const SEND_GRACE_MS = 3_000;
+/** Lines returned for a pane that is still working when another pane ends an "any" wait. */
+const PEEK_LINES = 5;
+
+/**
+ * The last `n` lines of a screen, with trailing spaces trimmed and each run
+ * of blank lines collapsed to one. Full-screen apps such as opencode pad the
+ * screen with empty rows (or rows holding only a "┃" gutter) between the
+ * conversation and the input box, which otherwise used up the whole budget.
+ */
+export function tailLines(text: string, n: number): string {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    const blank = /^[\s┃│]*$/.test(line);
+    if (blank) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+    } else {
+      out.push(line);
+    }
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.slice(-n).join('\n');
 }
 
 /**
@@ -218,6 +307,7 @@ export default class SessionIO {
             ? `"${escapeAppleScriptLiteral(typed)}"`
             : `(${typed.split(/\r?\n/).map(l => `"${escapeAppleScriptLiteral(l)}"`).join(' & return & ')})`;
         await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(textExpr))));
+        lastSentAt.set(id, this.now());
         return { result: { sessionId: id, ok: true, ...(collapse && hasNewline ? { collapsed: true } : {}) }, typed };
       } catch (error) {
         return { result: { sessionId: String(sessionId), ok: false, error: (error as Error).message }, typed };
@@ -225,7 +315,7 @@ export default class SessionIO {
     }));
 
     if (options.verify !== false) {
-      await sleep(options.verifyDelayMs ?? 1_000);
+      await sleep(options.verifyDelayMs ?? 600);
       await Promise.all(sent.map(async ({ result, typed }) => {
         if (!result.ok || typed === '') return;
         try {
@@ -260,74 +350,133 @@ export default class SessionIO {
   }
 
   /**
-   * Watches every pane concurrently and returns when each has stopped
-   * changing for `settleMs` (a Claude agent's spinner and streaming output
-   * keep its pane changing while it works), or when `timeoutMs` passes.
+   * Watches every pane concurrently. A pane settles when it stops changing
+   * for `settleMs`, or, for a recognised agent pane, once it has not been
+   * working for `idleMs`. Returns when every pane has settled ("all"), when
+   * the first one settles with something new ("any"), or at `timeoutMs`.
    */
   async wait(options: WaitOptions): Promise<WaitResult[]> {
     const ids = options.sessionIds;
     if (!Array.isArray(ids) || ids.length === 0) throw new Error('sessionIds must be a non-empty array');
     const timeoutMs = options.timeoutMs ?? 120_000;
     const settleMs = options.settleMs ?? 3_000;
-    const pollMs = options.pollMs ?? 1_000;
+    const idleMs = options.idleMs ?? 1_000;
+    const pollMs = options.pollMs ?? 500;
     const outputLines = options.outputLines ?? 40;
     const returnOnApproval = options.returnOnApproval !== false;
     const waitThrough = options.waitThroughApprovals === true;
+    const any = options.returnWhen === 'any';
+    const newOnly = options.newOnly !== false;
     const start = this.now();
     let stopAll = false;
+    // "any" mode: panes that are quiet with nothing new, and how many panes are still being watched.
+    const quiet = new Set<string>();
+    let active = ids.length;
+    const finish = (result: WaitResult): WaitResult => {
+      active--;
+      if (any && quiet.size >= active) stopAll = true;
+      return result;
+    };
 
-    const snapshot = (id: string, latest: string, extra: Partial<WaitResult>): WaitResult => ({
-      sessionId: id,
-      settled: false,
-      waitedMs: this.now() - start,
-      output: lastLines(latest, outputLines),
-      ...(looksScrolled(latest) ? { looksScrolled: true } : {}),
-      ...extra,
-    });
+    /**
+     * One pane's result. `remember` records the content as seen by this
+     * caller, so the next wait returns only what follows it; only done for
+     * results the caller gets in full.
+     */
+    const result = (id: string, latest: string, reading: PaneReading, extra: Partial<WaitResult>, remember: boolean): WaitResult => {
+      const key = seenKey(id);
+      const previous = newOnly ? seenContent.get(key) : undefined;
+      const fresh = previous ? linesAfter(previous, reading.content) : undefined;
+      const lines = fresh ?? reading.content;
+      const limit = extra.interrupted && reading.state === 'working' ? Math.min(PEEK_LINES, outputLines) : outputLines;
+      if (remember) seenContent.set(key, reading.content.slice(-200));
+      return {
+        sessionId: id,
+        settled: false,
+        waitedMs: this.now() - start,
+        ...(reading.ui ? { ui: reading.ui } : {}),
+        ...(reading.state ? { state: reading.state } : {}),
+        ...(reading.status ? { status: reading.status } : {}),
+        output: lines.slice(-limit).join('\n'),
+        ...(fresh !== undefined ? { outputIsNew: true } : {}),
+        ...(fresh !== undefined && fresh.length === 0 ? { unchanged: true } : {}),
+        ...(looksScrolled(latest) ? { looksScrolled: true } : {}),
+        ...extra,
+      };
+    };
 
     return Promise.all(ids.map(async (rawId): Promise<WaitResult> => {
       let id: string;
       try {
         id = validateSessionId(String(rawId ?? ''));
       } catch (error) {
-        return { sessionId: String(rawId), settled: false, waitedMs: 0, error: (error as Error).message };
+        return finish({ sessionId: String(rawId), settled: false, waitedMs: 0, error: (error as Error).message });
       }
 
       let previous: string | undefined;
       let stableSince = this.now();
+      let idleSince: number | undefined;
+      let sawBusy = false;
       let latest = '';
+      let reading: PaneReading = { content: [] };
       let sawApproval = false;
       while (true) {
         try {
           latest = await this.readContents(id);
         } catch (error) {
-          return { sessionId: id, settled: false, waitedMs: this.now() - start, error: (error as Error).message };
+          if (any) stopAll = true;
+          return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: (error as Error).message });
         }
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
+        reading = readPane(latest, approval !== null);
 
         if (approval && !waitThrough) {
-          if (returnOnApproval) stopAll = true;
-          return snapshot(id, latest, { needsApproval: true, approvalPrompt: approval });
+          if (returnOnApproval || any) stopAll = true;
+          return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval }, true));
         }
         if (approval) sawApproval = true;
+        if (reading.state === 'working') sawBusy = true;
 
-        if (latest !== previous) {
-          previous = latest;
+        let settled = false;
+        const key = settleKey(latest);
+        if (key !== previous) {
+          previous = key;
           stableSince = t;
         } else if (!approval && t - stableSince >= settleMs) {
-          // A pane showing an approval prompt never counts as settled.
-          return {
-            ...snapshot(id, latest, {}),
-            settled: true,
-            ...(sawApproval ? { approvalAnswered: true } : {}),
-          };
+          settled = true; // a pane showing an approval prompt never counts as settled
         }
+        if (reading.ui && !approval && reading.state !== 'working') {
+          idleSince ??= t;
+          const sentAt = lastSentAt.get(id);
+          const replyMayNotHaveStarted = sentAt !== undefined && t - sentAt < SEND_GRACE_MS && !sawBusy;
+          if (t - idleSince >= idleMs && !replyMayNotHaveStarted) settled = true;
+        } else if (reading.ui) {
+          idleSince = undefined;
+        }
+
+        if (settled) {
+          const done = result(id, latest, reading, { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) }, true);
+          if (!any) return finish(done);
+          if (!done.unchanged) {
+            stopAll = true;
+            return finish(done);
+          }
+          // Quiet with nothing new: keep watching, unless everything is quiet.
+          quiet.add(id);
+          if (stopAll || quiet.size >= active) {
+            stopAll = true;
+            return finish(done);
+          }
+        } else {
+          quiet.delete(id);
+        }
+
         if (t - start >= timeoutMs) {
-          return snapshot(id, latest, approval ? { needsApproval: true, approvalPrompt: approval } : {});
+          return finish(result(id, latest, reading, approval ? { needsApproval: true, approvalPrompt: approval } : {}, false));
         }
         if (stopAll) {
-          return snapshot(id, latest, { interrupted: true });
+          return finish(result(id, latest, reading, { interrupted: true }, false));
         }
         await sleep(pollMs);
       }
