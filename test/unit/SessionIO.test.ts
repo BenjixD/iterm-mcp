@@ -1,10 +1,11 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines } from '../../src/SessionIO.js';
+import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../src/SessionIO.js';
 
 const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
 
 beforeEach(() => {
+  resetWaitMemory();
   delete process.env.ITERM_SESSION_ID;
 });
 

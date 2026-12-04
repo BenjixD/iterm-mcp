@@ -16,7 +16,7 @@ import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
-import SessionIO, { looksScrolled } from "./SessionIO.js";
+import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { traceToolCall } from "./Trace.js";
 
 const projectIdProperty = {
@@ -52,6 +52,38 @@ async function describeProject(project: Project, outputLines = 0) {
     };
   }));
   return { ...project, sessions };
+}
+
+/**
+ * A wait result as text: one summary line, then one compact JSON line per
+ * pane (no indentation, empty output left out), panes with news first.
+ */
+function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<string, string>): string {
+  const news = (r: WaitResult) => Boolean(r.needsApproval || r.error || (r.settled && !r.unchanged));
+  const ordered = [...results].sort((a, b) => Number(news(b)) - Number(news(a)));
+  const lines = ordered.map(r => {
+    const { output, ...rest } = r;
+    const label = labels?.get(r.sessionId);
+    return JSON.stringify({ ...(label ? { label } : {}), ...rest, ...(output ? { output } : {}) });
+  });
+
+  const count = (f: (r: WaitResult) => unknown) => results.filter(f).length;
+  const parts = [`${count(r => r.settled)} of ${results.length} settled`];
+  const withNews = count(r => r.settled && !r.unchanged);
+  if (withNews) parts.push(`${withNews} with news`);
+  if (count(r => r.unchanged)) parts.push(`${count(r => r.unchanged)} unchanged since you last looked`);
+  if (count(r => r.interrupted)) parts.push(`${count(r => r.interrupted)} still being watched when another had news`);
+  let summary = `${parts.join(", ")}.`;
+
+  const approvals = results.filter(r => r.needsApproval).map(r => labels?.get(r.sessionId) ?? r.sessionId);
+  if (approvals.length) {
+    summary += ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
+  }
+  const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
+  if (scrolled.length) {
+    summary += ` ${scrolled.join(", ")} look scrolled up (a "Jump to bottom" hint is showing), so their output may be old: send_keys ["End"] and read again.`;
+  }
+  return `${summary}\n${lines.join("\n")}`;
 }
 
 const launchAgentProperties = {
@@ -254,7 +286,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent. It recognises Claude Code and opencode permission and trust prompts: by default it returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, idle, done, blocked, needs-input, approval), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -263,9 +295,25 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "How long a pane must stay unchanged to count as done (default 3)." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." },
             returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
-            waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." }
+            waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
+            returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
+            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." }
           },
           required: ["sessionIds"]
+        }
+      },
+      {
+        name: "watch_project",
+        description: "Watches every live agent in a project and returns as soon as one of them has news: it finished, wrote a STATUS line, went idle, or is waiting on a permission or trust prompt. Agents still working come back with state working and a few lines. Agents that are quiet with nothing new since the last call don't end the wait. Call it in a loop to watch a team; it replaces tracking session ids for wait_for_sessions yourself.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            projectId: { type: "string", description: "The project to watch." },
+            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 300)." },
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
+            waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." }
+          },
+          required: ["projectId"]
         }
       },
       {
@@ -559,17 +607,29 @@ async function handleToolCall(request: CallToolRequest) {
         outputLines: clamp(args.outputLines, 40, 1, 200),
         returnOnApproval: args.returnOnApproval !== false,
         waitThroughApprovals: args.waitThroughApprovals === true,
+        returnWhen: args.returnWhen === "any" ? "any" : "all",
+        newOnly: args.newOnly !== false,
       });
-      const settled = results.filter(r => r.settled).length;
-      const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
-      const scrollNote = scrolled.length
-        ? ` ${scrolled.join(", ")} look scrolled up (a "Jump to bottom" hint is showing), so their output may be old: send_keys ["End"] and read again.`
-        : "";
-      const approvals = results.filter(r => r.needsApproval);
-      const approvalNote = approvals.length
-        ? ` ${approvals.length} pane(s) are waiting on a permission or trust prompt: ${approvals.map(r => r.sessionId).join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call wait_for_sessions again with waitThroughApprovals: true to keep watching while they answer.`
-        : "";
-      return text(`${settled} of ${results.length} session(s) settled.${approvalNote}${scrollNote}\n${JSON.stringify(results, null, 2)}`);
+      return text(formatWaitResults(results, "wait_for_sessions"));
+    }
+    case "watch_project": {
+      const args = request.params.arguments ?? {};
+      const clamp = (v: unknown, def: number, min: number, max: number) =>
+        Math.max(min, Math.min(max, Number(v) || def));
+      const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
+      const live = new Set((await new SessionManager().listSessions()).map(s => s.sessionId));
+      const self = ownSessionId();
+      const agents = project.sessions.filter(s => s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self);
+      if (agents.length === 0) return text(`Project ${project.id} has no live agent panes to watch.`);
+      const results = await new SessionIO().wait({
+        sessionIds: agents.map(s => s.sessionId),
+        timeoutMs: clamp(args.timeoutSeconds, 300, 1, 600) * 1000,
+        outputLines: clamp(args.outputLines, 30, 1, 200),
+        waitThroughApprovals: args.waitThroughApprovals === true,
+        returnWhen: "any",
+      });
+      const labels = new Map(agents.map(s => [s.sessionId, s.label]));
+      return text(formatWaitResults(results, "watch_project", labels));
     }
     case "create_sessions": {
       const args = request.params.arguments ?? {};
