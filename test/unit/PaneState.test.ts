@@ -356,3 +356,15 @@ describe('approval waits are capped', () => {
     expect(r.approvalPendingMs).toBeGreaterThanOrEqual(150);
   });
 });
+
+import { withoutRetiredStatus } from '../../src/PaneState.js';
+
+describe('withoutRetiredStatus', () => {
+  test('a STATUS line from the previous task is dropped and the worker reads as idle', () => {
+    const r = withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — plan is final']), false), 'STATUS: done — plan is final');
+    expect(r.status).toBeUndefined();
+    expect(r.state).toBe('idle');
+    expect(r.reason).toMatch(/previous task/);
+    expect(withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — new']), false), 'STATUS: done — old').state).toBe('done');
+  });
+});

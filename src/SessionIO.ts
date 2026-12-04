@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { callerAgentSessionId, conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
-import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput } from './PaneState.js';
+import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput, withoutRetiredStatus } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -126,6 +126,8 @@ export interface WaitOptions {
    * reminded instead of the caller waiting silently. Default 180000.
    */
   maxApprovalWaitMs?: number;
+  /** Per pane: a STATUS line from the worker's previous task, which doesn't count (see retask_agent). */
+  retiredStatus?: Map<string, string>;
   /**
    * "all" (default): return once every pane has settled. "any": return as
    * soon as one pane settles with something new or needs approval; the rest
@@ -469,7 +471,7 @@ export default class SessionIO {
         }
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
-        reading = readPane(latest, approval !== null);
+        reading = withoutRetiredStatus(readPane(latest, approval !== null), options.retiredStatus?.get(id));
 
         if (approval && !waitThrough) {
           if (returnOnApproval || any) stopAll = true;

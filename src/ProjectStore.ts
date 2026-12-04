@@ -23,6 +23,10 @@ export interface ProjectSession {
   notes?: string;
   /** The agent's own session id, for opencode workers (passed as --session). */
   agentSessionId?: string;
+  /** Which task this is, counting from 1; raised by retask_agent. */
+  phase?: number;
+  /** The STATUS line from its previous task, which no longer counts (set by retask_agent). */
+  retiredStatus?: string;
   addedAt: string;
 }
 

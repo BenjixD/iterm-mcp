@@ -121,7 +121,10 @@ Adjust if they push back.
    - `projectId`: the project id
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
-     `--permission-mode plan`
+     `--permission-mode plan`. Workers that will run setup commands (installs,
+     builds, cleanups in their own worktree) stop at a permission prompt for
+     each one, and only the user can answer those; for such work, suggest a
+     permission mode to the user up front rather than discovering it later.
    - `model`: leave it out. Workers run Claude Sonnet 5.5 by default; set it
      only if the user asked for a different model (e.g. `claude-opus-5-5`).
 

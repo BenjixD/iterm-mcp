@@ -60,6 +60,13 @@ async function describeProject(project: Project, outputLines = 0) {
  * state is of the wrong session. Uses opencode's own view of the launched
  * session where it can.
  */
+/** Per pane, the STATUS line from a worker's previous task (retask_agent), which no longer counts. */
+function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const p of store.list()) for (const s of p.sessions) if (s.retiredStatus) map.set(s.sessionId, s.retiredStatus);
+  return map;
+}
+
 async function markOtherTabs(results: WaitResult[], paneNames?: Map<string, string>): Promise<void> {
   const store = new ProjectStore();
   const launchedOn = new Map<string, string>();
@@ -529,6 +536,21 @@ const listTools = async (): Promise<ListToolsResult> => {
         }
       },
       {
+        name: "retask_agent",
+        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types \"New task: read <brief>\" into the worker (marked as from you). Update the project context first with set_project_context if the rules change for everyone.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The worker's pane." },
+            prompt: { type: "string", description: "The new brief. May use {{label}}, {{role}}, {{teamFile}} and the other launch_agent placeholders." },
+            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the new brief." },
+            role: { type: "string", description: "A new one-line role for the team file, if it changes." },
+            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." }
+          },
+          required: ["sessionId"]
+        }
+      },
+      {
         name: "set_agent_model",
         description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-status\" waits for the worker's next STATUS line (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
         inputSchema: {
@@ -719,6 +741,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
         returnOn: args.returnOn === "status" ? "status" : "settled",
+        retiredStatus: retiredStatusMap(),
       });
       await markOtherTabs(results);
       return text(formatWaitResults(results, "wait_for_sessions"));
@@ -753,6 +776,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
         returnOn: args.returnOn === "settled" ? "settled" : "status",
+        retiredStatus: retiredStatusMap(store),
         stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
       });
       await markOtherTabs(results);
@@ -897,6 +921,18 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
       if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
       return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
+    }
+    case "retask_agent": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const store = new ProjectStore();
+      const r = await new AgentLauncher(store).retask({ sessionId, projectId: optionalString(args.projectId), prompt: optionalString(args.prompt), promptFile: optionalString(args.promptFile), role: optionalString(args.role) });
+      const [sent] = await new SessionIO().send([{ sessionId, text: markMessage(r.message, senderMarkFor(sessionId, store)) }]);
+      const delivery = !sent.ok
+        ? `\nCould not type the message into the worker (${sent.error}); send it yourself: ${r.message}`
+        : sent.possiblyUnsent ? "\nWarning: the message may be sitting unsent in its input box; read the pane." : "";
+      return text(`Retasked "${r.label}" (phase ${r.phase}). Brief: ${r.briefPath}.${r.retiredStatus ? ` Its previous STATUS line no longer counts: "${r.retiredStatus}".` : ""}${delivery}`);
     }
     case "set_agent_model": {
       const args = request.params.arguments ?? {};

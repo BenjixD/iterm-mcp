@@ -169,6 +169,11 @@ Handle every worker with news in the same turn. Go by `state`, and read
      done"): `set_agent_model` with `model`, and `when: "after-status"` for
      "once it's done". It keeps the conversation; it fails with the allowed
      alternatives if that model isn't allowed in the worker's directory.
+   - **A finished worker should take the next phase** (e.g. plan →
+     implement): if the rules change for everyone, update the context with
+     `set_project_context` first, then `retask_agent` with the new brief
+     (`prompt` or `promptFile`, and `role` if it changes). Its old STATUS
+     line stops counting, so the next `done` is the new task's.
    - **`done`**: note it. `watch_project` won't stop for it again unless it
      writes something new.
    - **`needs-input`, or `idle` ending in a question**: if the design doc or the user's

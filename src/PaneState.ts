@@ -383,3 +383,15 @@ export function compactOutput(output: string, statusLine?: string): string {
   while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
   return collapsed.join('\n');
 }
+
+/**
+ * A reading with a STATUS line from the worker's previous task (see
+ * retask_agent) taken out, so it isn't reported as the new task's result.
+ */
+export function withoutRetiredStatus(reading: PaneReading, retired: string | undefined): PaneReading {
+  if (!retired || reading.status?.line !== retired) return reading;
+  const { status: _old, ...rest } = reading;
+  const statusKinds: PaneState[] = ['done', 'blocked', 'needs-input'];
+  if (!reading.state || !statusKinds.includes(reading.state)) return rest;
+  return { ...rest, state: 'idle', reason: 'Its STATUS line is from its previous task (before retask_agent); it has not written a new one yet.' };
+}

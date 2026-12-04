@@ -225,3 +225,16 @@ describe('events/stream', () => {
     expect(decodeCursor(hb.params.cursor)).toEqual({ team: 1 });
   }, 10_000);
 });
+
+describe('retired STATUS lines (retask_agent)', () => {
+  test('the old STATUS line is not reported again, a new one is', async () => {
+    screens.W1 = box(['STATUS: done — plan is final']);
+    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent', retiredStatus: 'STATUS: done — plan is final' });
+    const m = monitor();
+    await m.poll(); await m.poll();
+    expect(names()).toEqual([]);
+    screens.W1 = box(['STATUS: done — plan is final', 'Implementing.', 'STATUS: done — implemented, PR #12']);
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
+  });
+});

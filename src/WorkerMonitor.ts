@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from 'node:path';
 import EventLog from './EventLog.js';
 import ProjectStore, { Project } from './ProjectStore.js';
-import { PaneReading, readPane } from './PaneState.js';
+import { PaneReading, readPane, withoutRetiredStatus } from './PaneState.js';
 import { detectApprovalPrompt } from './SessionIO.js';
 
 /**
@@ -133,7 +133,7 @@ export default class WorkerMonitor {
         continue;
       }
       const approval = detectApprovalPrompt(screen);
-      const reading = readPane(screen, approval !== null);
+      const reading = withoutRetiredStatus(readPane(screen, approval !== null), agent.retiredStatus);
       if (!reading.ui && !approval) continue;
       const key = `${reading.state}\u0000${reading.status?.line ?? ''}\u0000${approval?.split('\n')[0] ?? ''}`;
       const confirmed = this.lastKey.get(agent.sessionId) === key;
