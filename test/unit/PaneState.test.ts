@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import { contentLines, detectUi, isBusy, lastStatus, linesAfter, readPane } from '../../src/PaneState.js';
+import { compactOutput, contentLines, detectUi, isBusy, lastStatus, linesAfter, readPane } from '../../src/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
 
 const SIDEBAR = ' '.repeat(120);
@@ -140,7 +140,7 @@ describe('SessionIO.wait on agent panes', () => {
     screen = claude(['⏺ one', '⏺ two', '⏺ three', '⏺ four']);
     const second = (await io.wait(opts))[0];
     expect(second).toMatchObject({ outputIsNew: true, settled: true });
-    expect(second.output).toBe('⏺ four\n✻ Worked for 30s');
+    expect(second.output).toBe('⏺ four');
 
     // Nothing new: an "any" wait on only quiet panes returns promptly, marked unchanged.
     const started = Date.now();
@@ -175,5 +175,19 @@ describe('SessionIO.wait on agent panes', () => {
       .wait({ sessionIds: ['S'], idleMs: 10, pollMs: 10, timeoutMs: 2_000 });
     expect(replied[0]).toMatchObject({ settled: true, state: 'idle' });
     expect(replied[0].output).toContain('the reply');
+  });
+});
+
+describe('compactOutput', () => {
+  test('drops agent UI chrome and the reported STATUS line', () => {
+    const raw = '\n  Ran 1 shell command\n\n⏺ [q1] no\n  STATUS: needs-input — waiting\n\n✻ Brewed for 3s · done 3:35 AM\n\n──────────────────────────────── Eval guess game · p1 ─\n❯ ';
+    expect(compactOutput(raw, 'STATUS: needs-input — waiting')).toBe('  Ran 1 shell command\n\n⏺ [q1] no');
+  });
+});
+
+describe('wait output with few lines', () => {
+  test('outputLines counts content lines, after the chrome is dropped', () => {
+    const raw = '⏺ [q3] no\n  STATUS: needs-input — waiting\n\n✻ Cogitated for 3s · done 4:23 AM\n\n──────────── Eval · p2 ─\n❯\n────────────\n  ⏵⏵ accept edits on (shift+tab to cycle)';
+    expect(compactOutput(raw, 'STATUS: needs-input — waiting').split('\n').slice(-6).join('\n')).toBe('⏺ [q3] no');
   });
 });

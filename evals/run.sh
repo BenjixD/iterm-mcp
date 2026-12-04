@@ -100,9 +100,11 @@ JSON
   start=$(date +%s)
   ( cd "$EVAL_DIR" && exec claude "${args[@]}" > transcript.jsonl 2> claude.stderr ) &
   pid=$!
-  ( sleep "$time_limit"; kill "$pid" 2>/dev/null && echo "timed out after ${time_limit}s" > "$EVAL_DIR/TIMED_OUT" ) &
+  # The watchdog must not hold this script's output open, or a pipe reading it waits for the full time limit.
+  ( sleep "$time_limit"; kill "$pid" 2>/dev/null && echo "timed out after ${time_limit}s" > "$EVAL_DIR/TIMED_OUT" ) </dev/null >/dev/null 2>&1 &
   watchdog=$!
   wait "$pid" || echo "claude exited with status $?" >&2
+  pkill -P "$watchdog" 2>/dev/null || true
   kill "$watchdog" 2>/dev/null || true
   echo "   orchestrator finished in $(( $(date +%s) - start ))s"
 

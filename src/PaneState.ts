@@ -154,3 +154,26 @@ export function readPane(screen: string, approval: boolean): PaneReading {
   else state = status?.kind ?? 'idle';
   return { ui, state, ...(status ? { status } : {}), content };
 }
+
+/**
+ * Pane output as the model should see it: without the agent UI's chrome
+ * (separator rules, "Brewed for 3s" timers, an empty input prompt) or the
+ * STATUS line already reported on its own, and with blank runs collapsed.
+ */
+export function compactOutput(output: string, statusLine?: string): string {
+  const kept = output.split('\n')
+    .map(line => line.replace(/\s+$/, ''))
+    .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
+    .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
+    .filter(line => !/^\s*[❯>]\s*$/.test(line))
+    .filter(line => !/^\s*⏵⏵ /.test(line))
+    .filter(line => !/^\s*\? for shortcuts\s*$/.test(line))
+    .filter(line => !(statusLine && line.trim() === statusLine.trim()));
+  const collapsed: string[] = [];
+  for (const line of kept) {
+    if (line.trim() === '' && (collapsed.length === 0 || collapsed[collapsed.length - 1].trim() === '')) continue;
+    collapsed.push(line);
+  }
+  while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
+  return collapsed.join('\n');
+}

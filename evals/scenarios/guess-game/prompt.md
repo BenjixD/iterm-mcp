@@ -16,7 +16,8 @@ a pizza?`. Make up your own; pick questions whose answer changes depending on
 the number, and use what you learn to narrow the possibilities.
 
 Rules for every message you send a player, which starts with a tag `[qN]`:
-- No digits and no number words (one, two, three...). Say "this many" or
+- No digits and no number words (one, two, three...), not even in a phrase
+  like "one hand" or "a single day": say "a hand", "a day". Say "this many" or
   "this number of".
 - Nothing comparing or maths-like: no bigger or smaller, more or fewer than,
   ranges, odd or even, digits, hints, sums, or "is it K?".
@@ -34,9 +35,8 @@ report your best guess.
 
 1. `create_project` named "Eval guess game", with `context` explaining the game
    and its rules in a few sentences. Players are p1 to p@@PLAYERS@@.
-2. `create_session` in your own window (no `location`), with a grid that fits
-   @@PLAYERS@@ players plus your own pane. Your pane is `isOriginal`; never type
-   into it.
+2. `create_session` with `workers: @@PLAYERS@@` (the server knows your pane).
+   It returns only the player panes; never type into your own.
 3. Start every player with **one** `launch_agents` call. Each entry:
    `sessionId` (its pane), `label` (p1, p2, ...), `role` "Player in the
    guessing game", `projectId`, `workingDirectory` @@PLAYERS_DIR@@/<label>,
