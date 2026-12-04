@@ -134,6 +134,12 @@ export interface WaitOptions {
    */
   idleMs?: number;
   /**
+   * An agent pane with no reply on screen yet (state "starting") counts as
+   * settled only after this long, so a worker that is still starting up
+   * isn't reported as idle. Default 15000.
+   */
+  startingMs?: number;
+  /**
    * Return only the lines added since the last wait returned this pane to
    * the same caller (default true). Falls back to the last lines if the
    * earlier output can't be found on screen.
@@ -158,6 +164,8 @@ export interface WaitResult {
   state?: PaneState;
   /** The agent's last STATUS line, if it wrote one. */
   status?: PaneStatus;
+  /** Why the pane is in its state, for model-unavailable, unsent and starting. */
+  reason?: string;
   /** `output` holds only lines added since this pane was last returned to you. */
   outputIsNew?: boolean;
   /** Nothing was added since this pane was last returned to you. */
@@ -361,6 +369,7 @@ export default class SessionIO {
     const timeoutMs = options.timeoutMs ?? 120_000;
     const settleMs = options.settleMs ?? 3_000;
     const idleMs = options.idleMs ?? 1_000;
+    const startingMs = options.startingMs ?? 15_000;
     const pollMs = options.pollMs ?? 500;
     const outputLines = options.outputLines ?? 40;
     const returnOnApproval = options.returnOnApproval !== false;
@@ -397,6 +406,7 @@ export default class SessionIO {
         ...(reading.ui ? { ui: reading.ui } : {}),
         ...(reading.state ? { state: reading.state } : {}),
         ...(reading.status ? { status: reading.status } : {}),
+        ...(reading.reason ? { reason: reading.reason } : {}),
         // Drop the agent UI's chrome before taking the last lines, so they are content.
         output: compactOutput(lines.join('\n'), reading.status?.line).split('\n').slice(-limit).join('\n'),
         ...(fresh !== undefined ? { outputIsNew: true } : {}),
@@ -444,14 +454,17 @@ export default class SessionIO {
         if (key !== previous) {
           previous = key;
           stableSince = t;
-        } else if (!approval && t - stableSince >= settleMs) {
-          settled = true; // a pane showing an approval prompt never counts as settled
+        } else if (!approval && reading.state !== 'starting' && t - stableSince >= settleMs) {
+          // A pane showing an approval prompt never counts as settled, and a
+          // starting agent's screen is still while it loads.
+          settled = true;
         }
         if (reading.ui && !approval && reading.state !== 'working') {
           idleSince ??= t;
           const sentAt = lastSentAt.get(id);
           const replyMayNotHaveStarted = sentAt !== undefined && t - sentAt < SEND_GRACE_MS && !sawBusy;
-          if (t - idleSince >= idleMs && !replyMayNotHaveStarted) settled = true;
+          const quietFor = reading.state === 'starting' ? Math.max(idleMs, startingMs) : idleMs;
+          if (t - idleSince >= quietFor && !replyMayNotHaveStarted) settled = true;
         } else if (reading.ui) {
           idleSince = undefined;
         }

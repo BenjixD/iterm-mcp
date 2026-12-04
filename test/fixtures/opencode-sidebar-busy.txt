@@ -1,0 +1,56 @@
+   Number guessing game rules    TanStack Router vs Wouter     Kubernetes VAPs vs annotati ⠋ iTerm-mcp friction fixes f + 
+                                                                                                                          
+     Switched agent to Build                                                      iTerm-mcp friction fixes from SIG-      
+                                                                                  117627                                  
+  ┃                                                                                                                       
+  ┃  You are mcp-improver on iterm-mcp improvements: Fixes iterm-mcp              Context                                 
+  ┃  friction from the SIG-117627 fanout (server code, tests, skills). Read       84,777 tokens                           
+  ┃  /Users/benjaminzhao/.iterm-mcp/projects/iterm-mcp-improvements/TEAM.md       8% used                                 
+  ┃  first.                                                                       $0.54 spent                             
+  ┃                                                                                                                       
+  ┃  ## Task                                                                      ▼ MCP                                   
+  ┃  1. Read the friction log in full and the iterm-mcp source (src/              • atlassian                 Connected   
+  ┃  AgentLauncher.ts, PaneState.ts, SessionIO.ts, TtyOutputReader.ts,            • iterm-mcp                 Connected   
+  ┃  ProjectStore.ts, index.ts) plus skills/ and README.md.                       • slack                     Connected   
+  ┃  2. Send the orchestrator a short prioritized list of fixes (one line                                                 
+  ┃  each, with a size) before you code anything, then go ahead with the top                                              
+  ┃  items unless told otherwise. Suggested priorities:                                                                   
+  ┃     a. A model that's unavailable in the working directory, and briefs                                                
+  ┃  that never get submitted: detect them before and after launch, don't                                                 
+  ┃  report ok:true for an agent whose brief never went in, and give a                                                    
+  ┃  distinct pane state with a clear reason.                                                                             
+  ┃     b. A relaunch/restart tool that keeps the same pane, label, role and                                              
+  ┃  brief, with an optional new model or extraArgs.                                                                      
+  ┃     c. Cleaner opencode pane output (crop the sidebar and tab bar).                                                   
+  ┃     d. Separate a freshly launched agent that hasn't replied yet from an                                              
+  ┃  agent that's actually idle.                                                                                          
+  ┃     e. Anything workers append to the log later. Re-read it after each                                                
+  ┃  item you finish.                                                                                                     
+  ┃  3. For each fix: unit tests (yarn test), yarn build passes, a skill/                                                 
+  ┃  README update where behaviour changes, then a commit.                                                                
+  ┃  Done = the top items are fixed and committed on your branch, with a                                                  
+  ┃  final summary to the orchestrator: what changed, what's left, and                                                    
+  ┃  anything needing a decision.                                                                                         
+  ┃                                                                                                                       
+  ┃  ## Where                                                                                                             
+  ┃  Work only in /Users/benjaminzhao/projects/iterm-mcp.                                                                 
+  ┃                                                                                                                       
+                                                                                                                          
+     ⋯ 5 commands, 10 reads, 2 tools                                                                                      
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+                                                                                                                          
+  ┃                                                                                                                       
+  ┃                                                                                                                       
+  ┃                                                                                                                       
+  ┃  Build · Claude Opus 5.5 Anthropic                                                                                    
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀                                            
+   [⋯] esc interrupt           ↓ 1 shell · 84.8K (8%) · $0.54  ctrl+p commands    …/iterm-mcp:iterm-mcp-im…/mcp-improver  
+                                                                                                                          

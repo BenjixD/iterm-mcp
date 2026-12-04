@@ -191,3 +191,85 @@ describe('wait output with few lines', () => {
     expect(compactOutput(raw, 'STATUS: needs-input — waiting').split('\n').slice(-6).join('\n')).toBe('⏺ [q3] no');
   });
 });
+
+import { readFileSync } from 'node:fs';
+import { cropOpencode, opencodeInputBox, opencodeSidebarColumn, opencodeUnavailableModel } from '../../src/PaneState.js';
+
+const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
+
+describe('real opencode captures', () => {
+  test('model unavailable, brief left in the input box', () => {
+    const screen = fixture('opencode-model-unavailable.txt');
+    expect(opencodeUnavailableModel(screen)).toBe('anthropic/claude-opus-5-5');
+    expect(opencodeInputBox(screen).text).toEqual(['Reply with exactly: hello there. Then STATUS: done — said hi']);
+    const r = readPane(screen, false);
+    expect(r.state).toBe('model-unavailable');
+    expect(r.reason).toMatch(/anthropic\/claude-opus-5-5 as unavailable.*brief is still sitting unsent.*relaunch_agent/);
+    expect(r.content).toEqual([]);
+  });
+
+  test('the "Model unavailable" toast alone is enough', () => {
+    const toast = [
+      '                  ┃  Model unavailable                                    x  ┃',
+      '                  ┃  anthropic/claude-opus-5-5 is not available in this      ┃',
+      '                  ┃  session\'s location                                      ┃',
+    ].join('\n');
+    expect(opencodeUnavailableModel(toast)).toBe('anthropic/claude-opus-5-5');
+  });
+
+  test('a finished worker: no tab bar or timing chrome, state done', () => {
+    const r = readPane(fixture('opencode-done-narrow.txt'), false);
+    expect(r.state).toBe('done');
+    expect(r.content.join('\n')).not.toMatch(/New session|Greeting exchange|Switched agent|tok\/s/);
+    expect(r.content.map(l => l.trim()).filter(Boolean)).toEqual([
+      '┃  Reply with exactly: hello there. Then STATUS: done — said hi', 'hello there', 'STATUS: done — said hi',
+    ]);
+  });
+
+  test('the sidebar column is cropped even when the gap to it is narrow', () => {
+    const screen = fixture('opencode-sidebar-busy.txt');
+    expect(opencodeSidebarColumn(screen.split('\n'))).toBe(82);
+    const cropped = cropOpencode(screen).join('\n');
+    expect(cropped).not.toMatch(/Context|tokens|Connected|spent|SIG-\s*$|Number guessing/m);
+    expect(cropped).toContain('Read the friction log in full');
+    expect(readPane(screen, false).state).toBe('working');
+  });
+});
+
+describe('unsent and starting', () => {
+  const box = (input: string[], body: string[] = []) => [
+    ...body,
+    '',
+    '  ┃',
+    ...input.map(l => `  ┃  ${l}`),
+    '  ┃',
+    '  ┃  Build · Claude Sonnet 5.5 Anthropic',
+    '  ╹' + '▀'.repeat(80),
+    '  …/repo  shift+tab agents  ctrl+p commands',
+  ].join('\n');
+
+  test('an opencode brief that never submitted', () => {
+    const r = readPane(box(['Do the thing.']), false);
+    expect(r).toMatchObject({ state: 'unsent' });
+    expect(r.reason).toMatch(/brief is sitting unsent/);
+  });
+  test('text left in the box after a reply', () => {
+    const r = readPane(box(['half typed'], ['     Earlier answer.']), false);
+    expect(r.state).toBe('unsent');
+    expect(r.reason).toMatch(/typed by the user/);
+  });
+  test('a fresh agent with no reply yet is starting, not idle', () => {
+    expect(readPane(box([]), false).state).toBe('starting');
+    expect(readPane(claude(['❯ Your starting brief is in /b.md. Read it now and follow it.']), false).state).toBe('starting');
+    expect(readPane(box([], ['     Hi, on it.']), false).state).toBe('idle');
+  });
+
+  test('wait holds a starting pane for startingMs, and reports the reason', async () => {
+    const runner = jest.fn(async () => box([]));
+    const started = Date.now();
+    const [r] = await new SessionIO(runner).wait({ sessionIds: ['A'], idleMs: 10, settleMs: 20, startingMs: 200, pollMs: 10, timeoutMs: 2_000 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    expect(r).toMatchObject({ settled: true, state: 'starting' });
+    expect(r.reason).toMatch(/No reply/);
+  });
+});

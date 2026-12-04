@@ -74,6 +74,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
       ...(r.status ? { status: r.status.line } : {}),
+      ...(r.reason && !r.unchanged ? { reason: r.reason } : {}),
       ...(r.settled ? {} : { settled: false }),
       ...(r.unchanged ? { unchanged: true } : {}),
       ...(r.interrupted ? { interrupted: true } : {}),
@@ -96,6 +97,10 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
   const approvals = results.filter(r => r.needsApproval).map(r => labels?.get(r.sessionId) ?? r.sessionId);
   if (approvals.length) {
     summary += ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
+  }
+  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
+  if (stuck.length) {
+    summary += ` Not able to work until you act: ${stuck.join(", ")}; see each one's reason.`;
   }
   const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
   if (scrolled.length) {
@@ -332,7 +337,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, idle, done, blocked, needs-input, approval), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, starting, idle, done, blocked, needs-input, approval, unsent, model-unavailable; the last three, and starting, come with a reason), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
         inputSchema: {
           type: "object",
           properties: {
