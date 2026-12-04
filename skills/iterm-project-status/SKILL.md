@@ -84,6 +84,10 @@ workers. Repeat:
      the pane; if it's your message or the brief, `send_keys ["Enter"]`.
    - **`starting`**: no reply on screen yet. Leave it for a round or two; if
      it is still starting, read the pane to see why.
+   - **The user wants a worker on another model** (now, or "once it's
+     done"): `set_agent_model` with `model`, and `when: "after-status"` for
+     "once it's done". It keeps the conversation; it fails with the allowed
+     alternatives if that model isn't allowed in the worker's directory.
    - **`done`**: note it. `watch_project` won't stop for it again unless it
      writes something new.
    - **`needs-input`, or `idle` ending in a question**: if the design doc or the user's

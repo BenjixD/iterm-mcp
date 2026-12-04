@@ -16,6 +16,7 @@ import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, p
 import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import ModelSwitcher from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
@@ -515,6 +516,19 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       {
+        name: "set_agent_model",
+        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-status\" waits for the worker's next STATUS line (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The worker's pane." },
+            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'." },
+            when: { type: "string", enum: ["now", "after-status"], description: "\"now\" (default), or \"after-status\": once the worker next writes a STATUS line." }
+          },
+          required: ["sessionId", "model"]
+        }
+      },
+      {
         name: "launch_agent",
         description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
         inputSchema: {
@@ -851,6 +865,16 @@ async function handleToolCall(request: CallToolRequest) {
       const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
       if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
       return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
+    }
+    case "set_agent_model": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const when = optionalString(args.when);
+      if (when !== undefined && when !== "now" && when !== "after-status") throw new Error('when must be "now" or "after-status"');
+      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-status" | undefined });
+      const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
+      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} after its next STATUS line.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
     }
     case "launch_agent": {
       const args = request.params.arguments ?? {};

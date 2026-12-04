@@ -205,6 +205,22 @@ export async function listOpencodeModels(directory: string): Promise<string[]> {
   return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
 }
 
+export interface OpencodeSessionInfo {
+  model?: OpencodeModelRef;
+  directory?: string;
+}
+
+export async function getOpencodeSession(agentSessionId: string): Promise<OpencodeSessionInfo> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
+  const data = JSON.parse(stdout)?.data ?? {};
+  return { model: data.model, directory: data.location?.directory };
+}
+
+/** Switches a live opencode session to another model; its next turn uses it. */
+export async function switchOpencodeModel(agentSessionId: string, model: OpencodeModelRef): Promise<void> {
+  await execFilePromise(opencodeExecutable(), ['api', 'post', `/api/session/${agentSessionId}/model`, '--data', JSON.stringify({ model })], { timeout: 15_000 });
+}
+
 /** Deletes an opencode session, e.g. one a worker was started on that never got going. */
 export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
   await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
