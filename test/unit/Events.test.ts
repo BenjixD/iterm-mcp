@@ -1,0 +1,227 @@
+// @ts-nocheck
+import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
+import * as fs from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import ProjectStore from '../../src/ProjectStore.js';
+import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
+import WorkerMonitor, { MonitorLock } from '../../src/WorkerMonitor.js';
+import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
+
+const box = (body: string[], opts: { busy?: boolean } = {}) => [
+  ...body.map(l => `     ${l}`),
+  '',
+  '  ┃',
+  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
+  '  ╹' + '▀'.repeat(80),
+  opts.busy ? '   ⬝■■■⬝ esc interrupt   ctrl+p commands' : '  …/repo  ctrl+p commands',
+].join('\n');
+const approvalScreen = [
+  '     Running the build',
+  '  △ Permission required',
+  '    $ git push origin feature',
+  '    Allow once   Always allow   Reject',
+  '  ┃',
+  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
+  '  ╹' + '▀'.repeat(80),
+  '  …/repo  ctrl+p commands',
+].join('\n');
+
+let home, store, log, screens, live;
+const monitor = (opts = {}) => new WorkerMonitor({
+  store, log,
+  livePanes: async () => live,
+  readScreen: async id => screens[id],
+  now: opts.now,
+}, opts);
+const names = (projectId = 'team') => log.entries(projectId).map(e => `${e.name}:${e.data.kind}`);
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), 'iterm-mcp-ev-'));
+  store = new ProjectStore(home);
+  log = new EventLog(home);
+  store.create({ name: 'Team' });
+  store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
+  screens = { W1: box(['Reading files'], { busy: true }), W2: box(['Hi, on it.']) };
+  live = new Set(['W1', 'W2']);
+});
+afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+describe('EventLog', () => {
+  test('appends with growing seq and reads after a position', () => {
+    log.append('team', 'worker.done', { label: 'a' });
+    log.append('team', 'worker.status', { label: 'b' });
+    expect(log.lastSeq('team')).toBe(2);
+    expect(log.after('team', 1).map(e => e.seq)).toEqual([2]);
+    expect(log.entries('team')[0].eventId).toBe('team:1');
+  });
+  test('cursors round-trip; foreign cursors are rejected', () => {
+    expect(decodeCursor(encodeCursor({ team: 3, other: 0 }))).toEqual({ team: 3, other: 0 });
+    expect(decodeCursor('not-ours')).toBeUndefined();
+  });
+  test('resume reports a gap when events were trimmed, the log was reset, or they are older than maxAgeMs', () => {
+    const small = new EventLog(home, { max: 5, keep: 3 });
+    for (let i = 0; i < 6; i++) small.append('team', 'worker.status', { i });
+    expect(small.firstSeq('team')).toBe(4);
+    expect(small.resume(['team'], { team: 1 })).toEqual({ start: { team: 3 }, truncated: true });
+    expect(small.resume(['team'], { team: 5 })).toEqual({ start: { team: 5 }, truncated: false });
+    // Behind the cursor (the log was reset): from the oldest entry kept.
+    expect(small.resume(['team'], { team: 99 })).toEqual({ start: { team: 3 }, truncated: true });
+    const now = Date.parse(small.entries('team')[2].timestamp) + 60_000;
+    expect(small.resume(['team'], { team: 3 }, 1_000, now)).toEqual({ start: { team: 6 }, truncated: true });
+  });
+});
+
+describe('WorkerMonitor', () => {
+  test('a STATUS line becomes worker.status + worker.done once it is confirmed, and only once', async () => {
+    const m = monitor();
+    await m.poll();
+    await m.poll();
+    screens.W1 = box(['Done.', 'STATUS: done — api ready']);
+    await m.poll();
+    expect(names()).toEqual([]); // seen once: not confirmed yet
+    await m.poll();
+    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
+    expect(log.entries('team')[1].data).toMatchObject({ projectId: 'team', label: 'api', sessionId: 'W1', status: 'STATUS: done — api ready', confidence: 'confirmed' });
+    await m.poll();
+    await m.poll();
+    expect(names()).toHaveLength(2);
+  });
+
+  test('a restarted monitor neither repeats old events nor misses a change made while it was down', async () => {
+    screens.W1 = box(['STATUS: done — v1']);
+    let m = monitor();
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
+    m = monitor(); // restart
+    await m.poll(); await m.poll();
+    expect(names()).toHaveLength(2);
+    screens.W1 = box(['STATUS: done — v1', 'more work', 'STATUS: needs-input — which port?']);
+    m = monitor();
+    await m.poll(); await m.poll();
+    expect(names().slice(2)).toEqual(['worker.status:needs-input', 'worker.attention:needs-input']);
+  });
+
+  test('the same STATUS line after more work is new', async () => {
+    const m = monitor();
+    screens.W1 = box(['STATUS: done — ready']);
+    await m.poll(); await m.poll();
+    screens.W1 = box(['STATUS: done — ready', 'working'], { busy: true });
+    await m.poll(); await m.poll();
+    screens.W1 = box(['STATUS: done — ready', 'STATUS: done — ready']);
+    await m.poll(); await m.poll();
+    expect(names().filter(n => n === 'worker.done:done')).toHaveLength(2);
+  });
+
+  test('approval prompts and unusable models are attention; unsent and starting never are', async () => {
+    const m = monitor();
+    screens.W1 = approvalScreen;
+    screens.W2 = [
+      '', '  ┃', '  ┃  the brief text', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(80), '  …/r  ctrl+p commands',
+    ].join('\n'); // unsent brief, no reply: low confidence
+    await m.poll(); await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.attention:approval']);
+    expect(log.entries('team')[0].data.reason).toMatch(/git push/);
+    screens.W2 = screens.W2.replace('Claude Sonnet 5.5 Anthropic', 'claude-opus-5-5 (unavailable) anthropic');
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.attention:approval', 'worker.attention:model-unavailable']);
+  });
+
+  test('an agent that stops working without a STATUS line is reported after stoppedMs', async () => {
+    let t = 0;
+    const m = monitor({ stoppedMs: 1_000, now: () => t });
+    await m.poll(); await m.poll(); // W1 working
+    screens.W1 = box(['I made the change.']);
+    await m.poll(); await m.poll();
+    t = 2_000;
+    await m.poll();
+    expect(names()).toEqual(['worker.attention:stopped']);
+  });
+
+  test('closed panes are skipped', async () => {
+    live = new Set();
+    screens.W1 = box(['STATUS: done — x']);
+    const m = monitor();
+    await m.poll(); await m.poll();
+    expect(names()).toEqual([]);
+  });
+});
+
+describe('MonitorLock', () => {
+  test('one holder at a time; a stale or dead holder can be replaced', () => {
+    const a = new MonitorLock(home, 1_000);
+    expect(a.acquire(0)).toBe(true);
+    expect(a.acquire(10)).toBe(true); // refresh by the holder
+    // Pretend another live process holds it.
+    fs.writeFileSync(join(home, 'monitor.lock'), JSON.stringify({ pid: process.ppid, at: 100 }));
+    expect(a.acquire(500)).toBe(false);
+    expect(a.acquire(5_000)).toBe(true); // stale
+    fs.writeFileSync(join(home, 'monitor.lock'), JSON.stringify({ pid: 999_999_999, at: Date.now() }));
+    expect(a.acquire()).toBe(true); // holder is gone
+    a.release();
+    expect(fs.existsSync(join(home, 'monitor.lock'))).toBe(false);
+  });
+});
+
+describe('events/stream', () => {
+  const run = (hub, params) => {
+    const got = [];
+    const ac = new AbortController();
+    const done = serveStream(hub, params, { id: 7, signal: ac.signal, notify: async n => { got.push(n); } });
+    return { got, stop: () => { ac.abort(); return done; } };
+  };
+  const until = async (f, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
+
+  test('lists push-only event types', () => {
+    expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['worker.done', ['push']], ['worker.status', ['push']]]);
+  });
+
+  test('confirms, delivers matching events with a cursor each, and resumes from that cursor', async () => {
+    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { pollMs: 10_000, tailMs: 10 });
+    log.append('team', 'worker.done', { label: 'old', kind: 'done' }); // before the subscription: not replayed
+    const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
+    await until(() => s.got.length >= 1);
+    expect(s.got[0]).toMatchObject({ method: 'notifications/events/active', params: { truncated: false, heartbeatMs: 30_000, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } } });
+    log.append('team', 'worker.status', { label: 'api', kind: 'done' });
+    log.append('team', 'worker.done', { label: 'api', kind: 'done' });
+    await until(() => s.got.length >= 2);
+    await s.stop();
+    const ev = s.got.filter(n => n.method === 'notifications/events/event');
+    expect(ev.map(n => n.params.eventId)).toEqual(['team:3']);
+    expect(ev[0].params).toMatchObject({ name: 'worker.done', data: { label: 'api' }, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } });
+    expect(decodeCursor(ev[0].params.cursor)).toEqual({ team: 3 });
+    expect(hub.streams).toBe(0);
+
+    // Events written while nobody was subscribed arrive on resume.
+    log.append('team', 'worker.done', { label: 'web', kind: 'done' });
+    const r = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, cursor: ev[0].params.cursor });
+    await until(() => r.got.length >= 2);
+    await r.stop();
+    expect(r.got[0].params.truncated).toBe(false);
+    expect(r.got[1].params).toMatchObject({ eventId: 'team:4', data: { label: 'web' } });
+  });
+
+  test('unknown names and projects are rejected; a foreign cursor starts from now with truncated', async () => {
+    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 10 });
+    await expect(run(hub, { name: 'nope' }).stop()).rejects.toMatchObject({ code: -32023 });
+    await expect(run(hub, { name: 'worker.done', arguments: { projectId: 'ghost' } }).stop()).rejects.toMatchObject({ code: -32602 });
+    const s = run(hub, { name: 'worker.done', cursor: 'garbage' });
+    await until(() => s.got.length >= 1);
+    await s.stop();
+    expect(s.got[0].params.truncated).toBe(true);
+  });
+
+  test('heartbeats carry the cursor, which moves past events of other types', async () => {
+    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 10 });
+    const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
+    await until(() => s.got.length >= 1);
+    expect(s.got[0].params.heartbeatMs).toBe(5_000);
+    log.append('team', 'worker.attention', { label: 'api', kind: 'approval' });
+    await until(() => s.got.some(n => n.method === 'notifications/events/heartbeat'), 7_000);
+    await s.stop();
+    const hb = s.got.find(n => n.method === 'notifications/events/heartbeat');
+    expect(decodeCursor(hb.params.cursor)).toEqual({ team: 1 });
+  }, 10_000);
+});

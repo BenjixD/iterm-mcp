@@ -2,6 +2,7 @@
 
 import { Server, type CallToolRequest, type CallToolResult, type ListToolsResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { EventHub, registerEvents } from "./Events.js";
 import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
@@ -978,6 +979,8 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
  * client's opening: Claude Code opens with initialize (2025 era), opencode
  * with server/discover (2026-07-28), which it needs for MCP events.
  */
+const eventHub = new EventHub();
+
 function createServer(): Server {
   const server = new Server(
     { name: "iterm-mcp", version: "0.1.0" },
@@ -988,6 +991,7 @@ function createServer(): Server {
   );
   server.setRequestHandler("tools/list", listTools);
   server.setRequestHandler("tools/call", callTool);
+  registerEvents(server, eventHub);
   return server;
 }
 
