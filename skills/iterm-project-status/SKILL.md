@@ -59,31 +59,87 @@ what you're waiting for and keep watching.
 ## Watching a project
 
 Use this after a fan-out, or when the user asks you to keep an eye on the
-workers. Repeat:
+workers. **Never block for more than about 60 seconds in a turn**: while a
+tool call is waiting you can't hear the user, and workers that need you
+(a permission prompt, a question) wait too. Let the server wake you instead.
 
-1. `watch_project` with the project id (or `projectIds` to watch several
-   projects at once). It returns as soon as **one** worker needs you (a
-   STATUS line, a prompt, a stuck worker, or one stopped for a minute without
-   a STATUS line) and doesn't wait for the slowest or stop for short pauses. Each worker comes back with a
-   `state` (`working`, `starting`, `idle`, `done`, `blocked`, `needs-input`,
-   `approval`, `unsent`, `model-unavailable`), a `reason` for the states that
-   need action, its last `status` line, and only the output added since you last saw it.
-   Workers with `unchanged: true` have nothing new; skip them. Workers marked
-   `interrupted` are still working; leave them alone.
-2. Handle the workers with news, all in the same turn. Go by `state`, and
-   read `output` only for the detail:
+### In opencode: set up the signal once, then end your turn
+
+1. Check the server sends events:
+   `await tools.opencode.list_mcp_events({ server: "iterm-mcp" })` should
+   list `worker.attention`, `worker.done` and `worker.status`. If it says
+   the server sends no events (an older iterm-mcp), skip to step 3.
+2. **Main signal:** one event automation per event, for the project
+   (`projectId`; leave it out to cover every project). The action is a Code
+   Mode script, so no model runs until there is news, and it hands you the
+   worker, what happened and its STATUS line:
+
+   ```js
+   const action = (what) => ({ type: "code", code: `const d = input.event.data;
+   return { send: { prompt: "[iterm-mcp ${what}] " + d.label + " (" + d.projectId + ", pane " + d.sessionId + "): " + d.kind + (d.status ? " · " + d.status : "") + (d.reason ? "\\n" + d.reason : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` });
+   await tools.automation.create({ name: "<project>: worker needs attention", trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId: "<id>" } }, action: action("attention") });
+   await tools.automation.create({ name: "<project>: worker done", trigger: { type: "event", server: "iterm-mcp", event: "worker.done", args: { projectId: "<id>" } }, action: action("done") });
+   ```
+
+   `worker.attention` covers permission and trust prompts, `STATUS:
+   needs-input` / `blocked`, a model the worker can't use, and a worker that
+   stopped for 10 minutes without a STATUS line. Events are kept on disk and
+   resume from a cursor, so a server restart doesn't lose one.
+3. **Safety net:** a timer that checks every 10 minutes without a model, in
+   case events stop arriving. It stays quiet unless something needs you:
+
+   ```js
+   await tools.automation.create({ name: "<project>: safety net", trigger: { type: "every", every: "10 minutes" }, action: { type: "code", code: `const r = await tools["iterm-mcp"].watch_project({ projectId: "<id>", timeoutSeconds: 5, outputLines: 5 });
+   const text = typeof r === "string" ? r : JSON.stringify(r);
+   const hits = text.split("\\n").slice(1).filter(l => /"state":"(approval|needs-input|blocked|model-unavailable|done)"/.test(l) && !/"unchanged":true/.test(l));
+   const key = hits.map(l => l.replace(/,"output":.*$/, "")).join("\\n");
+   if (!hits.length || key === (input.state && input.state.key)) return { state: input.state };
+   return { state: { key }, send: { prompt: "[iterm-mcp safety net]\\n" + hits.join("\\n") } };` } });
+   ```
+
+   Without events (step 1 failed), make this timer `every: "2 minutes"`.
+4. Tell the user in one line that you're watching through automations and
+   are free to take other requests, then **end your turn**. When a
+   `[iterm-mcp …]` message arrives, handle it (below), then end your turn
+   again.
+5. When the work is over (every worker done, or the user says stop), delete
+   these automations with `tools.automation.delete`.
+
+### In Claude Code (no automations)
+
+Watch in rounds: `watch_project` with the project id and `timeoutSeconds:
+60`, handle what comes back, and call it again. The user's messages reach
+you between calls, so answer them first. Post a one-line progress note every
+few rounds.
+
+### Handling news
+
+`watch_project` (with `projectIds` for several projects) returns as soon as
+one worker needs you: a STATUS line, a prompt, a stuck worker, or one stopped
+for a minute without a STATUS line. Each worker comes back with a `state`
+(`working`, `starting`, `idle`, `done`, `blocked`, `needs-input`, `approval`,
+`unsent`, `model-unavailable`), a `reason` for the states that need action,
+its last `status` line, and only the output added since you last saw it.
+Workers with `unchanged: true` have nothing new; skip them. Workers marked
+`interrupted` are still working; leave them alone.
+
+Handle every worker with news in the same turn. Go by `state`, and read
+`output` only for the detail:
    - **`approval`** (`needsApproval`): tell the user in one line per pane which pane (row,
      column, label) and the prompt's first line, e.g. "p2 (row 1, col 0) is
      asking to run `jot -r 1 1 10`; answer it in that pane, I'm watching."
-     Never answer it yourself. Then go to step 1 with
-     `waitThroughApprovals: true` and `timeoutSeconds: 600`.
+     Never answer it yourself, and don't wait for the answer: the next event
+     or check tells you when it's done.
    - **`model-unavailable`**: the agent can't send anything on that model in
      its directory (usually the repo's opencode config doesn't allow the
      provider). Restart it on an allowed model with `relaunch_agent`
      (`model`, e.g. one from `opencode models` run in that directory), and
      tell the user which worker and why.
-   - **`unsent`**: text, often the brief, is sitting in its input box. Read
-     the pane; if it's your message or the brief, `send_keys ["Enter"]`.
+   - **`unsent`**: text may be sitting in its input box. This is a guess
+     from the screen and can be wrong (a reflowed pane), so read the pane
+     with `read_terminal_output` first. Press `send_keys ["Enter"]` only if
+     you can see your message or the brief in the input box; never on the
+     state alone.
    - **A reason saying the pane shows another opencode session**: the
      worker's pane switched to a different tab, so what you see isn't its
      work. Ask the user to click the named tab in that pane.
@@ -110,14 +166,12 @@ workers. Repeat:
    - **`idle` with no status line or question**: send it one nudge, "Continue with your
      task, and end with a STATUS line." Report it if it's still idle after
      that.
-   - **Nothing settled at the timeout**: everyone is still working; go back
-     to step 1.
-3. Every few rounds, or when something changes, post one short progress line
-   (e.g. "p1 done, p2 working, p3 waiting on your approval"). Don't ask
-   whether to continue.
+   - **Nothing settled at the timeout**: everyone is still working. In
+     opencode, end your turn and let the automations wake you.
 
-Stop when every worker is done or waiting on the user, or after an hour of
-watching (or the time the user gave). Then give the status table, and offer
+When something changes, post one short progress line (e.g. "p1 done, p2
+working, p3 waiting on your approval"). Don't ask whether to continue. When
+every worker is done or waiting on the user, give the status table and offer
 to close the finished workers.
 
 ## Messaging workers

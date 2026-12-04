@@ -27,6 +27,7 @@ A Model Context Protocol server that gives the model access to your iTerm sessio
 * Models can behave in unexpected ways. The user is expected to monitor activity and abort when appropriate.
 * For multi-step tasks, you may need to interrupt the model if it goes off track. Start with smaller, focused tasks until you're familiar with how the model behaves.
 
+
 ## Tools
 
 ### Terminal I/O
@@ -79,7 +80,7 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 | `launch_agents` | `agents` (array of `launch_agent` arguments) | Starts several agents at once, concurrently. Each entry succeeds or fails on its own. The same pane, or the same label in one project, twice in a batch is rejected. |
 | `relaunch_agent` | `sessionId`, `model?`, `extraArgs?`, `command?`, `projectId?` (plus `workingDirectory?`, `promptFile?`, `label?`, `role?` for a pane outside any project or to change them) | Restarts the agent in a pane with the same label, role, brief, working directory and project entry: presses Ctrl-C until the agent process has exited, then launches it again from its brief, optionally on another model or with other flags (same checks and result as `launch_agent`). An opencode session that never got a reply is deleted, so failed starts don't pile up as tabs. The new agent doesn't keep the old conversation. |
 | `set_agent_model` | `sessionId`, `model`, `when?` (`"now"` or `"after-status"`) | Switches a running worker to another model in place, keeping its conversation: opencode workers through opencode's API (`POST /api/session/{id}/model`), Claude Code by typing `/model <name>` (only when it's idle). For opencode the model is checked against `opencode models` in the worker's directory first, like at launch. With `"after-status"` the server switches once the worker writes its next `STATUS:` line, e.g. "move it to Sonnet when the plan is done". Scheduled switches are kept in memory, so a server restart drops them. |
-| `watch_project` | `projectId` or `projectIds`, `sessionIds?` (extra panes), `timeoutSeconds?` (default 300), `outputLines?` (default 30), `returnOn?` (`"status"` or `"settled"`, default `"status"`), `stoppedSeconds?` (default 60), `waitThroughApprovals?` | Watches every live agent in one or more projects, plus any extra panes, and returns as soon as one needs you: it wrote a `STATUS:` line, is waiting on a prompt, can't work (`model-unavailable`, `unsent`), or has stopped working for `stoppedSeconds` without a `STATUS:` line. Short pauses between an agent's steps don't end the wait (`returnOn: "settled"` brings back the old behaviour of returning on any pause). Results are labelled (`project/label` when watching several projects), panes with news first. |
+| `watch_project` | `projectId` or `projectIds`, `sessionIds?` (extra panes), `timeoutSeconds?` (default 60), `outputLines?` (default 30), `returnOn?` (`"status"` or `"settled"`, default `"status"`), `stoppedSeconds?` (default 60), `waitThroughApprovals?` | Watches every live agent in one or more projects, plus any extra panes, and returns as soon as one needs you: it wrote a `STATUS:` line, is waiting on a prompt, can't work (`model-unavailable`, `unsent`), or has stopped working for `stoppedSeconds` without a `STATUS:` line. Short pauses between an agent's steps don't end the wait (`returnOn: "settled"` brings back the old behaviour of returning on any pause). Results are labelled (`project/label` when watching several projects), panes with news first. |
 
 #### Team file and sender markers
 
@@ -101,6 +102,24 @@ Workers run Claude Sonnet 5.5 (`claude-sonnet-5-5`) by default, whichever CLI th
 * "Open a 2x2 iTerm grid. Start the dev server in the top-left, run the tests in watch mode top-right, and tail the logs along the bottom."
 * "List my iTerm sessions and tell me which one is running `vim`."
 * "Close the panes you opened."
+
+## Worker events (MCP Events, for opencode automations)
+
+The server implements the [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview) (`io.modelcontextprotocol/events`, SEP-3415) with push delivery, so an opencode orchestrator can be woken when a worker needs it instead of blocking in a watch loop. It serves both protocol eras over stdio: Claude Code opens with `initialize` (2025 era, no events), and opencode with `server/discover` (2026-07-28), which events need.
+
+| Event | When |
+| --- | --- |
+| `worker.attention` | A worker needs someone: a permission or trust prompt, `STATUS: needs-input` or `blocked`, a model it can't use, or it stopped for 10 minutes without a STATUS line. |
+| `worker.done` | A worker wrote `STATUS: done`. |
+| `worker.status` | A worker wrote any new STATUS line. |
+
+Arguments: `projectId?` (default every project) and `labels?`. Each event's `data` has `projectId`, `label`, `sessionId`, `kind`, `state`, `status?`, `reason?` and `confidence: "confirmed"`.
+
+- **Confirmed states only.** A monitor reads the agent panes every 4 seconds and reports a state only after seeing it on two polls in a row. `unsent` and `starting`, which are guesses, never produce events.
+- **Durable.** Every event is appended to `$ITERM_MCP_HOME/projects/<id>/events.jsonl` and every delivery carries a cursor (heartbeats too). A client that resubscribes with its cursor after a restart gets what it missed. What the monitor last reported per pane is kept in `monitor.json` next to it, so a change made while no server was running is reported on the next poll. If the events after a cursor are gone (the log is trimmed past 5,000 entries, or they are older than `maxAgeMs`), the stream starts with `truncated: true`.
+- **One monitor.** The monitor runs only while some client has a stream open, and only in one server process at a time (`$ITERM_MCP_HOME/monitor.lock`), since Claude Code starts a copy of this server for every agent.
+
+In opencode: `tools.opencode.list_mcp_events({ server: "iterm-mcp" })`, then `tools.automation.create({ trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId } }, action: ... })`. The `iterm-project-status` skill has ready-made automations, including a 10-minute safety-net timer.
 
 ## Requirements
 

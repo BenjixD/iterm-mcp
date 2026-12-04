@@ -359,14 +359,14 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "watch_project",
-        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Call it in a loop to watch a team; it replaces tracking session ids for wait_for_sessions yourself.",
+        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and worker.done events (see tools.opencode.list_mcp_events) and end your turn.",
         inputSchema: {
           type: "object",
           properties: {
             projectId: { type: "string", description: "The project to watch." },
             projectIds: { type: "array", items: { type: "string" }, description: "Several projects to watch at once, instead of projectId." },
             sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
-            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 300)." },
+            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 60). Keep it short; use event automations for longer watching." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
             returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
             stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
@@ -739,7 +739,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (labels.size === 0) return text(`No live agent panes to watch in ${projects.map(p => p.id).join(", ") || "the given sessions"}.`);
       const results = await new SessionIO().wait({
         sessionIds: [...labels.keys()],
-        timeoutMs: clamp(args.timeoutSeconds, 300, 1, 600) * 1000,
+        timeoutMs: clamp(args.timeoutSeconds, 60, 1, 600) * 1000,
         outputLines: clamp(args.outputLines, 30, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
         returnWhen: "any",

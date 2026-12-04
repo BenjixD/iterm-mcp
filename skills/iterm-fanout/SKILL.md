@@ -179,10 +179,8 @@ returns early if any worker stops at an approval prompt (`needsApproval`):
 a permission request, or "Do you trust the files in this folder?".
 
 If one does, don't answer it and don't ask whether to continue. Tell the user
-in one line per pane which pane (row, column, label) and what it asks, then
-call `wait_for_sessions` again on all workers with
-`waitThroughApprovals: true` and `timeoutSeconds: 600`. That keeps watching
-until they've answered and the workers settle. Claude Code remembers a trusted
+in one line per pane which pane (row, column, label) and what it asks. Don't
+block waiting for the answer: the watching set up in step 7 reports it. Claude Code remembers a trusted
 folder, so the trust prompt only appears the first time workers start in a
 given directory. opencode has no trust prompt; its permission requests show
 "Permission required" with "Allow once / Always allow / Reject".
@@ -196,10 +194,13 @@ Give the user:
 - A table of pane position (row, column), label, repo, task, and session id.
 - Deferred items and which worker they wait on.
 
-Then, unless the user said they'll drive alone, keep watching: follow
-"Watching a project" in `iterm-project-status` until every worker is done,
-needs the user, or the watch time runs out. Don't stop after the hand-over to
-ask whether to keep going.
+Then, unless the user said they'll drive alone, set up watching as
+"Watching a project" in `iterm-project-status` says. In opencode that means
+event automations (`worker.attention`, `worker.done`) plus a 10-minute
+safety-net timer, and then ending your turn, so you stay free for the user
+and are woken only when a worker needs you. Never sit in a watch loop: no
+tool call should wait more than about 60 seconds. Don't stop after the
+hand-over to ask whether to keep going.
 
 Before reading worker panes, see "Reading agent panes" in
 `iterm-project-status` (scrolled panes, and grey suggestions that look like
