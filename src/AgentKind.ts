@@ -62,6 +62,36 @@ export function opencodeModelRef(model: string): OpencodeModelRef {
   return { providerID, id, ...(variant ? { variant } : {}) };
 }
 
+export type ModelCheck =
+  | { ok: true; model: string; replaced?: boolean }
+  | { ok: false; suggestions: string[] };
+
+const lastSegment = (ref: string) => ref.slice(ref.lastIndexOf('/') + 1);
+const normalizeModelName = (name: string) => name.toLowerCase().replace(/[._]/g, '-');
+
+/**
+ * Checks an opencode model against the models available in a directory. If
+ * the same model is available only through another provider (e.g.
+ * "anthropic/claude-opus-5-5" as "openrouter/anthropic/claude-opus-5.5"),
+ * that one is used instead. Otherwise lists models of the same family, or
+ * failing that the first few available, to pick from.
+ */
+export function checkOpencodeModel(model: string, available: string[]): ModelCheck {
+  const ref = opencodeModelRef(model);
+  const variant = ref.variant ? `#${ref.variant}` : '';
+  if (available.includes(`${ref.providerID}/${ref.id}`)) return { ok: true, model };
+  const listed = available.filter(m => !m.includes('~'));
+  const want = normalizeModelName(lastSegment(ref.id));
+  const same = listed.find(m => normalizeModelName(lastSegment(m)) === want);
+  if (same) return { ok: true, model: same + variant, replaced: true };
+  // The family is the name up to its first version number: "claude-opus".
+  const family = want.split('-').filter((_, i, parts) => !parts.slice(0, i + 1).some(p => /^\d/.test(p))).join('-');
+  const startingWith = (prefix: string) => prefix ? listed.filter(m => normalizeModelName(lastSegment(m)).startsWith(prefix)) : [];
+  const kin = startingWith(family);
+  const vendor = kin.length ? kin : startingWith(family.split('-')[0]);
+  return { ok: false, suggestions: (vendor.length ? vendor : listed).slice(0, 8) };
+}
+
 export interface ProcessEntry {
   pid: number;
   ppid: number;

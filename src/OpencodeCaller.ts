@@ -195,6 +195,16 @@ export async function createOpencodeSession(agentSessionId: string, directory: s
   }
 }
 
+/**
+ * The models opencode will use in a directory ("provider/model" per line), as
+ * `opencode models` lists them there, after that directory's config and
+ * policies are applied.
+ */
+export async function listOpencodeModels(directory: string): Promise<string[]> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['models'], { cwd: directory, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
+  return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
+}
+
 export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
   const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);

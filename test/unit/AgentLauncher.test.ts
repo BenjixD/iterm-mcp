@@ -152,3 +152,21 @@ describe('claudeReadyForInput', () => {
     expect(briefMessage('/b.md')).toContain('/b.md');
   });
 });
+
+import { checkOpencodeModel } from '../../src/AgentKind.js';
+
+describe('checkOpencodeModel', () => {
+  const available = ['google/gemini-3.8-flash', 'openrouter/~anthropic/claude-opus-latest', 'openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-opus-5.5', 'openrouter/anthropic/claude-sonnet-5.5'];
+  test('an available model passes as is', () => {
+    expect(checkOpencodeModel('google/gemini-3.8-flash', available)).toEqual({ ok: true, model: 'google/gemini-3.8-flash' });
+  });
+  test('the same model through another provider replaces it, keeping the variant', () => {
+    expect(checkOpencodeModel('claude-opus-5-5#high', available)).toEqual({ ok: true, model: 'openrouter/anthropic/claude-opus-5.5#high', replaced: true });
+  });
+  test('otherwise suggests the same family, then anything available', () => {
+    expect(checkOpencodeModel('anthropic/claude-opus-4-8', available)).toEqual({ ok: false, suggestions: ['openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-opus-5.5'] });
+    expect(checkOpencodeModel('anthropic/claude-mythos-1', available)).toEqual({ ok: false, suggestions: ['openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-opus-5.5', 'openrouter/anthropic/claude-sonnet-5.5'] });
+    expect(checkOpencodeModel('openai/gpt-9', available).ok).toBe(false);
+    expect((checkOpencodeModel('openai/gpt-9', available) as any).suggestions[0]).toBe('google/gemini-3.8-flash');
+  });
+});

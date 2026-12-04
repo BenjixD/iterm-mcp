@@ -7,9 +7,10 @@ import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, t
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
-  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
+  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
-import { createOpencodeSession, newOpencodeSessionId } from './OpencodeCaller.js';
+import { createOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './OpencodeCaller.js';
+import { readPane } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -76,6 +77,14 @@ export interface LaunchAgentResult {
   templated?: boolean;
   /** The brief is typed into the agent once its input box is ready, not passed on the command line. */
   briefDelivery?: 'when-ready';
+  /** opencode: true once the agent was seen taking its brief. */
+  briefSubmitted?: boolean;
+  /**
+   * The agent started but can't work: its model is unavailable in its
+   * directory, or its brief is sitting unsent. launch_agents reports it as
+   * not ok, with this reason.
+   */
+  problem?: { state: 'model-unavailable' | 'unsent'; reason: string };
   commandLine: string;
   projectSession?: ProjectSession;
 }
@@ -144,7 +153,15 @@ export interface BriefDeliveryOptions {
   pollMs?: number;
   /** The input box must look ready for this long before typing, so late dialogs are caught. */
   stableMs?: number;
+  /** opencode: how long to watch for the brief to be taken (default 45 s, or timeoutMs if smaller). */
+  submitTimeoutMs?: number;
+  /** opencode: a brief left in the input box this long is reported as unsent (default 8 s). */
+  unsentMs?: number;
 }
+
+export type StartCheck =
+  | { submitted: true }
+  | { submitted: false; problem?: LaunchAgentResult['problem']; note?: string };
 
 export default class AgentLauncher {
   private run: RunAppleScript;
@@ -152,6 +169,7 @@ export default class AgentLauncher {
   private io: SessionIO;
   private delivery: BriefDeliveryOptions;
   private createOpencodeSession: typeof createOpencodeSession;
+  private listModels: typeof listOpencodeModels;
   /** Pending brief deliveries, so callers (and tests) can wait for them. */
   readonly pendingDeliveries = new Set<Promise<boolean>>();
 
@@ -160,12 +178,52 @@ export default class AgentLauncher {
     runner?: RunAppleScript,
     delivery: BriefDeliveryOptions = {},
     opencodeSessions: typeof createOpencodeSession = createOpencodeSession,
+    opencodeModels: typeof listOpencodeModels = listOpencodeModels,
   ) {
     this.store = store;
     this.run = runner || defaultRunner;
     this.io = new SessionIO(runner);
     this.delivery = delivery;
     this.createOpencodeSession = opencodeSessions;
+    this.listModels = opencodeModels;
+  }
+
+  /**
+   * Watches a freshly started opencode agent until it takes its brief. Spots
+   * a model opencode shows as unavailable, and a brief left sitting in the
+   * input box, so neither is reported as a good launch.
+   */
+  async checkOpencodeStart(sessionId: string): Promise<StartCheck> {
+    const timeoutMs = Math.min(this.delivery.submitTimeoutMs ?? 45_000, this.delivery.timeoutMs ?? Infinity);
+    const pollMs = this.delivery.pollMs ?? 500;
+    const unsentMs = this.delivery.unsentMs ?? 8_000;
+    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
+    const start = Date.now();
+    let unsentSince: number | undefined;
+    let last: ReturnType<typeof readPane> | undefined;
+    while (Date.now() - start < timeoutMs) {
+      await sleep(pollMs);
+      let screen: string;
+      try {
+        screen = await this.io.readContents(sessionId);
+      } catch {
+        return { submitted: false, note: 'The pane could not be read.' };
+      }
+      const reading = readPane(screen, detectApprovalPrompt(screen) !== null);
+      last = reading;
+      if (reading.ui !== 'opencode') continue;
+      if (reading.state === 'model-unavailable') return { submitted: false, problem: { state: 'model-unavailable', reason: reading.reason! } };
+      if (reading.state === 'unsent') {
+        unsentSince ??= Date.now();
+        if (Date.now() - unsentSince >= unsentMs) return { submitted: false, problem: { state: 'unsent', reason: reading.reason! } };
+        continue;
+      }
+      unsentSince = undefined;
+      // Working, waiting on a permission, or showing the brief as sent.
+      if (reading.state !== 'starting' || reading.content.some(l => /^\s*┃/.test(l))) return { submitted: true };
+    }
+    if (last?.state === 'unsent') return { submitted: false, problem: { state: 'unsent', reason: last.reason! } };
+    return { submitted: false, note: last?.ui ? 'opencode started, but it was not seen taking its brief yet.' : 'opencode was not seen starting.' };
   }
 
   /**
@@ -236,7 +294,7 @@ export default class AgentLauncher {
    * own. Duplicate sessions or labels (within a project) in one batch are
    * rejected up front, since they would race on the same pane or brief file.
    */
-  async launchMany(list: LaunchAgentOptions[]): Promise<Array<{ ok: true; result: LaunchAgentResult } | { ok: false; sessionId: string; label?: string; error: string }>> {
+  async launchMany(list: LaunchAgentOptions[]): Promise<Array<{ ok: true; result: LaunchAgentResult } | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true }>> {
     if (!Array.isArray(list) || list.length === 0) throw new Error('agents must be a non-empty array');
 
     const sessionCount = new Map<string, number>();
@@ -256,7 +314,10 @@ export default class AgentLauncher {
         return { ok: false as const, sessionId: o.sessionId, label, error: `The label "${label}" appears more than once in this batch for the same project` };
       }
       try {
-        return { ok: true as const, result: await this.launch(o) };
+        const result = await this.launch(o);
+        // Started, but it can't work: not a success.
+        if (result.problem) return { ok: false as const, sessionId: o.sessionId, label: result.label, state: result.problem.state, launched: true as const, error: result.problem.reason };
+        return { ok: true as const, result };
       } catch (error) {
         return { ok: false as const, sessionId: o.sessionId, label, error: conciseError(error) };
       }
@@ -337,10 +398,27 @@ export default class AgentLauncher {
     let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
     let warning: string | undefined;
     if (model && kind === 'opencode') {
+      // Fail before starting anything if the model can't be used here.
+      let available: string[] = [];
+      try {
+        available = await this.listModels(workingDirectory);
+      } catch {
+        // Can't tell; let opencode decide.
+      }
+      if (available.length) {
+        const check = checkOpencodeModel(model, available);
+        if (!check.ok) {
+          throw new Error(`The model ${model} is not available to opencode in ${workingDirectory} (its config may not allow that provider; see \`opencode models\` there). Pick one of: ${check.suggestions.join(', ')}`);
+        }
+        if (check.replaced) {
+          warning = `${model} is not available in ${workingDirectory}, so the same model through another provider was used: ${check.model}.`;
+          model = check.model;
+        }
+      }
       try {
         await this.createOpencodeSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
       } catch (error) {
-        warning = `Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
+        warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
         model = undefined;
       }
     }
@@ -378,6 +456,18 @@ export default class AgentLauncher {
       void p.finally(() => this.pendingDeliveries.delete(p));
     }
 
-    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(model ? { model } : {}), ...(warning ? { warning } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
+    // opencode takes the brief on its command line; check that it went in.
+    let briefSubmitted: boolean | undefined;
+    let problem: LaunchAgentResult['problem'];
+    if (kind === 'opencode' && briefPath) {
+      const check = await this.checkOpencodeStart(options.sessionId);
+      briefSubmitted = check.submitted;
+      if (!check.submitted) {
+        problem = check.problem;
+        if (!problem && check.note) warning = `${warning ? warning + ' ' : ''}${check.note} Check the pane.`;
+      }
+    }
+
+    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(model ? { model } : {}), ...(warning ? { warning } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(briefSubmitted !== undefined ? { briefSubmitted } : {}), ...(problem ? { problem } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
   }
 }

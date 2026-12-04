@@ -118,7 +118,7 @@ const launchAgentProperties = {
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
-            model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' (opencode assumes the anthropic provider) or 'provider/model' for opencode. 'default' leaves it to the agent CLI." },
+            model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' or, for opencode, 'provider/model'. For opencode it is checked against the models allowed in workingDirectory first: a bare name is taken as anthropic's, and if that provider isn't allowed but the same model is available through another (e.g. openrouter), that one is used. 'default' leaves it to the agent CLI." },
             command: { type: "string", description: "Agent command. Leave it out to start the same agent CLI you are running in (claude or opencode). Defaults to $ITERM_MCP_AGENT_COMMAND if set." }
 };
 
@@ -708,7 +708,11 @@ async function handleToolCall(request: CallToolRequest) {
       const brief = results.map(r => r.ok
         ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
         : r);
-      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}. Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
+      const stuck = results.filter(r => !r.ok && r.launched).length;
+      const stuckNote = stuck
+        ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
+        : "";
+      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}.${stuckNote} Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
     }
     case "close_sessions": {
       const args = request.params.arguments ?? {};
@@ -814,6 +818,9 @@ async function handleToolCall(request: CallToolRequest) {
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const result = await new AgentLauncher().launch(toLaunchOptions(args));
+      if (result.problem) {
+        return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
+      }
       return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
     }
     default:
