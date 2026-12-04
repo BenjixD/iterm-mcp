@@ -135,6 +135,8 @@ Adjust if they push back.
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
      `--permission-mode plan`
+   - `model`: leave it out. Workers run Claude Sonnet 5.5 by default; set it
+     only if the user asked for a different model (e.g. `claude-opus-5-5`).
 
    If every worker gets the same brief, write it once to a file and pass
    `promptFile` instead of `prompt` in each entry, so the copies can't differ.

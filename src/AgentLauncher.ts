@@ -6,8 +6,10 @@ import { join, resolve } from 'node:path';
 import { escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
-import { AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, orchestratorAgent } from './AgentKind.js';
-import { newOpencodeSessionId } from './OpencodeCaller.js';
+import {
+  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
+} from './AgentKind.js';
+import { createOpencodeSession, newOpencodeSessionId } from './OpencodeCaller.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -36,6 +38,12 @@ export interface LaunchAgentOptions {
   /** Extra CLI flags, e.g. "--permission-mode acceptEdits". */
   extraArgs?: string;
   /**
+   * Model for the agent, e.g. "claude-sonnet-5-5" or, for opencode,
+   * "provider/model". Defaults to $ITERM_MCP_WORKER_MODEL, then Claude Sonnet
+   * 5.5. "default" leaves it to the agent CLI.
+   */
+  model?: string;
+  /**
    * Agent command to run. Defaults to $ITERM_MCP_AGENT_COMMAND, then to the
    * agent this server runs under (claude or opencode), then to "claude".
    */
@@ -60,6 +68,10 @@ export interface LaunchAgentResult {
   briefPath?: string;
   /** The opencode session id the agent was started with (--session). */
   agentSessionId?: string;
+  /** The model the agent was started with, if this launcher chose one. */
+  model?: string;
+  /** Something that didn't go as asked but didn't stop the launch. */
+  warning?: string;
   /** True if the brief had {{placeholders}} that were filled in for this agent. */
   templated?: boolean;
   /** The brief is typed into the agent once its input box is ready, not passed on the command line. */
@@ -108,7 +120,7 @@ export function expandHome(path: string): string {
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE'] as const;
+export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
 
 /** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
 const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
@@ -139,14 +151,21 @@ export default class AgentLauncher {
   private store: ProjectStore;
   private io: SessionIO;
   private delivery: BriefDeliveryOptions;
+  private createOpencodeSession: typeof createOpencodeSession;
   /** Pending brief deliveries, so callers (and tests) can wait for them. */
   readonly pendingDeliveries = new Set<Promise<boolean>>();
 
-  constructor(store: ProjectStore = new ProjectStore(), runner?: RunAppleScript, delivery: BriefDeliveryOptions = {}) {
+  constructor(
+    store: ProjectStore = new ProjectStore(),
+    runner?: RunAppleScript,
+    delivery: BriefDeliveryOptions = {},
+    opencodeSessions: typeof createOpencodeSession = createOpencodeSession,
+  ) {
     this.store = store;
     this.run = runner || defaultRunner;
     this.io = new SessionIO(runner);
     this.delivery = delivery;
+    this.createOpencodeSession = opencodeSessions;
   }
 
   /**
@@ -178,9 +197,11 @@ export default class AgentLauncher {
     return false;
   }
 
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string): string {
+  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string, model?: string): string {
     const kind = agentKindOf(command);
     const parts = [command];
+    // opencode gets its model through the session it opens (see launch).
+    if (model && kind === 'claude' && !choosesModel(extraArgs)) parts.push(`--model ${shellQuote(claudeModelName(model))}`);
     // A session id chosen here lets the shared server tell which pane an
     // opencode worker's calls come from (see OpencodeCaller).
     if (agentSessionId && kind === 'opencode') parts.push(`--session ${shellQuote(agentSessionId)}`);
@@ -308,11 +329,25 @@ export default class AgentLauncher {
     const paneName = project ? `${project.name} · ${label}` : label;
     // For claude the brief is typed once the session is ready (see deliverBrief);
     // other commands, opencode included, get it on the command line.
-    const deferBrief = Boolean(briefPath) && agentKindOf(command) === 'claude';
-    const agentSessionId = agentKindOf(command) === 'opencode' ? newOpencodeSessionId() : undefined;
+    const kind = agentKindOf(command);
+    const deferBrief = Boolean(briefPath) && kind === 'claude';
+    const agentSessionId = kind === 'opencode' ? newOpencodeSessionId() : undefined;
+
+    // Only known agent CLIs get a model, and not if extraArgs already sets one.
+    let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
+    let warning: string | undefined;
+    if (model && kind === 'opencode') {
+      try {
+        await this.createOpencodeSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
+      } catch (error) {
+        warning = `Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
+        model = undefined;
+      }
+    }
+
     const commandLine = this.buildCommandLine(
       workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneName,
-      project ? this.store.projectDir(project.id) : undefined, process.env, agentSessionId
+      project ? this.store.projectDir(project.id) : undefined, process.env, agentSessionId, model
     );
 
     // Recorded before the agent starts, so its first call is already traceable.
@@ -343,6 +378,6 @@ export default class AgentLauncher {
       void p.finally(() => this.pendingDeliveries.delete(p));
     }
 
-    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
+    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(model ? { model } : {}), ...(warning ? { warning } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
   }
 }

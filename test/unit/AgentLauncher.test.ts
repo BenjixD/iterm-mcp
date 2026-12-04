@@ -58,7 +58,33 @@ describe('buildCommandLine brief placement', () => {
 });
 
 import { resolveAgentCommand } from '../../src/AgentLauncher.js';
-import { agentKindOf, agentKindOfProcess, detectOrchestratorAgent, processAncestors } from '../../src/AgentKind.js';
+import {
+  agentKindOf, agentKindOfProcess, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, processAncestors, resolveWorkerModel,
+} from '../../src/AgentKind.js';
+
+describe('worker models', () => {
+  test('resolveWorkerModel: explicit, then env, then Sonnet 5.5; "default" means none', () => {
+    expect(resolveWorkerModel(undefined, {})).toBe('claude-sonnet-5-5');
+    expect(resolveWorkerModel(undefined, { ITERM_MCP_WORKER_MODEL: 'claude-opus-5-5' })).toBe('claude-opus-5-5');
+    expect(resolveWorkerModel('haiku', { ITERM_MCP_WORKER_MODEL: 'claude-opus-5-5' })).toBe('haiku');
+    expect(resolveWorkerModel('default', {})).toBeUndefined();
+    expect(resolveWorkerModel(undefined, { ITERM_MCP_WORKER_MODEL: 'default' })).toBeUndefined();
+  });
+  test('one value works for both CLIs', () => {
+    expect(claudeModelName('anthropic/claude-sonnet-5-5#high')).toBe('claude-sonnet-5-5');
+    expect(claudeModelName('sonnet')).toBe('sonnet');
+    expect(opencodeModelRef('claude-sonnet-5-5')).toEqual({ providerID: 'anthropic', id: 'claude-sonnet-5-5' });
+    expect(opencodeModelRef('openrouter/anthropic/claude-sonnet-5.5#high'))
+      .toEqual({ providerID: 'openrouter', id: 'anthropic/claude-sonnet-5.5', variant: 'high' });
+  });
+  test('choosesModel spots a model in extraArgs', () => {
+    expect(choosesModel('--model x')).toBe(true);
+    expect(choosesModel('--permission-mode plan -m x')).toBe(true);
+    expect(choosesModel('--model=x')).toBe(true);
+    expect(choosesModel('--models-dir x')).toBe(false);
+    expect(choosesModel(undefined)).toBe(false);
+  });
+});
 
 describe('resolveAgentCommand', () => {
   test('explicit command wins', () => {

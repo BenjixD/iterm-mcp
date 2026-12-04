@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
-import { processAncestors } from './AgentKind.js';
+import { OpencodeModelRef, processAncestors } from './AgentKind.js';
 import ProjectStore from './ProjectStore.js';
 import SessionManager from './SessionManager.js';
 
@@ -178,6 +178,21 @@ function opencodeExecutable(): string {
     // fall back to PATH
   }
   return 'opencode';
+}
+
+/**
+ * Creates the opencode session an agent will be started on, so it can be given
+ * a model: the TUI has no --model flag, but `opencode --session <id>` opens a
+ * session that already exists with the model it was created with.
+ */
+export async function createOpencodeSession(agentSessionId: string, directory: string, model: OpencodeModelRef): Promise<void> {
+  const body = JSON.stringify({ id: agentSessionId, model, location: { directory } });
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'post', '/api/session', '--data', body], { timeout: 15_000 });
+  const created = JSON.parse(stdout)?.data;
+  if (created?.id !== agentSessionId) throw new Error(`unexpected reply: ${stdout.slice(0, 200)}`);
+  if (created.model?.id !== model.id || created.model?.providerID !== model.providerID) {
+    throw new Error(`the session got ${created.model?.providerID}/${created.model?.id} instead`);
+  }
 }
 
 export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
