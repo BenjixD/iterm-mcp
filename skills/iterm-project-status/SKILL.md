@@ -95,7 +95,7 @@ Only when the user asks you to, or approves your suggestion. This works the
 same for one worker or many, and many run **in parallel**:
 
 1. `send_to_sessions` with one `{sessionId, text}` entry per worker, all in a
-   single call. Each message is typed into that worker's Claude prompt and
+   single call. Each message is typed into that worker's input box and
    submitted, and the call returns straight away. Different workers can get
    different questions.
 2. `wait_for_sessions` with all their `sessionIds`, in a single call. It
@@ -106,7 +106,7 @@ same for one worker or many, and many run **in parallel**:
    don't wait again unless the user wants you to.
 3. Read each worker's reply from its `output` and report them together.
 
-Don't use `write_to_terminal` for a Claude worker: it waits for the full
+Don't use `write_to_terminal` for an agent worker: it waits for the full
 reply before returning, so messaging several workers that way is sequential.
 
 The server puts `[from orchestrator]` in front of each message you send to a
@@ -132,13 +132,14 @@ Rules:
   mid-task, leave it out and tell the user.
 - Never answer a permission or trust prompt in a worker's pane.
 
-## Reading Claude panes
+## Reading agent panes
 
 The read tools return plain text: no colors, and only what the pane shows.
 
 - **Scrolled panes.** `wait_for_sessions` and `get_project` mark a pane
   `looksScrolled` when it shows Claude Code's "Jump to bottom" hint, and
-  `read_terminal_output` adds a note. Without the hint there is no sign: a
+  `read_terminal_output` adds a note. opencode panes never show the hint.
+  Without the hint there is no sign: a
   pane that keeps showing the same old content may also be scrolled. Either
   way the worker's view is scrolled up and you aren't seeing new output. `send_keys` with `["End"]` and read again. If that doesn't help, try
   `["Escape"]`. If it's still stuck, ask the user to scroll that pane to the
@@ -160,7 +161,7 @@ The read tools return plain text: no colors, and only what the pane shows.
 
 You may suggest closing a worker's pane when you judge its work is finished,
 but **never close it without the user's explicit yes** for that worker, in
-this conversation. Closing the pane ends that Claude session.
+this conversation. Closing the pane ends that agent session.
 
 1. **Check it is really finished.**
    - Its last output has `STATUS: done`, or a clear finished summary, and it
@@ -175,6 +176,9 @@ this conversation. Closing the pane ends that Claude session.
    > `<label>` (row r, column c) reports done: <its one-line summary>.
    > Repo: <clean / N uncommitted files / N unpushed commits>.
    > Close its pane? It can be reopened later with `claude --resume "<project> · <label>"` in that repo.
+
+   For an opencode worker, say instead that it can be reopened by running
+   `opencode` in that repo and picking it from the session list.
 
    Treat anything other than a clear yes for a given worker as no. A yes
    for one worker doesn't cover the others, and an earlier yes doesn't cover

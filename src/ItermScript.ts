@@ -8,6 +8,8 @@
  * preserves the original behaviour of this MCP server.
  */
 
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 const SESSION_ID_PATTERN = /^[A-Za-z0-9:\-]+$/;
 
 export function validateSessionId(sessionId: string): string {
@@ -23,7 +25,8 @@ export function validateSessionId(sessionId: string): string {
  */
 export function normalizeSessionId(value: unknown): string | undefined {
   if (value === undefined || value === null) return undefined;
-  const str = String(value).trim();
+  // Accept $ITERM_SESSION_ID as is: "w0t1p0:9B3C..." names pane "9B3C...".
+  const str = String(value).trim().replace(/^w\d+t\d+p\d+:/, '');
   if (str === '') return undefined;
   return validateSessionId(str);
 }
@@ -163,6 +166,45 @@ export function escapeAppleScriptLiteral(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
 
+export interface CallerContext {
+  /** The caller's iTerm pane, if known. */
+  pane: string | undefined;
+  /** The caller's opencode session id. */
+  agentSessionId?: string;
+  /** How `pane` was found: "registry", "title", "focus" or "none" (see OpencodeCaller). */
+  source?: string;
+}
+
+const callerContext = new AsyncLocalStorage<CallerContext>();
+
+/**
+ * Runs `fn` on behalf of a caller whose pane was worked out per call. opencode
+ * runs one copy of this server for many sessions, so ITERM_SESSION_ID (or its
+ * absence) says nothing about who is calling; inside `fn`, ownSessionId()
+ * returns the caller's pane instead.
+ */
+export function withCaller<T>(caller: CallerContext, fn: () => T): T {
+  return callerContext.run(caller, fn);
+}
+
+/** The opencode session making the current call, if any. */
+export function callerAgentSessionId(): string | undefined {
+  return callerContext.getStore()?.agentSessionId;
+}
+
+/** How the current caller's pane was found, when it was worked out per call. */
+export function callerSource(): string | undefined {
+  return callerContext.getStore()?.source;
+}
+
+/** The pane id in an ITERM_SESSION_ID value ("w0t1p0:9B3C..." → "9B3C..."). */
+export function paneFromItermSessionId(raw: string | undefined): string | undefined {
+  const value = raw?.trim();
+  if (!value) return undefined;
+  const id = value.includes(':') ? value.slice(value.indexOf(':') + 1) : value;
+  return SESSION_ID_PATTERN.test(id) ? id : undefined;
+}
+
 /**
  * The iTerm session this process is running in, if any.
  *
@@ -172,8 +214,7 @@ export function escapeAppleScriptLiteral(str: string): string {
  * is the id AppleScript uses.
  */
 export function ownSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
-  const raw = env.ITERM_SESSION_ID?.trim();
-  if (!raw) return undefined;
-  const id = raw.includes(':') ? raw.slice(raw.indexOf(':') + 1) : raw;
-  return SESSION_ID_PATTERN.test(id) ? id : undefined;
+  const caller = callerContext.getStore();
+  if (caller) return caller.pane;
+  return paneFromItermSessionId(env.ITERM_SESSION_ID);
 }

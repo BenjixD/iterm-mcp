@@ -148,11 +148,16 @@ const APPROVAL_PATTERNS = [
   /yes, and don'?t ask again/i,
   /no, and tell claude what to do differently/i,
   /^\s*[❯>]\s*1\.\s*yes\b/im,
+  // Claude Code, when --add-dir names a folder it hasn't seen.
+  /is this a directory you created or one you trust/i,
+  // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
+  /permission required/i,
+  /allow once\s+always allow\s+reject/i,
 ];
 
 /**
- * If the bottom of the screen shows a Claude Code approval prompt (a
- * permission request or the folder-trust question), return its lines.
+ * If the bottom of the screen shows a Claude Code or opencode approval prompt
+ * (a permission request or the folder-trust question), return its lines.
  * A heuristic based on the prompt wording.
  */
 export function detectApprovalPrompt(screen: string): string | null {
@@ -173,8 +178,42 @@ export function looksScrolled(screen: string): boolean {
 }
 
 function lastLines(text: string, n: number): string {
-  const lines = text.replace(/\s+$/, '').split('\n');
-  return lines.slice(-n).join('\n');
+  return tailLines(text, n);
+}
+
+/**
+ * What has to stop changing for a pane to count as settled. opencode's top
+ * line lists recent sessions, with a spinner next to any that is running, so
+ * an idle opencode pane kept changing while any other session (say, the
+ * orchestrator) worked. Spinners there are ignored; spinners anywhere else
+ * still count, since they mean the pane's own agent is busy.
+ */
+export function settleKey(screen: string): string {
+  const nl = screen.indexOf('\n');
+  const first = nl === -1 ? screen : screen.slice(0, nl);
+  const rest = nl === -1 ? '' : screen.slice(nl);
+  return first.replace(/[\u2800-\u28FF]/g, ' ') + rest;
+}
+
+/**
+ * The last `n` lines of a screen, with trailing spaces trimmed and each run
+ * of blank lines collapsed to one. Full-screen apps such as opencode pad the
+ * screen with empty rows (or rows holding only a "┃" gutter) between the
+ * conversation and the input box, which otherwise used up the whole budget.
+ */
+export function tailLines(text: string, n: number): string {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    const blank = /^[\s┃│]*$/.test(line);
+    if (blank) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+    } else {
+      out.push(line);
+    }
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.slice(-n).join('\n');
 }
 
 /**
@@ -312,8 +351,9 @@ export default class SessionIO {
         }
         if (approval) sawApproval = true;
 
-        if (latest !== previous) {
-          previous = latest;
+        const key = settleKey(latest);
+        if (key !== previous) {
+          previous = key;
           stableSince = t;
         } else if (!approval && t - stableSince >= settleMs) {
           // A pane showing an approval prompt never counts as settled.

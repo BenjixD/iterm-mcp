@@ -1,6 +1,6 @@
 ---
 name: iterm-spawn
-description: Open one new iTerm window, tab or pane and start a fresh Claude Code session (or a plain shell) in it with starting context, optionally adding it to an iTerm project. Use when the user asks to spin up another Claude, a helper agent, a side session, or a new terminal for a single task.
+description: Open one new iTerm window, tab or pane and start a fresh agent session (Claude Code or opencode, matching yours) or a plain shell in it with starting context, optionally adding it to an iTerm project. Use when the user asks to spin up another Claude, a helper agent, a side session, or a new terminal for a single task.
 argument-hint: "[task] [repo path]"
 allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project
 ---
@@ -12,13 +12,15 @@ Use this for one extra session. For a plan with several action items, use the
 
 1. **Work out the task.** From `$ARGUMENTS` and the conversation: what the new
    session should do, which directory it works in (ask if unclear), and whether
-   it needs a Claude agent or just a shell (for example to run a dev server or
+   it needs an agent (the same CLI you run in) or just a shell (for example to run a dev server or
    tail logs).
 2. **Pick a project, if any.** If the user mentioned a project, or one from
    `list_projects` clearly fits, use it. Otherwise don't create one for a single
    session unless asked.
-3. **Open the session.** By default, split your own pane: `create_session`
-   with `columns: 2` and no `location`. Your pane stays on the left
+3. **Open the session.** By default, split your own pane: run
+   `echo $ITERM_SESSION_ID` (your pane is the part after the colon), then
+   `create_session` with `columns: 2`, `sessionId` set to your pane, and no
+   `location`. Your pane stays on the left
    (`isOriginal: true`); use the new right-hand pane, never your own. If the
    user asked for a tab or a window, or your tab already has 4 or more panes
    (check `list_sessions`), use `location: "tab"` or `"window"` with a 1x1

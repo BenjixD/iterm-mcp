@@ -37,4 +37,92 @@ describe('buildCommandLine brief placement', () => {
     expect(build('/r', 'bash', '-x', '/b.md', 'N', '/p'))
       .toBe(`cd '/r' && bash -x "$(cat '/b.md')"`);
   });
+
+  test('opencode gets the brief through --prompt and no claude-only flags', () => {
+    expect(build('/r', 'opencode', undefined, '/b.md', 'N', '/p'))
+      .toBe(`cd '/r' && opencode --prompt "$(cat '/b.md')"`);
+    expect(build('/r', '/usr/local/bin/opencode', '--auto', '/b.md'))
+      .toBe(`cd '/r' && /usr/local/bin/opencode --auto --prompt "$(cat '/b.md')"`);
+    expect(build('/r', 'opencode', undefined, undefined, 'N', '/p'))
+      .toBe(`cd '/r' && opencode`);
+  });
+
+  test('opencode is started with the session id chosen for it', () => {
+    expect(new AgentLauncher(new ProjectStore('/nonexistent'), async () => '')
+      .buildCommandLine('/r', 'opencode', undefined, '/b.md', 'N', undefined, {}, 'ses_abc'))
+      .toBe(`cd '/r' && opencode --session 'ses_abc' --prompt "$(cat '/b.md')"`);
+    expect(new AgentLauncher(new ProjectStore('/nonexistent'), async () => '')
+      .buildCommandLine('/r', 'claude', undefined, undefined, undefined, undefined, {}, 'ses_abc'))
+      .toBe(`cd '/r' && claude`);
+  });
+});
+
+import { resolveAgentCommand } from '../../src/AgentLauncher.js';
+import { agentKindOf, agentKindOfProcess, detectOrchestratorAgent, processAncestors } from '../../src/AgentKind.js';
+
+describe('resolveAgentCommand', () => {
+  test('explicit command wins', () => {
+    expect(resolveAgentCommand('claude', { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('claude');
+  });
+  test('env override beats detection', () => {
+    expect(resolveAgentCommand(undefined, { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('x');
+  });
+  test('follows the orchestrator', () => {
+    expect(resolveAgentCommand(undefined, {}, () => 'opencode')).toBe('opencode');
+    expect(resolveAgentCommand(undefined, {}, () => 'claude')).toBe('claude');
+  });
+  test('falls back to claude', () => {
+    expect(resolveAgentCommand('  ', {}, () => undefined)).toBe('claude');
+  });
+});
+
+describe('agent detection', () => {
+  test('agentKindOf reads the program name', () => {
+    expect(agentKindOf('claude')).toBe('claude');
+    expect(agentKindOf('/opt/bin/opencode')).toBe('opencode');
+    expect(agentKindOf('bash')).toBeUndefined();
+  });
+  test('agentKindOfProcess recognises the CLIs', () => {
+    expect(agentKindOfProcess('/Users/x/.local/bin/claude', '/Users/x/.local/bin/claude --resume')).toBe('claude');
+    expect(agentKindOfProcess('node', 'node /usr/lib/node_modules/@anthropic-ai/claude-code/cli.js')).toBe('claude');
+    // The desktop app's service lives under "Application Support": a space in the path.
+    expect(agentKindOfProcess('/Users/x/Library/Application Support/ai.opencode.desktop/cli/2.4.4-arm64/opencode-cli',
+      '/Users/x/Library/Application Support/ai.opencode.desktop/cli/2.4.4-arm64/opencode-cli serve --service')).toBe('opencode');
+    expect(agentKindOfProcess('/bin/zsh', '/bin/zsh -l')).toBeUndefined();
+  });
+  test('processAncestors finds this process\'s parents', () => {
+    const chain = processAncestors();
+    expect(chain.length).toBeGreaterThan(0);
+    expect(chain[0].pid).toBe(process.ppid);
+  });
+  const proc = (comm: string) => ({ pid: 0, ppid: 0, comm, args: comm });
+  test('nearest agent ancestor wins over env', () => {
+    const env = { CLAUDECODE: '1', OPENCODE: '1' };
+    expect(detectOrchestratorAgent(env, () => [proc('/bin/zsh'), proc('opencode'), proc('claude')])).toBe('opencode');
+    expect(detectOrchestratorAgent(env, () => [proc('claude'), proc('opencode')])).toBe('claude');
+  });
+  test('falls back to env markers', () => {
+    const none = () => [proc('/bin/zsh')];
+    expect(detectOrchestratorAgent({ OPENCODE: '1' }, none)).toBe('opencode');
+    expect(detectOrchestratorAgent({ AI_AGENT: 'opencode' }, none)).toBe('opencode');
+    expect(detectOrchestratorAgent({ CLAUDECODE: '1' }, () => { throw new Error('no ps'); })).toBe('claude');
+    expect(detectOrchestratorAgent({}, none)).toBeUndefined();
+  });
+});
+
+import { claudeReadyForInput, briefMessage } from '../../src/AgentLauncher.js';
+
+describe('claudeReadyForInput', () => {
+  test('false at a trust dialog', () => {
+    expect(claudeReadyForInput('Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No')).toBe(false);
+  });
+  test('false at a plain shell prompt', () => {
+    expect(claudeReadyForInput('~/repo ❯ claude --name x')).toBe(false);
+  });
+  test('true at the Claude input box', () => {
+    expect(claudeReadyForInput('╭──────╮\n│ > │\n╰──────╯\n  ? for shortcuts')).toBe(true);
+  });
+  test('brief message points at the file', () => {
+    expect(briefMessage('/b.md')).toContain('/b.md');
+  });
 });

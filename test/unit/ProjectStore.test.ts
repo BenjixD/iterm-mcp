@@ -7,6 +7,11 @@ import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
+const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
+
+// The launcher otherwise follows whichever agent is running the tests.
+process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
+
 let home;
 let store;
 
@@ -73,7 +78,7 @@ describe('AgentLauncher', () => {
   test('writes the brief, types the command, names the pane and registers the session', async () => {
     const runner = jest.fn().mockResolvedValue('');
     const project = store.create({ name: 'Big Thing' });
-    const launcher = new AgentLauncher(store, runner);
+    const launcher = new AgentLauncher(store, runner, FAST);
 
     const prompt = 'Line one with "quotes" and $HOME and `ticks`\nLine two with it\'s';
     const result = await launcher.launch({
@@ -88,15 +93,15 @@ describe('AgentLauncher', () => {
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
-      `cd '${home}' && claude --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan -- "$(cat '${result.briefPath}')"`
+      `cd '${home}' && claude --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
     const script = runner.mock.calls[0][0];
     expect(script).toContain('if (id of session si of tab ti of w) is "ABC-1" then');
     expect(script).toContain('set name to "Big Thing · API Auth"');
     expect(script).toContain('write text (ASCII character 13) newline NO');
-    // The command's double quotes are escaped for AppleScript.
-    expect(script).toContain('\\"$(cat');
+    // The brief is not on the command line; it is typed once the agent is ready.
+    expect(script).not.toContain('$(cat');
 
     expect(store.get(project.id).sessions[0]).toMatchObject({
       sessionId: 'ABC-1', label: 'API Auth', kind: 'agent', workingDirectory: home, briefPath: result.briefPath,
@@ -105,7 +110,7 @@ describe('AgentLauncher', () => {
 
   test('gives each pane its own brief file, even with the same default label', async () => {
     const runner = jest.fn().mockResolvedValue('');
-    const launcher = new AgentLauncher(store, runner);
+    const launcher = new AgentLauncher(store, runner, FAST);
     const a = await launcher.launch({ sessionId: 'AAAA-1', workingDirectory: home, prompt: 'brief A' });
     const b = await launcher.launch({ sessionId: 'BBBB-2', workingDirectory: home, prompt: 'brief B' });
     expect(a.label).toBe(b.label);
@@ -118,19 +123,37 @@ describe('AgentLauncher', () => {
     const runner = jest.fn().mockResolvedValue('');
     const shared = join(home, 'rules.md');
     writeFileSync(shared, 'shared rules\n');
-    const launcher = new AgentLauncher(store, runner);
+    const launcher = new AgentLauncher(store, runner, FAST);
     const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
     expect(result.briefPath).toBe(shared);
-    expect(result.commandLine).toContain(`"$(cat '${shared}')"`);
+    expect(result.briefDelivery).toBe('when-ready');
+    expect(result.commandLine).not.toContain('$(cat');
     await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
       .rejects.toThrow('promptFile does not exist');
     await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: shared, prompt: 'x' }))
       .rejects.toThrow('not both');
   });
 
+  test('records an opencode agent\'s session id, with or without a project', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const launcher = new AgentLauncher(store, runner, FAST);
+    const solo = await launcher.launch({ sessionId: 'SOLO', workingDirectory: home, prompt: 'hi', command: 'opencode' });
+    expect(solo.agentSessionId).toMatch(/^ses_/);
+    expect(solo.commandLine).toContain(`--session '${solo.agentSessionId}'`);
+    expect(store.findAgent(solo.agentSessionId)).toMatchObject({ sessionId: 'SOLO' });
+
+    store.create({ name: 'Team' });
+    const member = await launcher.launch({ sessionId: 'M', workingDirectory: home, prompt: 'hi', command: 'opencode', projectId: 'team', label: 'm' });
+    expect(store.findAgent(member.agentSessionId)).toMatchObject({ sessionId: 'M', projectId: 'team', label: 'm' });
+    expect(store.get('team').sessions[0].agentSessionId).toBe(member.agentSessionId);
+
+    const claude = await launcher.launch({ sessionId: 'C', workingDirectory: home, command: 'claude' });
+    expect(claude.agentSessionId).toBeUndefined();
+  });
+
   test('starts without a brief or project and with a custom command', async () => {
     const runner = jest.fn().mockResolvedValue('');
-    const result = await new AgentLauncher(store, runner).launch({
+    const result = await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'ABC-2', workingDirectory: home, command: 'my-agent',
     });
     expect(result.briefPath).toBeUndefined();
@@ -142,7 +165,7 @@ describe('AgentLauncher', () => {
     process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-1';
     const runner = jest.fn();
     try {
-      await expect(new AgentLauncher(store, runner).launch({ sessionId: 'OWN-1', workingDirectory: home }))
+      await expect(new AgentLauncher(store, runner, FAST).launch({ sessionId: 'OWN-1', workingDirectory: home }))
         .rejects.toThrow('Refusing to launch');
       expect(runner).not.toHaveBeenCalled();
     } finally {
@@ -152,7 +175,7 @@ describe('AgentLauncher', () => {
 
   test('rejects missing directories and unknown projects before touching iTerm', async () => {
     const runner = jest.fn();
-    const launcher = new AgentLauncher(store, runner);
+    const launcher = new AgentLauncher(store, runner, FAST);
     await expect(launcher.launch({ sessionId: 'A', workingDirectory: join(home, 'missing') }))
       .rejects.toThrow('does not exist');
     await expect(launcher.launch({ sessionId: 'A', workingDirectory: home, projectId: 'nope' }))
@@ -173,7 +196,7 @@ describe('AgentLauncher.launchMany', () => {
       return '';
     });
     const project = store.create({ name: 'P' });
-    const results = await new AgentLauncher(store, runner).launchMany([
+    const results = await new AgentLauncher(store, runner, FAST).launchMany([
       { sessionId: 'A', workingDirectory: home, label: 'api', prompt: 'brief A', projectId: project.id },
       { sessionId: 'B', workingDirectory: home, label: 'web', prompt: 'brief B', projectId: project.id },
       { sessionId: 'C', workingDirectory: home, label: 'db', prompt: 'brief C', projectId: project.id },
@@ -187,7 +210,7 @@ describe('AgentLauncher.launchMany', () => {
   test('rejects duplicate sessions and labels in a batch, launching the rest', async () => {
     const runner = jest.fn().mockResolvedValue('');
     const project = store.create({ name: 'P' });
-    const results = await new AgentLauncher(store, runner).launchMany([
+    const results = await new AgentLauncher(store, runner, FAST).launchMany([
       { sessionId: 'A', workingDirectory: home, label: 'api', projectId: project.id },
       { sessionId: 'B', workingDirectory: home, label: 'API', projectId: project.id },
       { sessionId: 'C', workingDirectory: home, label: 'x' },
@@ -206,10 +229,10 @@ describe('AgentLauncher.launchMany', () => {
     const runner = jest.fn().mockResolvedValue('');
     const project = store.create({ name: 'P' });
     store.addSession(project.id, { sessionId: 'OLD', label: 'api' });
-    await expect(new AgentLauncher(store, runner).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
+    await expect(new AgentLauncher(store, runner, FAST).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
       .rejects.toThrow('already used');
     // Relaunching in the same session with its own label is fine.
-    await new AgentLauncher(store, runner).launch({ sessionId: 'OLD', workingDirectory: home, label: 'api', projectId: project.id });
+    await new AgentLauncher(store, runner, FAST).launch({ sessionId: 'OLD', workingDirectory: home, label: 'api', projectId: project.id });
   });
 });
 
@@ -231,7 +254,7 @@ describe('brief placeholders', () => {
     const project = store.create({ name: 'Guess Game' });
     const shared = join(home, 'rules.md');
     writeFileSync(shared, 'You are player {{label}}. Write your number to secret-{{label}}.txt\n');
-    const results = await new AgentLauncher(store, runner).launchMany(['p1', 'p2', 'p3'].map((label, i) => ({
+    const results = await new AgentLauncher(store, runner, FAST).launchMany(['p1', 'p2', 'p3'].map((label, i) => ({
       sessionId: `S-${i + 1}`, workingDirectory: home, label, projectId: project.id, promptFile: shared,
     })));
     expect(results.every(r => r.ok)).toBe(true);
@@ -250,7 +273,7 @@ describe('brief placeholders', () => {
     const runner = jest.fn().mockResolvedValue('');
     const shared = join(home, 'plain.md');
     writeFileSync(shared, 'same for everyone\n');
-    const result = await new AgentLauncher(store, runner).launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
+    const result = await new AgentLauncher(store, runner, FAST).launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
     expect(result.briefPath).toBe(shared);
     expect(result.templated).toBeUndefined();
   });
@@ -273,7 +296,7 @@ describe('team file', () => {
     expect(team).toContain('No `[from …]` marker: the user typed it directly');
 
     const runner = jest.fn().mockResolvedValue('');
-    await new AgentLauncher(store, runner).launch({
+    await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the | invoice API', projectId: project.id,
     });
     store.setContext(project.id, 'Updated context.');
@@ -289,7 +312,7 @@ describe('team file', () => {
   test('briefs can point at the team file and the role', async () => {
     const project = store.create({ name: 'P' });
     const runner = jest.fn().mockResolvedValue('');
-    const result = await new AgentLauncher(store, runner).launch({
+    const result = await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the API', projectId: project.id,
       prompt: 'You are {{label}} ({{role}}). Read {{teamFile}} first.',
     });
@@ -350,5 +373,31 @@ describe('team file requests to the orchestrator', () => {
     const text = renderTeamFile(base, '/t/TEAM.md');
     expect(text).toContain('no orchestrator session');
     expect(text).not.toContain('send_to_sessions');
+  });
+});
+
+describe('AgentLauncher brief delivery', () => {
+  test('types the brief only once the Claude input box is ready, after a trust prompt', async () => {
+    const home = mkdtempSync(join(tmpdir(), 'iterm-mcp-test-'));
+    const store = new ProjectStore(home);
+    const typed: string[] = [];
+    let reads = 0;
+    const runner = async (script: string) => {
+      if (script.includes('return contents')) {
+        reads++;
+        if (reads < 3) return 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No';
+        return '│ > │\n  ? for shortcuts';
+      }
+      typed.push(script);
+      return '';
+    };
+    const launcher = new AgentLauncher(store, runner, { timeoutMs: 2000, pollMs: 5, stableMs: 0 });
+    await launcher.launch({ sessionId: 'D-1', workingDirectory: home, prompt: 'do it' });
+    const launchTyped = typed.length;
+    expect(typed.join('\n')).not.toContain('Your starting brief');
+    await Promise.all(launcher.pendingDeliveries);
+    expect(reads).toBeGreaterThanOrEqual(3);
+    expect(typed.length).toBeGreaterThan(launchTyped);
+    expect(typed.slice(launchTyped).join('\n')).toContain('Your starting brief is in');
   });
 });

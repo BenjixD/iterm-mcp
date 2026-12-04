@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt } from '../../src/SessionIO.js';
+import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines } from '../../src/SessionIO.js';
 
 const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
 
@@ -184,12 +184,67 @@ const PERMISSION = [
 ].join('\n');
 const TRUST = 'Do you trust the files in this folder?\n\n/Users/me/iterm-game\n\n❯ 1. Yes, proceed\n  2. No, exit\n';
 
+describe('settleKey', () => {
+  test('ignores spinners in opencode\'s session tab bar only', () => {
+    const tabs = (s: string) => ` ${s} Orchestrator session • Worker   +\n  ┃  ready\n`;
+    expect(settleKey(tabs('⠋'))).toBe(settleKey(tabs('⠸')));
+    const body = (s: string) => ` Worker   +\n  ┃  ${s} npm test\n`;
+    expect(settleKey(body('⠋'))).not.toBe(settleKey(body('⠸')));
+  });
+});
+
+describe('tailLines', () => {
+  test('collapses opencode padding so the budget goes to content', () => {
+    const screen = ['  ┃  [q1] hi', '     [q1] 42', ...Array(30).fill('   '), '  ┃  ', '  ┃  ', '  ┃  Build · model', '  ctrl+p commands   '].join('\n');
+    expect(tailLines(screen, 5)).toBe(['  ┃  [q1] hi', '     [q1] 42', '', '  ┃  Build · model', '  ctrl+p commands'].join('\n'));
+  });
+  test('keeps single blank lines and drops trailing ones', () => {
+    expect(tailLines('a\n\nb\n\n\n', 10)).toBe('a\n\nb');
+  });
+});
+
 describe('detectApprovalPrompt', () => {
   test('recognises permission and trust prompts and returns their lines', () => {
     const prompt = detectApprovalPrompt(PERMISSION);
     expect(prompt).toContain('Do you want to proceed?');
     expect(prompt).toContain('1. Yes');
     expect(detectApprovalPrompt(TRUST)).toContain('Do you trust the files in this folder?');
+  });
+
+  test('recognises Claude Code\'s add-directory prompt', () => {
+    const ADD_DIR = [
+      ' Adding a new directory:',
+      '',
+      ' /Users/me/.iterm-mcp/projects/exc',
+      '',
+      " This session hasn't worked here before. Is this a directory you created or one you trust?",
+      '',
+      ' ❯ No, start without it',
+      '   Yes, add it',
+      '',
+      ' Enter to confirm · Esc to exit',
+    ].join('\n');
+    expect(detectApprovalPrompt(ADD_DIR)).toContain('Adding a new directory');
+  });
+
+  test('recognises an opencode permission prompt', () => {
+    // As captured from an opencode pane, side panel trimmed.
+    const OPENCODE = [
+      '  ┃  ⠧ ls ~/outside',
+      '     Press ctrl+b to move running work to the background',
+      '  ┃',
+      '  ┃  △ Permission required',
+      '  ┃',
+      '  ┃  $ ls ~/outside',
+      '  ┃',
+      '  ┃   Allow once   Always allow   Reject              ctrl+f fullscreen  ⇆ select  enter confirm',
+      '  ┃                                                    /…/repo',
+    ].join('\n');
+    const prompt = detectApprovalPrompt(OPENCODE);
+    expect(prompt).toContain('Permission required');
+    expect(prompt).toContain('$ ls ~/outside');
+    expect(prompt).toContain('Allow once');
+    expect(detectApprovalPrompt('  ┃  Build · Claude Opus · medium\n  ctrl+p commands\n')).toBeNull();
   });
 
   test('ignores ordinary output, and prompts that scrolled far up', () => {

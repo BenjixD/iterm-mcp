@@ -1,0 +1,204 @@
+import { execFile } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
+import { basename } from 'node:path';
+import { promisify } from 'node:util';
+import { processAncestors } from './AgentKind.js';
+import ProjectStore from './ProjectStore.js';
+import SessionManager from './SessionManager.js';
+
+/**
+ * Works out which iTerm pane an opencode session is in.
+ *
+ * Claude Code starts a copy of this server per session, inside the session's
+ * pane, so ITERM_SESSION_ID names the caller. opencode starts MCP servers from
+ * its background service and shares them between sessions, so the server
+ * learns the caller only from the session id opencode sends with each call,
+ * and has to map that to a pane:
+ *
+ * 1. The registry (projects.json): agents this server launched, whose session
+ *    id it chose (opencode --session), and orchestrators that confirmed their
+ *    pane when creating a project. Certain.
+ * 2. Otherwise, e.g. an orchestrator before it has a project: the one pane
+ *    running opencode titled "OC | <session title>", which opencode sets.
+ * 3. Failing that, the focused pane, if it is running opencode. A guess.
+ */
+
+const execFilePromise = promisify(execFile);
+
+/** Where opencode puts the session id in a tool call's _meta. */
+export const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
+
+export function opencodeSessionIdOf(meta: unknown): string | undefined {
+  if (!meta || typeof meta !== 'object') return undefined;
+  const value = (meta as Record<string, unknown>)[OPENCODE_SESSION_META];
+  return typeof value === 'string' && /^ses/.test(value) ? value : undefined;
+}
+
+/** A fresh opencode session id, shaped like opencode's own. */
+export function newOpencodeSessionId(): string {
+  const alphabet = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ';
+  const bytes = randomBytes(26);
+  return 'ses_' + Array.from(bytes, b => alphabet[b % alphabet.length]).join('');
+}
+
+export interface PaneInfo {
+  sessionId: string;
+  name: string;
+  tty: string;
+  isCurrent: boolean;
+}
+
+export interface CallerDeps {
+  store: ProjectStore;
+  listPanes: () => Promise<PaneInfo[]>;
+  sessionTitle: (agentSessionId: string) => Promise<string | undefined>;
+  runsOpencode: (tty: string) => Promise<boolean>;
+}
+
+/**
+ * How the caller's pane was found. "registry" is certain (an id we chose, or
+ * a pane the orchestrator confirmed); "title" is a unique match of the
+ * session title; "focus" is a guess.
+ */
+export type CallerSource = 'registry' | 'title' | 'focus' | 'none';
+
+export interface ResolvedCaller {
+  pane: string | undefined;
+  source: CallerSource;
+}
+
+/**
+ * Title, focus and miss results are kept only briefly: titles change, focus
+ * moves, and a later registry entry must win. Registry hits aren't cached;
+ * reading the registry is cheap and always current.
+ */
+const cache = new Map<string, ResolvedCaller & { at: number }>();
+const CACHE_TTL_MS: Record<CallerSource, number> = { registry: 0, title: 60_000, focus: 10_000, none: 10_000 };
+
+export function clearCallerCache(): void {
+  cache.clear();
+}
+
+/** The session title in a pane name such as "OC | Fix login (opencode)". */
+export function titleFromPaneName(name: string): string | undefined {
+  const m = name.match(/^OC \| (.*?)(?: \([^()]*\))?$/);
+  return m ? m[1].trim() : undefined;
+}
+
+function titlesMatch(paneTitle: string, sessionTitle: string): boolean {
+  if (paneTitle === sessionTitle) return true;
+  // Allow for a title shortened in the tab, with or without an ellipsis.
+  const short = paneTitle.replace(/(…|\.\.\.)$/, '').trim();
+  return short.length >= 12 && sessionTitle.startsWith(short);
+}
+
+/** The pane the registry has for this session id, if any. */
+export function registeredPane(agentSessionId: string, store: ProjectStore): string | undefined {
+  const agent = store.findAgent(agentSessionId);
+  if (agent) return agent.sessionId;
+  for (const project of store.list()) {
+    if (project.orchestratorAgentSessionId === agentSessionId && project.orchestratorSessionId) return project.orchestratorSessionId;
+    const member = project.sessions.find(s => s.agentSessionId === agentSessionId);
+    if (member) return member.sessionId;
+  }
+  return undefined;
+}
+
+export async function resolveOpencodeCaller(
+  agentSessionId: string,
+  deps: CallerDeps = defaultDeps(),
+): Promise<ResolvedCaller> {
+  const registered = registeredPane(agentSessionId, deps.store);
+  if (registered) return { pane: registered, source: 'registry' };
+
+  const hit = cache.get(agentSessionId);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS[hit.source]) return { pane: hit.pane, source: hit.source };
+
+  const result = await guess(agentSessionId, deps);
+  cache.set(agentSessionId, { ...result, at: Date.now() });
+  return result;
+}
+
+async function guess(agentSessionId: string, deps: CallerDeps): Promise<ResolvedCaller> {
+  // Panes that belong to other known opencode sessions can't be this one.
+  const claimed = new Set<string>(deps.store.agents().map(a => a.sessionId));
+  for (const project of deps.store.list()) {
+    if (project.orchestratorAgentSessionId && project.orchestratorSessionId) claimed.add(project.orchestratorSessionId);
+    for (const s of project.sessions) if (s.agentSessionId) claimed.add(s.sessionId);
+  }
+
+  let panes: PaneInfo[];
+  try {
+    panes = (await deps.listPanes()).filter(p => !claimed.has(p.sessionId));
+  } catch {
+    return { pane: undefined, source: 'none' };
+  }
+
+  const title = await deps.sessionTitle(agentSessionId).catch(() => undefined);
+  if (title) {
+    const named = panes.filter(p => {
+      const paneTitle = titleFromPaneName(p.name);
+      return paneTitle !== undefined && titlesMatch(paneTitle, title);
+    });
+    const running = [];
+    for (const p of named) if (await deps.runsOpencode(p.tty).catch(() => false)) running.push(p);
+    if (running.length === 1) return { pane: running[0].sessionId, source: 'title' };
+  }
+
+  const focused = panes.find(p => p.isCurrent);
+  if (focused && await deps.runsOpencode(focused.tty).catch(() => false)) {
+    return { pane: focused.sessionId, source: 'focus' };
+  }
+  return { pane: undefined, source: 'none' };
+}
+
+/**
+ * Checks a pane an opencode caller says is its own (from $ITERM_SESSION_ID in
+ * its shell). Returns why it can't be accepted, or undefined if it can. A
+ * caller the registry already knows keeps its registered pane, so a worker
+ * can't take over another pane by claiming it.
+ */
+export async function checkClaimedPane(agentSessionId: string, pane: string, deps: CallerDeps = defaultDeps()): Promise<string | undefined> {
+  const registered = registeredPane(agentSessionId, deps.store);
+  if (registered && registered !== pane) return `this session is registered in pane ${registered}`;
+  const claimedByOther = deps.store.agents().find(a => a.sessionId === pane && a.agentSessionId !== agentSessionId);
+  if (claimedByOther) return `pane ${pane} belongs to agent "${claimedByOther.label ?? claimedByOther.agentSessionId}"`;
+  const info = (await deps.listPanes()).find(p => p.sessionId === pane);
+  if (!info) return `no pane with id ${pane}`;
+  if (!(await deps.runsOpencode(info.tty).catch(() => false))) return `pane ${pane} is not running opencode`;
+  return undefined;
+}
+
+/** The opencode CLI that started this server, so `api` reaches the same service. */
+function opencodeExecutable(): string {
+  try {
+    const own = processAncestors().find(p => /^opencode(-cli)?$/.test(basename(p.comm)));
+    if (own) return own.comm;
+  } catch {
+    // fall back to PATH
+  }
+  return 'opencode';
+}
+
+export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
+  const parsed = JSON.parse(stdout);
+  const title = parsed?.data?.title ?? parsed?.title;
+  return typeof title === 'string' && title.trim() ? title.trim() : undefined;
+}
+
+export async function ttyRunsOpencode(tty: string): Promise<boolean> {
+  const name = basename(tty);
+  if (!name) return false;
+  const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'comm='], { timeout: 5_000 });
+  return stdout.split('\n').some(line => /^opencode/.test(basename(line.trim())));
+}
+
+function defaultDeps(): CallerDeps {
+  return {
+    store: new ProjectStore(),
+    listPanes: () => new SessionManager().listSessions(),
+    sessionTitle: opencodeSessionTitle,
+    runsOpencode: ttyRunsOpencode,
+  };
+}

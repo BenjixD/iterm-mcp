@@ -11,7 +11,8 @@ import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "./ItermScript.js";
+import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, paneFromItermSessionId, withCaller } from "./ItermScript.js";
+import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
@@ -62,7 +63,7 @@ const launchAgentProperties = {
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
-            command: { type: "string", description: "Agent command. Defaults to $ITERM_MCP_AGENT_COMMAND or 'claude'." }
+            command: { type: "string", description: "Agent command. Leave it out to start the same agent CLI you are running in (claude or opencode). Defaults to $ITERM_MCP_AGENT_COMMAND if set." }
 };
 
 const createSessionProperties = {
@@ -253,7 +254,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent. It recognises Claude Code permission and trust prompts: by default it returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time and returns once each pane's contents have stopped changing for settleSeconds (a working Claude agent keeps its pane changing), or when timeoutSeconds passes. Returns the last lines of each pane, and whether it settled. Use after send_to_sessions or launch_agent. It recognises Claude Code and opencode permission and trust prompts: by default it returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -285,7 +286,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "launch_agents",
-        description: "Starts several Claude Code agents at once, one per pane, all concurrently. Each entry takes the same fields as launch_agent. Each succeeds or fails on its own; a sessionId used twice, or a label used twice in one project, is rejected. Use this instead of calling launch_agent once per worker.",
+        description: "Starts several agents (the same CLI you are running in: Claude Code or opencode) at once, one per pane, all concurrently. Each entry takes the same fields as launch_agent. Each succeeds or fails on its own; a sessionId used twice, or a label used twice in one project, is rejected. Use this instead of calling launch_agent once per worker.",
         inputSchema: {
           type: "object",
           properties: {
@@ -319,7 +320,8 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             name: { type: "string", description: "Human-readable project name. The id is derived from it." },
             description: { type: "string", description: "What the project is for." },
             designDoc: { type: "string", description: "Absolute path to the design doc / plan the project's tasks come from." },
-            context: { type: "string", description: "General context for the whole team (markdown): goal, key decisions, conventions, shared contracts. Written to the project's team file; can be replaced later with set_project_context." }
+            context: { type: "string", description: "General context for the whole team (markdown): goal, key decisions, conventions, shared contracts. Written to the project's team file; can be replaced later with set_project_context." },
+            orchestratorSessionId: { type: "string", description: "Your own pane: the value of $ITERM_SESSION_ID in your shell (run `echo $ITERM_SESSION_ID`). Pass it whenever you can. Some agents (opencode) share one server between sessions, and this is how the server knows for certain which pane is yours." }
           },
           required: ["name"]
         }
@@ -396,7 +398,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "launch_agent",
-        description: "Starts a new Claude Code agent in an existing iTerm session: cds into workingDirectory and runs `claude` with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
+        description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -507,6 +509,7 @@ async function handleToolCall(request: CallToolRequest) {
       }
       const manager = new SessionManager();
       await manager.closeSession(sessionId);
+      new ProjectStore().forgetAgentPanes([sessionId]);
       return {
         content: [{
           type: "text",
@@ -586,19 +589,22 @@ async function handleToolCall(request: CallToolRequest) {
       const args = request.params.arguments ?? {};
       const ids = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v) ?? "") : [];
       const results = await new SessionManager().closeSessions(ids);
+      new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
       const ok = results.filter(r => r.ok).length;
       return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results, null, 2)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
+      const orchestrator = await orchestratorFor(optionalString(args.orchestratorSessionId));
       const project = new ProjectStore().create({
         name: String(args.name ?? ""),
         description: optionalString(args.description),
         designDoc: optionalString(args.designDoc),
         context: optionalString(args.context),
-        orchestratorSessionId: ownSessionId(),
+        orchestratorSessionId: orchestrator.pane,
+        orchestratorAgentSessionId: orchestrator.agentSessionId,
       });
-      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.\n${JSON.stringify(project, null, 2)}`);
+      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project, null, 2)}`);
     }
     case "set_project_context": {
       const args = request.params.arguments ?? {};
@@ -667,6 +673,7 @@ async function handleToolCall(request: CallToolRequest) {
         const open = project.sessions.map(s => s.sessionId).filter(id => live.has(id));
         if (open.length) {
           const results = await manager.closeSessions(open);
+          store.forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
           const failed = results.filter(r => !r.ok);
           closed = results.length - failed.length;
           if (failed.length) {
@@ -682,17 +689,60 @@ async function handleToolCall(request: CallToolRequest) {
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const result = await new AgentLauncher().launch(toLaunchOptions(args));
-      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt). Check it with read_terminal_output.`);
+      return text(`Started agent "${result.label}" in session ${sessionId}.\nCommand: ${result.commandLine}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
     }
     default:
       throw new Error("Unknown tool");
   }
 }
 
+/**
+ * The orchestrator's pane for a new project. A server that runs inside the
+ * caller's pane (Claude Code) knows it from its environment, and a claim
+ * can't override that. A shared server (opencode) uses the pane the caller
+ * passes, once checked, or its own lookup; only a certain answer is saved as
+ * the caller's, so a wrong guess isn't kept.
+ */
+async function orchestratorFor(claimedRaw?: string): Promise<{ pane?: string; agentSessionId?: string; note?: string }> {
+  const claimed = paneFromItermSessionId(claimedRaw);
+  if (claimedRaw !== undefined && !claimed) throw new Error(`orchestratorSessionId is not a pane id: ${claimedRaw}`);
+  const agentSessionId = callerAgentSessionId();
+  const resolved = ownSessionId();
+
+  if (!agentSessionId) {
+    const ignored = claimed && resolved && claimed !== resolved
+      ? `orchestratorSessionId ${claimed} was ignored: this server runs in pane ${resolved}, which is yours.`
+      : undefined;
+    return { pane: resolved, note: ignored };
+  }
+
+  if (claimed) {
+    const problem = await checkClaimedPane(agentSessionId, claimed);
+    if (problem) throw new Error(`Can't record ${claimed} as your pane: ${problem}. Check it with \`echo $ITERM_SESSION_ID\`.`);
+    return { pane: claimed, agentSessionId };
+  }
+  const source = callerSource();
+  if (resolved && (source === 'registry' || source === 'title')) return { pane: resolved, agentSessionId };
+  return {
+    pane: resolved,
+    note: resolved
+      ? `Your pane (${resolved}) was guessed from the focused pane and may be wrong. Pass orchestratorSessionId (run \`echo $ITERM_SESSION_ID\`) to be sure.`
+      : `The server could not tell which pane is yours, so the project has no orchestrator pane. Pass orchestratorSessionId (run \`echo $ITERM_SESSION_ID\`).`,
+  };
+}
+
+/** Runs the call as its caller: under opencode, each call can come from a different session and pane. */
+async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => Promise<T>): Promise<T> {
+  const agentSessionId = opencodeSessionIdOf(request.params._meta);
+  if (!agentSessionId) return fn();
+  const { pane, source } = await resolveOpencodeCaller(agentSessionId);
+  return withCaller({ pane, agentSessionId, source }, fn);
+}
+
 server.setRequestHandler(CallToolRequestSchema, async (request) => {
   const started = Date.now();
   try {
-    const result = await handleToolCall(request);
+    const result = await asCaller(request, () => handleToolCall(request));
     traceToolCall(request.params.name, request.params.arguments, started, result);
     return result;
   } catch (error) {

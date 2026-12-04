@@ -1,0 +1,92 @@
+import { execFileSync } from 'node:child_process';
+import { basename } from 'node:path';
+
+/** Agent CLIs that launch_agent knows how to start and hand a brief to. */
+export type AgentKind = 'claude' | 'opencode';
+
+export const DEFAULT_AGENT_COMMAND: Record<AgentKind, string> = {
+  claude: 'claude',
+  opencode: 'opencode',
+};
+
+/** Which known agent a command line runs, judged by its program name. */
+export function agentKindOf(command: string): AgentKind | undefined {
+  const program = basename(command.trim().split(/\s+/)[0] ?? '');
+  if (program === 'claude') return 'claude';
+  if (program === 'opencode') return 'opencode';
+  return undefined;
+}
+
+export interface ProcessEntry {
+  pid: number;
+  ppid: number;
+  /** Path of the executable. May contain spaces ("Application Support"). */
+  comm: string;
+  /** Full command line. */
+  args: string;
+}
+
+/** Recognises an agent CLI from one process's executable and command line. */
+export function agentKindOfProcess(comm: string, args = ''): AgentKind | undefined {
+  const program = basename(comm.trim());
+  if (/^opencode/.test(program)) return 'opencode'; // opencode, opencode-cli, opencode-pty
+  if (program === 'claude' || /@anthropic-ai\/claude-code\//.test(args)) return 'claude';
+  return undefined;
+}
+
+/**
+ * The agent that started this server: the nearest claude or opencode process
+ * above it. The process tree is checked first because the env markers are
+ * inherited, so an agent started from inside another would carry both.
+ */
+export function detectOrchestratorAgent(
+  env: NodeJS.ProcessEnv = process.env,
+  ancestors: () => ProcessEntry[] = processAncestors,
+): AgentKind | undefined {
+  try {
+    for (const p of ancestors()) {
+      const kind = agentKindOfProcess(p.comm, p.args);
+      if (kind) return kind;
+    }
+  } catch {
+    // fall through to the environment
+  }
+  if (env.CLAUDECODE === '1') return 'claude';
+  if (env.OPENCODE === '1' || env.AI_AGENT === 'opencode') return 'opencode';
+  return undefined;
+}
+
+/** This process's parent, grandparent and so on, nearest first. */
+export function processAncestors(): ProcessEntry[] {
+  // Two listings, as comm and args may both contain spaces and must each be
+  // the last column to be read whole.
+  const ps = (field: string) => execFileSync('/bin/ps', ['-A', '-o', `pid=,ppid=,${field}=`], { encoding: 'utf8', timeout: 5_000 });
+  const rows = (out: string) => out.split('\n')
+    .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((m): m is RegExpMatchArray => m !== null);
+  const args = new Map(rows(ps('args')).map(m => [Number(m[1]), m[3]]));
+  const byPid = new Map<number, ProcessEntry>();
+  for (const m of rows(ps('comm'))) {
+    const pid = Number(m[1]);
+    byPid.set(pid, { pid, ppid: Number(m[2]), comm: m[3], args: args.get(pid) ?? m[3] });
+  }
+  const chain: ProcessEntry[] = [];
+  const seen = new Set<number>();
+  let pid = process.ppid;
+  while (pid > 1 && !seen.has(pid)) {
+    seen.add(pid);
+    const entry = byPid.get(pid);
+    if (!entry) break;
+    chain.push(entry);
+    pid = entry.ppid;
+  }
+  return chain;
+}
+
+let cached: AgentKind | undefined | null = null;
+
+/** detectOrchestratorAgent, worked out once per server. */
+export function orchestratorAgent(): AgentKind | undefined {
+  if (cached === null) cached = detectOrchestratorAgent();
+  return cached;
+}
