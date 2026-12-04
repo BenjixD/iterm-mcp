@@ -1,12 +1,7 @@
 #!/usr/bin/env node
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequest,
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server, type CallToolRequest, type CallToolResult, type ListToolsResult } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
@@ -216,33 +211,14 @@ const toLaunchOptions = (a: any) => ({
   command: optionalString(a?.command),
 });
 
-const text = (value: string) => ({ content: [{ type: "text", text: value }] });
+const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 const sessionIdProperty = {
   type: "string",
   description: "Optional iTerm session id (from create_session or list_sessions). Defaults to the active session of the frontmost window."
 };
 
-const server = new Server(
-  {
-    name: "iterm-mcp",
-    version: "0.1.0",
-  },
-  {
-    capabilities: {
-      tools: {},
-    },
-  }
-);
-
-// SDK 0.6.0 predates server instructions, so add them to its initialize result.
-if (!process.env.ITERM_MCP_NO_INSTRUCTIONS) {
-  const internals = server as unknown as { _oninitialize: (request: unknown) => Promise<Record<string, unknown>> };
-  const initialize = internals._oninitialize.bind(server);
-  internals._oninitialize = async (request: unknown) => ({ ...(await initialize(request)), instructions: SERVER_INSTRUCTIONS });
-}
-
-server.setRequestHandler(ListToolsRequestSchema, async () => {
+const listTools = async (): Promise<ListToolsResult> => {
   return {
     tools: [
       {
@@ -570,9 +546,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       }
     ]
   };
-});
+};
 
-async function handleToolCall(request: CallToolRequest) {
+async function handleToolCall(request: CallToolRequest): Promise<CallToolResult> {
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
@@ -980,7 +956,7 @@ async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => P
   return withCaller({ pane, agentSessionId, source }, fn);
 }
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   const started = Date.now();
   if (process.env.ITERM_MCP_DRY_RUN) {
     const result = text(`Dry run: ${request.params.name} was not executed. Stop here and say which tool you would have used and why.`);
@@ -995,14 +971,24 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     traceToolCall(request.params.name, request.params.arguments, started, undefined, error);
     throw error;
   }
-});
+};
 
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+/**
+ * One server per connection. serveStdio picks the protocol era from the
+ * client's opening: Claude Code opens with initialize (2025 era), opencode
+ * with server/discover (2026-07-28), which it needs for MCP events.
+ */
+function createServer(): Server {
+  const server = new Server(
+    { name: "iterm-mcp", version: "0.1.0" },
+    {
+      capabilities: { tools: {} },
+      ...(process.env.ITERM_MCP_NO_INSTRUCTIONS ? {} : { instructions: SERVER_INSTRUCTIONS }),
+    }
+  );
+  server.setRequestHandler("tools/list", listTools);
+  server.setRequestHandler("tools/call", callTool);
+  return server;
 }
 
-main().catch((error) => {
-  console.error("Server error:", error);
-  process.exit(1);
-});
+serveStdio(createServer, { onerror: (error) => console.error("iterm-mcp:", error.message) });

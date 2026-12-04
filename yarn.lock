@@ -704,6 +704,15 @@ __metadata:
   languageName: node
   linkType: hard
 
+"@modelcontextprotocol/core@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@modelcontextprotocol/core@npm:2.4.0"
+  dependencies:
+    zod: "npm:^4.2.0"
+  checksum: 10c0/4dd07f18c7eee3f3cf7bcea9a7dd11799f13ce2255fda9ae77aff9978a21d16ee4026f63e5a3e13d5d91209acc3e7d6b97d459c1ff1b78f3b872eb0597b3dd53
+  languageName: node
+  linkType: hard
+
 "@modelcontextprotocol/sdk@npm:0.6.0":
   version: 0.6.0
   resolution: "@modelcontextprotocol/sdk@npm:0.6.0"
@@ -712,6 +721,16 @@ __metadata:
     raw-body: "npm:^3.0.0"
     zod: "npm:^3.23.8"
   checksum: 10c0/0754821b4cbb802cfb2d84c345df008f815136b9e3cf9fe6200b0edef7d26003960b8c94607457fd0b8e2d01229b9cc386152b258dd04e90d7c8cd4c977452f2
+  languageName: node
+  linkType: hard
+
+"@modelcontextprotocol/server@npm:2.4.0":
+  version: 2.4.0
+  resolution: "@modelcontextprotocol/server@npm:2.4.0"
+  dependencies:
+    "@modelcontextprotocol/core": "npm:2.4.0"
+    zod: "npm:^4.2.0"
+  checksum: 10c0/e52966e6f115296c6dbfd08550e81773f5f71fb4809c7411b11fcc619b3bd621b07f296a5571de777ea2351eca7003e6b3f4d172fe8c21563be1205b1ee4f0ec
   languageName: node
   linkType: hard
 
@@ -1850,6 +1869,7 @@ __metadata:
   resolution: "iterm-mcp@workspace:."
   dependencies:
     "@modelcontextprotocol/sdk": "npm:0.6.0"
+    "@modelcontextprotocol/server": "npm:2.4.0"
     "@types/jest": "npm:^29.5.14"
     "@types/node": "npm:^20.11.24"
     jest: "npm:^29.7.0"
@@ -1857,6 +1877,7 @@ __metadata:
     ts-jest: "npm:^29.3.2"
     ts-node: "npm:^10.9.2"
     typescript: "npm:^5.3.3"
+    zod: "npm:^4.2.0"
   bin:
     iterm-mcp: ./build/index.js
   languageName: unknown
@@ -3350,5 +3371,12 @@ __metadata:
   version: 3.24.1
   resolution: "zod@npm:3.24.1"
   checksum: 10c0/0223d21dbaa15d8928fe0da3b54696391d8e3e1e2d0283a1a070b5980a1dbba945ce631c2d1eccc088fdbad0f2dfa40155590bf83732d3ac4fcca2cc9237591b
+  languageName: node
+  linkType: hard
+
+"zod@npm:^4.2.0":
+  version: 4.6.7
+  resolution: "zod@npm:4.6.7"
+  checksum: 10c0/4ce2eb14034317b7254e347ca37b5ad591cf8333147030cf05b9b5d31692d45073f7f2747aa50cf8c6b29012194d2b22978cecc89969cf34a0d18e89d0ee7d7b
   languageName: node
   linkType: hard
