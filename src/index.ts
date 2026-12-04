@@ -71,7 +71,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
     const label = labels?.get(r.sessionId);
     const output = r.output && !r.unchanged ? compactOutput(r.output, r.status?.line) : "";
     return JSON.stringify({
-      ...(label ? { label } : {}),
+      ...(label && label !== r.sessionId ? { label } : {}),
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
       ...(r.status ? { status: r.status.line } : {}),
@@ -349,23 +349,27 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
             returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
-            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." }
+            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." },
+            returnOn: { type: "string", enum: ["settled", "status"], description: "With returnWhen \"any\": \"settled\" (default) returns when a pane pauses with anything new; \"status\" only when an agent wrote a STATUS line, needs approval, can't work, or has stopped for 60 seconds." }
           },
           required: ["sessionIds"]
         }
       },
       {
         name: "watch_project",
-        description: "Watches every live agent in a project and returns as soon as one of them has news: it finished, wrote a STATUS line, went idle, or is waiting on a permission or trust prompt. Agents still working come back with state working and a few lines. Agents that are quiet with nothing new since the last call don't end the wait. Call it in a loop to watch a team; it replaces tracking session ids for wait_for_sessions yourself.",
+        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Call it in a loop to watch a team; it replaces tracking session ids for wait_for_sessions yourself.",
         inputSchema: {
           type: "object",
           properties: {
             projectId: { type: "string", description: "The project to watch." },
+            projectIds: { type: "array", items: { type: "string" }, description: "Several projects to watch at once, instead of projectId." },
+            sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 300)." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
+            returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
+            stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." }
-          },
-          required: ["projectId"]
+          }
         }
       },
       {
@@ -704,6 +708,7 @@ async function handleToolCall(request: CallToolRequest) {
         waitThroughApprovals: args.waitThroughApprovals === true,
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
+        returnOn: args.returnOn === "status" ? "status" : "settled",
       });
       return text(formatWaitResults(results, "wait_for_sessions"));
     }
@@ -711,19 +716,33 @@ async function handleToolCall(request: CallToolRequest) {
       const args = request.params.arguments ?? {};
       const clamp = (v: unknown, def: number, min: number, max: number) =>
         Math.max(min, Math.min(max, Number(v) || def));
-      const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
+      const store = new ProjectStore();
+      const ids = [
+        ...(optionalString(args.projectId) ? [String(args.projectId)] : []),
+        ...(Array.isArray(args.projectIds) ? args.projectIds.map(String) : []),
+      ];
+      const extra = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v)).filter((v: string | undefined): v is string => Boolean(v)) : [];
+      if (ids.length === 0 && extra.length === 0) throw new Error("Pass projectId, projectIds or sessionIds");
+      const projects = [...new Set(ids)].map(id => store.requireProject(id));
       const live = new Set((await new SessionManager().listSessions()).map(s => s.sessionId));
       const self = ownSessionId();
-      const agents = project.sessions.filter(s => s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self);
-      if (agents.length === 0) return text(`Project ${project.id} has no live agent panes to watch.`);
+      const labels = new Map<string, string>();
+      for (const p of projects) {
+        for (const s of p.sessions) {
+          if (s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self) labels.set(s.sessionId, projects.length > 1 ? `${p.id}/${s.label}` : s.label);
+        }
+      }
+      for (const id of extra) if (!labels.has(id) && id !== self) labels.set(id, id);
+      if (labels.size === 0) return text(`No live agent panes to watch in ${projects.map(p => p.id).join(", ") || "the given sessions"}.`);
       const results = await new SessionIO().wait({
-        sessionIds: agents.map(s => s.sessionId),
+        sessionIds: [...labels.keys()],
         timeoutMs: clamp(args.timeoutSeconds, 300, 1, 600) * 1000,
         outputLines: clamp(args.outputLines, 30, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
         returnWhen: "any",
+        returnOn: args.returnOn === "settled" ? "settled" : "status",
+        stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
       });
-      const labels = new Map(agents.map(s => [s.sessionId, s.label]));
       return text(formatWaitResults(results, "watch_project", labels));
     }
     case "create_sessions": {

@@ -61,8 +61,10 @@ what you're waiting for and keep watching.
 Use this after a fan-out, or when the user asks you to keep an eye on the
 workers. Repeat:
 
-1. `watch_project` with the project id. It returns as soon as **one** worker
-   has news and doesn't wait for the slowest. Each worker comes back with a
+1. `watch_project` with the project id (or `projectIds` to watch several
+   projects at once). It returns as soon as **one** worker needs you (a
+   STATUS line, a prompt, a stuck worker, or one stopped for a minute without
+   a STATUS line) and doesn't wait for the slowest or stop for short pauses. Each worker comes back with a
    `state` (`working`, `starting`, `idle`, `done`, `blocked`, `needs-input`,
    `approval`, `unsent`, `model-unavailable`), a `reason` for the states that
    need action, its last `status` line, and only the output added since you last saw it.

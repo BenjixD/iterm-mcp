@@ -134,6 +134,16 @@ export interface WaitOptions {
    */
   idleMs?: number;
   /**
+   * With returnWhen "any": "settled" (default) returns as soon as a pane
+   * settles with anything new. "status" returns only for an agent that needs
+   * attention (a STATUS line, an approval prompt, model-unavailable, unsent)
+   * or that has stopped working for stoppedMs; brief pauses between steps
+   * don't end the wait.
+   */
+  returnOn?: 'settled' | 'status';
+  /** With returnOn "status": how long an agent must be stopped, without a STATUS line, to count. Default 60000. */
+  stoppedMs?: number;
+  /**
    * An agent pane with no reply on screen yet (state "starting") counts as
    * settled only after this long, so a worker that is still starting up
    * isn't reported as idle. Default 15000.
@@ -250,6 +260,8 @@ export function settleKey(screen: string): string {
  * moment; until then an idle screen doesn't mean the reply is in.
  */
 const SEND_GRACE_MS = 3_000;
+/** Agent states that end a returnOn "status" wait at once. */
+const ATTENTION_STATES = new Set<PaneState>(['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'unsent']);
 /** Lines returned for a pane that is still working when another pane ends an "any" wait. */
 const PEEK_LINES = 5;
 
@@ -376,6 +388,8 @@ export default class SessionIO {
     const waitThrough = options.waitThroughApprovals === true;
     const any = options.returnWhen === 'any';
     const newOnly = options.newOnly !== false;
+    const statusOnly = options.returnOn === 'status';
+    const stoppedMs = options.stoppedMs ?? 60_000;
     const start = this.now();
     let stopAll = false;
     // "any" mode: panes that are quiet with nothing new, and how many panes are still being watched.
@@ -470,17 +484,22 @@ export default class SessionIO {
         }
 
         if (settled) {
-          const done = result(id, latest, reading, { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) }, true);
-          if (!any) return finish(done);
-          if (!done.unchanged) {
+          const extra = { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) };
+          if (!any) return finish(result(id, latest, reading, extra, true));
+          const peek = result(id, latest, reading, extra, false);
+          // With returnOn "status", an agent that only paused between steps isn't news yet.
+          const worthReturning = !reading.ui || !statusOnly
+            || ATTENTION_STATES.has(reading.state!)
+            || (idleSince !== undefined && t - idleSince >= stoppedMs);
+          if (!peek.unchanged && worthReturning) {
             stopAll = true;
-            return finish(done);
+            return finish(result(id, latest, reading, extra, true));
           }
           // Quiet with nothing new: keep watching, unless everything is quiet.
-          quiet.add(id);
+          if (peek.unchanged) quiet.add(id); else quiet.delete(id);
           if (stopAll || quiet.size >= active) {
             stopAll = true;
-            return finish(done);
+            return finish(result(id, latest, reading, extra, true));
           }
         } else {
           quiet.delete(id);

@@ -273,3 +273,29 @@ describe('unsent and starting', () => {
     expect(r.reason).toMatch(/No reply/);
   });
 });
+
+describe('returnOn status', () => {
+  test('a pause between steps does not end the wait; a STATUS line does', async () => {
+    let n = 0;
+    let screenA = claude(['⏺ step 1']);
+    const runner = jest.fn(async (script) => {
+      if (idIn(script) === 'B') return claude([`⏺ thinking ${n++}`], true);
+      return screenA;
+    });
+    const io = new SessionIO(runner);
+    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands']); }, 60);
+    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands', '⏺ STATUS: done — finished']); }, 250);
+    const started = Date.now();
+    const [a, b] = await io.wait({ sessionIds: ['A', 'B'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 5_000, timeoutMs: 3_000 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(240);
+    expect(a).toMatchObject({ settled: true, state: 'done' });
+    expect(b).toMatchObject({ interrupted: true, state: 'working' });
+  });
+
+  test('an agent stopped for stoppedMs without a STATUS line counts', async () => {
+    const io = new SessionIO(async () => claude(['⏺ I stopped without a status line']));
+    const [a] = await io.wait({ sessionIds: ['A'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 150, timeoutMs: 3_000 });
+    expect(a).toMatchObject({ settled: true, state: 'idle' });
+    expect(a.waitedMs).toBeGreaterThanOrEqual(140);
+  });
+});
