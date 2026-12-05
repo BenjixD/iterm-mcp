@@ -6,7 +6,7 @@ import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './
 import ProjectStore from './ProjectStore.js';
 import SessionIO from './SessionIO.js';
 import SessionManager from './SessionManager.js';
-import WorkerMonitor, { MonitorLock, WORKER_EVENTS, WorkerEventName } from './WorkerMonitor.js';
+import WorkerMonitor, { MonitorLock, WorkerEventName } from './WorkerMonitor.js';
 import type { TaskState } from './A2ATypes.js';
 
 /**
@@ -16,8 +16,8 @@ import type { TaskState } from './A2ATypes.js';
  * automation triggers, so an orchestrator can end its turn and be woken when
  * a worker needs it, instead of blocking in a watch loop.
  *
- * Events come from the per-project event logs that WorkerMonitor writes, so
- * every event has a durable cursor and a client that resubscribes with its
+ * Events come from the per-project event logs: WorkerMonitor writes the
+ * worker.* events, and TaskStore writes task.updated. So every event has a durable cursor and a client that resubscribes with its
  * cursor after a restart gets what it missed.
  */
 
@@ -107,6 +107,8 @@ export interface HubOptions {
   pollMs?: number;
   /** How often a stream checks the logs for new events. Default 1000. */
   tailMs?: number;
+  /** How often a stream without a projectId looks for new projects. Default 5000. */
+  projectsMs?: number;
 }
 
 /**
@@ -118,6 +120,7 @@ export class EventHub {
   readonly log: EventLog;
   readonly monitor: WorkerMonitor;
   readonly tailMs: number;
+  readonly projectsMs: number;
   private lock: MonitorLock;
   private pollMs: number;
   private open = 0;
@@ -142,6 +145,7 @@ export class EventHub {
     this.lock = deps.lock ?? new MonitorLock(this.store.home);
     this.pollMs = options.pollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || 4_000);
     this.tailMs = options.tailMs ?? (Number(process.env.ITERM_MCP_EVENT_TAIL_MS) || 1_000);
+    this.projectsMs = options.projectsMs ?? 5_000;
   }
 
   get streams(): number {
@@ -204,7 +208,17 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   const labels = params.arguments?.labels;
 
   const meta = { [SUBSCRIPTION_ID_KEY]: ctx.id };
-  const projectIds = () => projectId ? [projectId] : hub.store.list().map(p => p.id);
+  // The project list is read from projects.json, so a stream without a projectId looks again only every projectsMs.
+  let known: string[] = [];
+  let knownAt = -Infinity;
+  const projectIds = () => {
+    if (projectId) return [projectId];
+    if (Date.now() - knownAt >= hub.projectsMs) {
+      known = hub.store.list().map(p => p.id);
+      knownAt = Date.now();
+    }
+    return known;
+  };
   let positions: Positions;
   let truncated = false;
   const decoded = params.cursor ? decodeCursor(params.cursor) : undefined;
@@ -285,5 +299,3 @@ export function registerEvents(server: Server, hub: EventHub): void {
       notify: n => ctx.mcpReq.notify(n as never),
     }));
 }
-
-export { WORKER_EVENTS };

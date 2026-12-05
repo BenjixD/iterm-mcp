@@ -320,6 +320,24 @@ describe('events/stream', () => {
     expect(s.got[0].params.truncated).toBe(true);
   });
 
+  test('a stream without a projectId reads the project list every projectsMs, not every tick', async () => {
+    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 5, projectsMs: 150 });
+    let lists = 0;
+    const realList = store.list.bind(store);
+    store.list = () => { lists++; return realList(); };
+    const s = run(hub, { name: 'worker.done' });
+    await until(() => s.got.length >= 1);
+    await new Promise(r => setTimeout(r, 100));
+    expect(lists).toBe(1);
+    // A project created later is picked up once the list is refreshed, with all its events.
+    store.create({ name: 'Late' });
+    log.append('late', 'worker.done', { label: 'x', kind: 'done' });
+    await until(() => s.got.some(n => n.method === 'notifications/events/event'));
+    await s.stop();
+    expect(s.got.find(n => n.method === 'notifications/events/event').params.eventId).toBe('late:1');
+    expect(lists).toBeLessThan(10);
+  });
+
   test('heartbeats carry the cursor, which moves past events of other types', async () => {
     const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 10 });
     const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
