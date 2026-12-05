@@ -30,7 +30,7 @@ export const MIN_WORKER_ROWS = 12;
 /** The orchestrator's pane must stay at least this big beside or above its workers. */
 const MIN_ORCHESTRATOR_COLUMNS = 80;
 const MIN_ORCHESTRATOR_ROWS = 20;
-/** Panes per window, as iTerm stays usable. */
+/** Worker panes per window, as iTerm stays usable. "side" and "bottom" add the orchestrator's pane to these. */
 export const MAX_WORKERS_PER_WINDOW = 12;
 const MAX_STRIPS = 4;
 const MAX_PER_STRIP = 4;

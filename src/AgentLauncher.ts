@@ -13,11 +13,16 @@ import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } fr
 export interface LaunchAgentOptions {
   sessionId: string;
   workingDirectory: string;
-  /** Starting context for the agent. Written to a brief file and passed as the initial prompt. */
+  /**
+   * Starting context for the agent. Written to a brief file. opencode and other
+   * commands get it as their initial prompt; Claude Code is told to read the
+   * file once its input box is ready.
+   */
   prompt?: string;
   /**
    * An existing file to use as the brief instead of `prompt`, e.g. one brief
-   * shared by several agents. Used as is; not copied.
+   * shared by several agents. Used as is, unless it has {{placeholders}}: then
+   * a copy filled in for this pane is written and used instead.
    */
   promptFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
@@ -158,10 +163,6 @@ function expandHome(path: string): string {
   return path;
 }
 
-/**
- * Starts an agent (Claude Code by default) in an existing iTerm session, with
- * an optional starting brief, and optionally registers it in a project.
- */
 /**
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
@@ -505,6 +506,10 @@ export default class AgentLauncher {
     return { sessionId: options.sessionId, label: entry.label, projectId: project.id, phase, briefPath, ...(retiredStatus ? { retiredStatus } : {}), message };
   }
 
+  /**
+   * Starts an agent (Claude Code by default) in an existing iTerm session, with
+   * an optional starting brief, and optionally registers it in a project.
+   */
   async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');

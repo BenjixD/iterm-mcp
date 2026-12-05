@@ -59,7 +59,7 @@ function normalize(text: string): string {
  * Does the end of `message` still show in the pane's input box?
  *
  * The input box is taken to start at the last line that begins with a prompt
- * marker (">" or "❯"), and to run until a border line or the end of the
+ * marker (">", "❯" or "›"), and to run until a border line or the end of the
  * screen. That excludes the echo of an already-submitted message, which sits
  * above the input box. Without a prompt line, the last two non-empty lines are
  * checked. A heuristic for flagging panes to look at, not a guarantee.
@@ -167,7 +167,7 @@ export interface WaitResult {
   interrupted?: boolean;
   /** Which agent CLI the pane shows, if recognised. */
   ui?: AgentUi;
-  /** For agent panes: working, idle, done, blocked, needs-input or approval. */
+  /** For agent panes: see PaneState (working, idle, done, blocked, needs-input, approval, starting, model-unavailable or unsent). */
   state?: PaneState;
   /** The agent's last STATUS line, if it wrote one. */
   status?: PaneStatus;

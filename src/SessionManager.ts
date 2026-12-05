@@ -35,8 +35,9 @@ export interface CreateSessionResult {
   sessions: GridSession[];
   /**
    * With location "current": which pane was split. "own" is the pane this
-   * server runs in; "focused" means that pane wasn't known or couldn't be
-   * found, and the focused pane was split instead.
+   * server runs in; "requested" is the pane named by sessionId; "focused"
+   * means the pane wasn't known or couldn't be found, and the focused pane
+   * was split instead.
    */
   splitTarget?: 'own' | 'requested' | 'focused';
   /** Why the server's own pane couldn't be used, when splitTarget is "focused". */
@@ -144,8 +145,9 @@ export default class SessionManager {
 
   /**
    * Builds the AppleScript that creates the window/tab and its split panes.
-   * Output: first line is the window id, followed by one session id per line
-   * in row-major order.
+   * Output: first line is "<window id>|<note>" (the note is "fallback:..." when
+   * the pane to split wasn't found and the focused one was split; otherwise
+   * empty), followed by one session id per line in row-major order.
    */
   buildCreateScript(
     location: SessionLocation,
