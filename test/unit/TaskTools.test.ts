@@ -159,13 +159,13 @@ describe('contextId and extensions', () => {
     expect(store.get('team', r.taskId).contextId).toBe('mine');
   });
 
-  test('a project without a contextId leaves the store default (a new UUID)', async () => {
+  test('a project saved without a contextId gets one on load, and its tasks share it', async () => {
     setContextId('team', undefined);
     const [a] = await call('task_send', { to: 'api', message: 'x' });
     const [b] = await call('task_send', { to: 'api', message: 'y' });
     const ids = [a, b].map(r => store.get('team', r.taskId).contextId);
     expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
-    expect(ids[0]).not.toBe(ids[1]);
+    expect(ids[1]).toBe(ids[0]);
   });
 
   test('every message the tools write lists the team extension', async () => {
