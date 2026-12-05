@@ -176,6 +176,14 @@ export function claudeReadyForInput(screen: string): boolean {
   return !detectApprovalPrompt(screen) && CLAUDE_UI_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
 }
 
+/**
+ * Lines read from the bottom of a pane while a new agent starts: enough for
+ * opencode's screen, or for Claude's input box and the dialogs above it, not
+ * the whole scrollback.
+ */
+const START_TAIL_LINES = 200;
+const READY_TAIL_LINES = 100;
+
 /** Message typed into a new agent to hand it its brief. */
 export function briefMessage(briefPath: string): string {
   return `Your starting brief is in ${briefPath}. Read it now and follow it.`;
@@ -244,7 +252,7 @@ export default class AgentLauncher {
       await sleep(pollMs);
       let screen: string;
       try {
-        screen = await this.io.readContents(sessionId);
+        screen = await this.io.readContents(sessionId, START_TAIL_LINES);
       } catch {
         return { submitted: false, note: 'The pane could not be read.' };
       }
@@ -280,7 +288,7 @@ export default class AgentLauncher {
       await sleep(pollMs);
       let screen: string;
       try {
-        screen = await this.io.readContents(sessionId);
+        screen = await this.io.readContents(sessionId, READY_TAIL_LINES);
       } catch {
         return false; // pane gone
       }

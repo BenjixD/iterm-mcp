@@ -205,7 +205,7 @@ describe('AgentLauncher', () => {
     const unavailable = readFileSync(new URL('../fixtures/opencode-model-unavailable.txt', import.meta.url), 'utf8');
     const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
     const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
-    const typed = (screen) => jest.fn(async (script) => script.includes('return contents') ? screen : '');
+    const typed = (screen) => jest.fn(async (script) => /return (my tailText\()?contents/.test(script) ? screen : '');
     const launcher = (screen) => new AgentLauncher(store, typed(screen), fast, { createSession: async () => {}, listModels: async () => [] });
 
     const bad = await launcher(unavailable).launchMany([{ sessionId: 'U1', workingDirectory: home, command: 'opencode', prompt: 'go', label: 'u1' }]);
@@ -229,7 +229,7 @@ describe('AgentLauncher', () => {
     const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
     let screen = unavailable;
     const scripts = [];
-    const runner = jest.fn(async (script) => { scripts.push(script); return script.includes('return contents') ? screen : ''; });
+    const runner = jest.fn(async (script) => { scripts.push(script); return /return (my tailText\()?contents/.test(script) ? screen : ''; });
     let running = true;
     const deleted = [];
     const deps = {
@@ -247,7 +247,7 @@ describe('AgentLauncher', () => {
       scripts.push(script);
       if (script.includes('ASCII character 3)')) { if (++ctrlC === 2) { running = false; screen = '$ '; } return ''; }
       if (script.includes('opencode --session')) screen = done;
-      return script.includes('return contents') ? screen : '';
+      return /return (my tailText\()?contents/.test(script) ? screen : '';
     });
     const again = await launcher.relaunch({ sessionId: 'R1', model: 'openrouter/anthropic/claude-opus-5.5', command: 'opencode' });
     expect(ctrlC).toBe(2);
@@ -675,7 +675,7 @@ describe('AgentLauncher brief delivery', () => {
     const typed: string[] = [];
     let reads = 0;
     const runner = async (script: string) => {
-      if (script.includes('return contents')) {
+      if (/return (my tailText\()?contents/.test(script)) {
         reads++;
         if (reads < 3) return 'Do you trust the files in this folder?\n❯ 1. Yes, proceed\n  2. No';
         return '│ > │\n  ? for shortcuts';
