@@ -191,3 +191,180 @@ describe('wait output with few lines', () => {
     expect(compactOutput(raw, 'STATUS: needs-input — waiting').split('\n').slice(-6).join('\n')).toBe('⏺ [q3] no');
   });
 });
+
+import { readFileSync } from 'node:fs';
+import { cropOpencode, opencodeInputBox, opencodeSidebarColumn, opencodeUnavailableModel } from '../../src/PaneState.js';
+
+const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}`, import.meta.url), 'utf8');
+
+describe('real opencode captures', () => {
+  test('model unavailable, brief left in the input box', () => {
+    const screen = fixture('opencode-model-unavailable.txt');
+    expect(opencodeUnavailableModel(screen)).toBe('anthropic/claude-opus-5-5');
+    expect(opencodeInputBox(screen).text).toEqual(['Reply with exactly: hello there. Then STATUS: done — said hi']);
+    const r = readPane(screen, false);
+    expect(r.state).toBe('model-unavailable');
+    expect(r.reason).toMatch(/anthropic\/claude-opus-5-5 as unavailable.*brief is still sitting unsent.*relaunch_agent/);
+    expect(r.content).toEqual([]);
+  });
+
+  test('the "Model unavailable" toast alone is enough', () => {
+    const toast = [
+      '                  ┃  Model unavailable                                    x  ┃',
+      '                  ┃  anthropic/claude-opus-5-5 is not available in this      ┃',
+      '                  ┃  session\'s location                                      ┃',
+    ].join('\n');
+    expect(opencodeUnavailableModel(toast)).toBe('anthropic/claude-opus-5-5');
+  });
+
+  test('a finished worker: no tab bar or timing chrome, state done', () => {
+    const r = readPane(fixture('opencode-done-narrow.txt'), false);
+    expect(r.state).toBe('done');
+    expect(r.content.join('\n')).not.toMatch(/New session|Greeting exchange|Switched agent|tok\/s/);
+    expect(r.content.map(l => l.trim()).filter(Boolean)).toEqual([
+      '┃  Reply with exactly: hello there. Then STATUS: done — said hi', 'hello there', 'STATUS: done — said hi',
+    ]);
+  });
+
+  test('the sidebar column is cropped even when the gap to it is narrow', () => {
+    const screen = fixture('opencode-sidebar-busy.txt');
+    expect(opencodeSidebarColumn(screen.split('\n'))).toBe(82);
+    const cropped = cropOpencode(screen).join('\n');
+    expect(cropped).not.toMatch(/Context|tokens|Connected|spent|SIG-\s*$|Number guessing/m);
+    expect(cropped).toContain('Read the friction log in full');
+    expect(readPane(screen, false).state).toBe('working');
+  });
+});
+
+describe('unsent and starting', () => {
+  const box = (input: string[], body: string[] = []) => [
+    ...body,
+    '',
+    '  ┃',
+    ...input.map(l => `  ┃  ${l}`),
+    '  ┃',
+    '  ┃  Build · Claude Sonnet 5.5 Anthropic',
+    '  ╹' + '▀'.repeat(80),
+    '  …/repo  shift+tab agents  ctrl+p commands',
+  ].join('\n');
+
+  test('an opencode brief that never submitted', () => {
+    const r = readPane(box(['Do the thing.']), false);
+    expect(r).toMatchObject({ state: 'unsent' });
+    expect(r.reason).toMatch(/brief is sitting unsent/);
+  });
+  test('text left in the box after a reply', () => {
+    const r = readPane(box(['half typed'], ['     Earlier answer.']), false);
+    expect(r.state).toBe('unsent');
+    expect(r.reason).toMatch(/typed by the user/);
+  });
+  test('a fresh agent with no reply yet is starting, not idle', () => {
+    expect(readPane(box([]), false).state).toBe('starting');
+    expect(readPane(claude(['❯ Your starting brief is in /b.md. Read it now and follow it.']), false).state).toBe('starting');
+    expect(readPane(box([], ['     Hi, on it.']), false).state).toBe('idle');
+  });
+
+  test('wait holds a starting pane for startingMs, and reports the reason', async () => {
+    const runner = jest.fn(async () => box([]));
+    const started = Date.now();
+    const [r] = await new SessionIO(runner).wait({ sessionIds: ['A'], idleMs: 10, settleMs: 20, startingMs: 200, pollMs: 10, timeoutMs: 2_000 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+    expect(r).toMatchObject({ settled: true, state: 'starting' });
+    expect(r.reason).toMatch(/No reply/);
+  });
+});
+
+describe('returnOn status', () => {
+  test('a pause between steps does not end the wait; a STATUS line does', async () => {
+    let n = 0;
+    let screenA = claude(['⏺ step 1']);
+    const runner = jest.fn(async (script) => {
+      if (idIn(script) === 'B') return claude([`⏺ thinking ${n++}`], true);
+      return screenA;
+    });
+    const io = new SessionIO(runner);
+    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands']); }, 60);
+    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands', '⏺ STATUS: done — finished']); }, 250);
+    const started = Date.now();
+    const [a, b] = await io.wait({ sessionIds: ['A', 'B'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 5_000, timeoutMs: 3_000 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(240);
+    expect(a).toMatchObject({ settled: true, state: 'done' });
+    expect(b).toMatchObject({ interrupted: true, state: 'working' });
+  });
+
+  test('an agent stopped for stoppedMs without a STATUS line counts', async () => {
+    const io = new SessionIO(async () => claude(['⏺ I stopped without a status line']));
+    const [a] = await io.wait({ sessionIds: ['A'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 150, timeoutMs: 3_000 });
+    expect(a).toMatchObject({ settled: true, state: 'idle' });
+    expect(a.waitedMs).toBeGreaterThanOrEqual(140);
+  });
+});
+
+import { isReflowed, joinWrapped, reflowWidth } from '../../src/PaneState.js';
+
+describe('reflowed opencode panes', () => {
+  test('rows that iTerm joined are split back at the old width', () => {
+    const screen = fixture('opencode-reflowed-done.txt');
+    expect(reflowWidth(screen.split('\n'))).toBe(78);
+    expect(isReflowed(screen)).toBe(true);
+    expect(isReflowed(fixture('opencode-done-narrow.txt'))).toBe(false);
+    expect(isReflowed(fixture('opencode-sidebar-busy.txt'))).toBe(false);
+  });
+  test('a finished worker on a reflowed pane is done, not unsent, with its whole STATUS line', () => {
+    const r = readPane(fixture('opencode-reflowed-done.txt'), false);
+    expect(r.state).toBe('done');
+    expect(r.confidence).toBeUndefined();
+    expect(r.status.line).toBe('STATUS: done — plan written to plans/SIG-117635.md and feedback appended; the Pod Security level needs an owner decision before the chart phase.');
+    expect(opencodeInputBox(fixture('opencode-reflowed-done.txt')).text).toEqual([]);
+  });
+  test('gutter-only rows in the input box are not unsent text', () => {
+    const screen = ['     hi', '', '  ┃', '  ┃      ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
+    expect(opencodeInputBox(screen).text).toEqual([]);
+    expect(readPane(screen, false).state).toBe('idle');
+  });
+  test('unsent and starting are always low confidence', () => {
+    const box = ['', '  ┃', '  ┃  the brief', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
+    expect(readPane(box, false)).toMatchObject({ state: 'unsent', confidence: 'low' });
+  });
+});
+
+describe('wrapped STATUS lines', () => {
+  test('rows of a wrapped STATUS line are joined', () => {
+    const r = readPane(fixture('opencode-wrapped-status.txt'), false);
+    expect(r.status.line).toBe('STATUS: done — reordered stack is #13439 (aws staging) → #13430 (gcp staging) → #13435 (aws production), all drafts, with CI running; #13437 is dead and replaced by #13439.');
+    expect(lastStatus(['⏺ STATUS: blocked — needs the', '  staging token', '', '✻ Worked for 3s']).line).toBe('STATUS: blocked — needs the staging token');
+  });
+  test('a URL broken mid-token is joined without a space', () => {
+    expect(joinWrapped(['STATUS: done — PR https://github.com/sigmacomputing/mono-', 'node/pull/51494'])).toBe('STATUS: done — PR https://github.com/sigmacomputing/mono-node/pull/51494');
+    expect(joinWrapped(['PR https://github.com/org/repo/pull', '/12 merged'])).toBe('PR https://github.com/org/repo/pull/12 merged');
+    expect(joinWrapped(['see https://x.com/a', 'and then'])).toBe('see https://x.com/a and then');
+  });
+  test('the next paragraph or a bullet is not part of it', () => {
+    expect(lastStatus(['     STATUS: done — ok', '', '     Next steps']).line).toBe('STATUS: done — ok');
+    expect(lastStatus(['     STATUS: done — ok', '     - a bullet']).line).toBe('STATUS: done — ok');
+  });
+});
+
+describe('approval waits are capped', () => {
+  test('with waitThroughApprovals, a prompt unanswered for maxApprovalWaitMs ends the wait', async () => {
+    const prompt = ['⏺ Bash(git push)', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
+    const io = new SessionIO(async () => prompt);
+    const started = Date.now();
+    const [r] = await io.wait({ sessionIds: ['A'], waitThroughApprovals: true, maxApprovalWaitMs: 150, pollMs: 10, timeoutMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(r).toMatchObject({ needsApproval: true, state: 'approval' });
+    expect(r.approvalPendingMs).toBeGreaterThanOrEqual(150);
+  });
+});
+
+import { withoutRetiredStatus } from '../../src/PaneState.js';
+
+describe('withoutRetiredStatus', () => {
+  test('a STATUS line from the previous task is dropped and the worker reads as idle', () => {
+    const r = withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — plan is final']), false), 'STATUS: done — plan is final');
+    expect(r.status).toBeUndefined();
+    expect(r.state).toBe('idle');
+    expect(r.reason).toMatch(/previous task/);
+    expect(withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — new']), false), 'STATUS: done — old').state).toBe('done');
+  });
+});

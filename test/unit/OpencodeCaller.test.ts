@@ -158,3 +158,20 @@ describe('withCaller', () => {
     expect(withCaller({ pane: 'A' }, () => senderMarkFor('B', store))?.sender).toBe('alpha');
   });
 });
+
+import { checkOpencodeTab } from '../../src/OpencodeCaller.js';
+
+describe('checkOpencodeTab', () => {
+  const deps = (title, active = []) => ({ sessionTitle: async () => title, active: async () => new Set(active) });
+  test('a pane showing its own session is fine', async () => {
+    expect(await checkOpencodeTab('OC | Sandbox proxy JWT plan (opencode)', 'ses_1', deps('Sandbox proxy JWT plan'))).toBeUndefined();
+  });
+  test('a pane showing a stale tab is flagged, with whether the real session is working', async () => {
+    expect(await checkOpencodeTab('OC | New session (opencode)', 'ses_1', deps('Sandbox proxy JWT plan', ['ses_1'])))
+      .toEqual({ showing: 'New session', launched: 'Sandbox proxy JWT plan', running: true });
+  });
+  test('cannot tell: not an opencode pane name, or no title', async () => {
+    expect(await checkOpencodeTab('Chat (-zsh)', 'ses_1', deps('x'))).toBeUndefined();
+    expect(await checkOpencodeTab('OC | New session (opencode)', 'ses_1', deps(undefined))).toBeUndefined();
+  });
+});

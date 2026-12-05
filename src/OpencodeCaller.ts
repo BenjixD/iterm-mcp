@@ -195,11 +195,84 @@ export async function createOpencodeSession(agentSessionId: string, directory: s
   }
 }
 
+/**
+ * The models opencode will use in a directory ("provider/model" per line), as
+ * `opencode models` lists them there, after that directory's config and
+ * policies are applied.
+ */
+export async function listOpencodeModels(directory: string): Promise<string[]> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['models'], { cwd: directory, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
+  return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
+}
+
+export interface OpencodeSessionInfo {
+  model?: OpencodeModelRef;
+  directory?: string;
+}
+
+export async function getOpencodeSession(agentSessionId: string): Promise<OpencodeSessionInfo> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
+  const data = JSON.parse(stdout)?.data ?? {};
+  return { model: data.model, directory: data.location?.directory };
+}
+
+/** Switches a live opencode session to another model; its next turn uses it. */
+export async function switchOpencodeModel(agentSessionId: string, model: OpencodeModelRef): Promise<void> {
+  await execFilePromise(opencodeExecutable(), ['api', 'post', `/api/session/${agentSessionId}/model`, '--data', JSON.stringify({ model })], { timeout: 15_000 });
+}
+
+/** Ids of the opencode sessions that are running a turn right now. */
+export async function activeOpencodeSessions(): Promise<Set<string>> {
+  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', '/api/session/active'], { timeout: 10_000 });
+  return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
+}
+
+export interface TabCheck {
+  /** The title of the session the pane shows, from its name. */
+  showing: string;
+  /** The title of the session the agent was launched on. */
+  launched: string;
+  /** Whether the launched session is running a turn. */
+  running?: boolean;
+}
+
+/**
+ * Does an opencode pane show a different session (tab) than the one its agent
+ * was launched on? opencode names the pane after the session it shows ("OC |
+ * <title>"). Returns the mismatch, or undefined if it matches or can't tell.
+ */
+export async function checkOpencodeTab(
+  paneName: string,
+  agentSessionId: string,
+  deps: { sessionTitle: (id: string) => Promise<string | undefined>; active: () => Promise<Set<string>> } = { sessionTitle: opencodeSessionTitle, active: activeOpencodeSessions },
+): Promise<TabCheck | undefined> {
+  const showing = titleFromPaneName(paneName);
+  if (showing === undefined) return undefined;
+  const launched = await deps.sessionTitle(agentSessionId).catch(() => undefined);
+  if (!launched || titlesMatch(showing, launched)) return undefined;
+  const running = await deps.active().then(ids => ids.has(agentSessionId)).catch(() => undefined);
+  return { showing, launched, ...(running !== undefined ? { running } : {}) };
+}
+
+/** Deletes an opencode session, e.g. one a worker was started on that never got going. */
+export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
+  await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
+}
+
 export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
   const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);
   const title = parsed?.data?.title ?? parsed?.title;
   return typeof title === 'string' && title.trim() ? title.trim() : undefined;
+}
+
+/** Is Claude Code or opencode running in this iTerm pane? Undefined if it can't tell. */
+export async function paneRunsAgent(sessionId: string): Promise<boolean | undefined> {
+  const pane = (await new SessionManager().listSessions()).find(p => p.sessionId === sessionId);
+  const name = pane ? basename(pane.tty) : '';
+  if (!name) return undefined;
+  const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'args='], { timeout: 5_000 });
+  return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));
 }
 
 export async function ttyRunsOpencode(tty: string): Promise<boolean> {

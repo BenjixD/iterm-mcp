@@ -1,0 +1,25 @@
+   Number gue   TanStack R   Kubernetes ⠋ iTerm-mcp  • Greeting exchange      + 
+                                                                                
+     Switched agent to Build                                                    
+                                                                                
+  ┃                                                                             
+  ┃  Reply with exactly: hello there. Then STATUS: done — said hi               
+  ┃                                                                             
+                                                                                
+     hello there                                                                
+                                                                                
+     STATUS: done — said hi                                                     
+                                                                                
+     Build · Claude Sonnet 5.5 · 526ms · 363.6 tok/s                            
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+  ┃                                                                             
+  ┃                                                                             
+  ┃                                                                             
+  ┃  Build · Claude Sonnet 5.5 Anthropic                                        
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
+  …/iterm-mcp:iterm-mcp-imp…/mcp-improver  17.9K (2%) · $0.04  ctrl+p commands  
+                                                                                

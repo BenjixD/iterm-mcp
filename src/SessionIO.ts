@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { callerAgentSessionId, conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
-import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput } from './PaneState.js';
+import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput, withoutRetiredStatus } from './PaneState.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -121,6 +121,14 @@ export interface WaitOptions {
    */
   waitThroughApprovals?: boolean;
   /**
+   * With waitThroughApprovals: a prompt still unanswered after this long ends
+   * the wait anyway (needsApproval, approvalPendingMs), so the user can be
+   * reminded instead of the caller waiting silently. Default 180000.
+   */
+  maxApprovalWaitMs?: number;
+  /** Per pane: a STATUS line from the worker's previous task, which doesn't count (see retask_agent). */
+  retiredStatus?: Map<string, string>;
+  /**
    * "all" (default): return once every pane has settled. "any": return as
    * soon as one pane settles with something new or needs approval; the rest
    * come back with `interrupted: true` and their current state. Panes that
@@ -133,6 +141,22 @@ export interface WaitOptions {
    * change. Default 1000.
    */
   idleMs?: number;
+  /**
+   * With returnWhen "any": "settled" (default) returns as soon as a pane
+   * settles with anything new. "status" returns only for an agent that needs
+   * attention (a STATUS line, an approval prompt, model-unavailable, unsent)
+   * or that has stopped working for stoppedMs; brief pauses between steps
+   * don't end the wait.
+   */
+  returnOn?: 'settled' | 'status';
+  /** With returnOn "status": how long an agent must be stopped, without a STATUS line, to count. Default 60000. */
+  stoppedMs?: number;
+  /**
+   * An agent pane with no reply on screen yet (state "starting") counts as
+   * settled only after this long, so a worker that is still starting up
+   * isn't reported as idle. Default 15000.
+   */
+  startingMs?: number;
   /**
    * Return only the lines added since the last wait returned this pane to
    * the same caller (default true). Falls back to the last lines if the
@@ -148,6 +172,8 @@ export interface WaitResult {
   needsApproval?: boolean;
   /** The lines of that prompt. */
   approvalPrompt?: string;
+  /** With waitThroughApprovals: how long the prompt had been waiting when maxApprovalWaitMs ended the wait. */
+  approvalPendingMs?: number;
   /** With waitThroughApprovals: an approval prompt appeared and was answered while waiting. */
   approvalAnswered?: boolean;
   /** Watching stopped early because another pane needs attention. */
@@ -158,6 +184,12 @@ export interface WaitResult {
   state?: PaneState;
   /** The agent's last STATUS line, if it wrote one. */
   status?: PaneStatus;
+  /** Why the pane is in its state, for model-unavailable, unsent and starting. */
+  reason?: string;
+  /** "low" when the state is a guess from the screen that may be wrong (see PaneReading). */
+  confidence?: 'low';
+  /** opencode: the pane shows another session (tab) than the one its agent was launched on. */
+  otherTab?: { showing: string; launched: string; running?: boolean };
   /** `output` holds only lines added since this pane was last returned to you. */
   outputIsNew?: boolean;
   /** Nothing was added since this pane was last returned to you. */
@@ -242,6 +274,8 @@ export function settleKey(screen: string): string {
  * moment; until then an idle screen doesn't mean the reply is in.
  */
 const SEND_GRACE_MS = 3_000;
+/** Agent states that end a returnOn "status" wait at once. */
+const ATTENTION_STATES = new Set<PaneState>(['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'unsent']);
 /** Lines returned for a pane that is still working when another pane ends an "any" wait. */
 const PEEK_LINES = 5;
 
@@ -361,12 +395,16 @@ export default class SessionIO {
     const timeoutMs = options.timeoutMs ?? 120_000;
     const settleMs = options.settleMs ?? 3_000;
     const idleMs = options.idleMs ?? 1_000;
+    const startingMs = options.startingMs ?? 15_000;
     const pollMs = options.pollMs ?? 500;
     const outputLines = options.outputLines ?? 40;
     const returnOnApproval = options.returnOnApproval !== false;
     const waitThrough = options.waitThroughApprovals === true;
+    const maxApprovalWaitMs = options.maxApprovalWaitMs ?? 180_000;
     const any = options.returnWhen === 'any';
     const newOnly = options.newOnly !== false;
+    const statusOnly = options.returnOn === 'status';
+    const stoppedMs = options.stoppedMs ?? 60_000;
     const start = this.now();
     let stopAll = false;
     // "any" mode: panes that are quiet with nothing new, and how many panes are still being watched.
@@ -397,6 +435,8 @@ export default class SessionIO {
         ...(reading.ui ? { ui: reading.ui } : {}),
         ...(reading.state ? { state: reading.state } : {}),
         ...(reading.status ? { status: reading.status } : {}),
+        ...(reading.reason ? { reason: reading.reason } : {}),
+        ...(reading.confidence ? { confidence: reading.confidence } : {}),
         // Drop the agent UI's chrome before taking the last lines, so they are content.
         output: compactOutput(lines.join('\n'), reading.status?.line).split('\n').slice(-limit).join('\n'),
         ...(fresh !== undefined ? { outputIsNew: true } : {}),
@@ -421,6 +461,7 @@ export default class SessionIO {
       let latest = '';
       let reading: PaneReading = { content: [] };
       let sawApproval = false;
+      let approvalSince: number | undefined;
       while (true) {
         try {
           latest = await this.readContents(id);
@@ -430,13 +471,23 @@ export default class SessionIO {
         }
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
-        reading = readPane(latest, approval !== null);
+        reading = withoutRetiredStatus(readPane(latest, approval !== null), options.retiredStatus?.get(id));
 
         if (approval && !waitThrough) {
           if (returnOnApproval || any) stopAll = true;
           return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval }, true));
         }
-        if (approval) sawApproval = true;
+        if (approval) {
+          sawApproval = true;
+          approvalSince ??= t;
+          // Don't wait silently on a prompt nobody is answering.
+          if (t - approvalSince >= maxApprovalWaitMs) {
+            if (returnOnApproval || any) stopAll = true;
+            return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval, approvalPendingMs: t - approvalSince }, true));
+          }
+        } else {
+          approvalSince = undefined;
+        }
         if (reading.state === 'working') sawBusy = true;
 
         let settled = false;
@@ -444,30 +495,38 @@ export default class SessionIO {
         if (key !== previous) {
           previous = key;
           stableSince = t;
-        } else if (!approval && t - stableSince >= settleMs) {
-          settled = true; // a pane showing an approval prompt never counts as settled
+        } else if (!approval && reading.state !== 'starting' && t - stableSince >= settleMs) {
+          // A pane showing an approval prompt never counts as settled, and a
+          // starting agent's screen is still while it loads.
+          settled = true;
         }
         if (reading.ui && !approval && reading.state !== 'working') {
           idleSince ??= t;
           const sentAt = lastSentAt.get(id);
           const replyMayNotHaveStarted = sentAt !== undefined && t - sentAt < SEND_GRACE_MS && !sawBusy;
-          if (t - idleSince >= idleMs && !replyMayNotHaveStarted) settled = true;
+          const quietFor = reading.state === 'starting' ? Math.max(idleMs, startingMs) : idleMs;
+          if (t - idleSince >= quietFor && !replyMayNotHaveStarted) settled = true;
         } else if (reading.ui) {
           idleSince = undefined;
         }
 
         if (settled) {
-          const done = result(id, latest, reading, { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) }, true);
-          if (!any) return finish(done);
-          if (!done.unchanged) {
+          const extra = { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) };
+          if (!any) return finish(result(id, latest, reading, extra, true));
+          const peek = result(id, latest, reading, extra, false);
+          // With returnOn "status", an agent that only paused between steps isn't news yet.
+          const worthReturning = !reading.ui || !statusOnly
+            || ATTENTION_STATES.has(reading.state!)
+            || (idleSince !== undefined && t - idleSince >= stoppedMs);
+          if (!peek.unchanged && worthReturning) {
             stopAll = true;
-            return finish(done);
+            return finish(result(id, latest, reading, extra, true));
           }
           // Quiet with nothing new: keep watching, unless everything is quiet.
-          quiet.add(id);
+          if (peek.unchanged) quiet.add(id); else quiet.delete(id);
           if (stopAll || quiet.size >= active) {
             stopAll = true;
-            return finish(done);
+            return finish(result(id, latest, reading, extra, true));
           }
         } else {
           quiet.delete(id);

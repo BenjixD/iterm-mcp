@@ -1,0 +1,110 @@
+// @ts-nocheck
+/**
+ * End to end over stdio against the built server: a modern (2026-07-28)
+ * client discovers the events extension, subscribes with events/stream, a
+ * fake worker pane writes a STATUS line and the event arrives. Then the
+ * server is restarted, the worker writes again while it is down, and a new
+ * subscription from the last cursor gets the missed event and nothing twice.
+ */
+import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
+import { execSync, spawn } from 'node:child_process';
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import ProjectStore from '../../src/ProjectStore.js';
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const V = '2026-07-28';
+const meta = {
+  'io.modelcontextprotocol/protocolVersion': V,
+  'io.modelcontextprotocol/clientCapabilities': { extensions: { 'io.modelcontextprotocol/events': {} } },
+  'io.modelcontextprotocol/clientInfo': { name: 'e2e', version: '1' },
+};
+
+const screen = (body: string[]) => [
+  ...body.map(l => `     ${l}`), '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(80), '  …/repo  ctrl+p commands',
+].join('\n');
+
+let home, screens;
+
+function startServer() {
+  const child = spawn(process.execPath, [join(repo, 'build', 'index.js')], {
+    env: { ...process.env, ITERM_MCP_HOME: home, ITERM_MCP_TEST_SCREENS: screens, ITERM_MCP_EVENT_POLL_MS: '100', ITERM_MCP_EVENT_TAIL_MS: '50', ITERM_MCP_NO_INSTRUCTIONS: '1', ITERM_SESSION_ID: '' },
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+  const messages = [];
+  let buf = '';
+  child.stdout.on('data', d => {
+    buf += d;
+    let i;
+    while ((i = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, i); buf = buf.slice(i + 1);
+      try { messages.push(JSON.parse(line)); } catch { /* not JSON */ }
+    }
+  });
+  let nextId = 1;
+  const send = (method, params, id = nextId++) => { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } }) + '\n'); return id; };
+  const waitFor = async (pred, ms = 8_000) => {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      const hit = messages.find(pred);
+      if (hit) return hit;
+      await new Promise(r => setTimeout(r, 20));
+    }
+    throw new Error(`timed out; got ${JSON.stringify(messages).slice(0, 2000)}`);
+  };
+  const request = async (method, params) => { const id = send(method, params); return waitFor(m => m.id === id); };
+  const stop = () => new Promise(resolve => { child.on('exit', resolve); child.kill('SIGKILL'); });
+  return { messages, send, request, waitFor, stop };
+}
+
+beforeAll(() => {
+  execSync('npx tsc -p .', { cwd: repo, stdio: 'pipe' });
+  home = mkdtempSync(join(tmpdir(), 'iterm-mcp-e2e-'));
+  screens = join(home, 'screens');
+  mkdirSync(screens);
+  const store = new ProjectStore(home);
+  store.create({ name: 'Team' });
+  store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  writeFileSync(join(screens, 'W1'), screen(['Working on it.']));
+}, 120_000);
+afterAll(() => rmSync(home, { recursive: true, force: true }));
+
+describe('events end to end', () => {
+  test('STATUS reaches a subscriber, and a restarted server replays from the cursor', async () => {
+    let server = startServer();
+    const discover = await server.request('server/discover', {});
+    expect(discover.result.capabilities.extensions).toHaveProperty(['io.modelcontextprotocol/events']);
+    const list = await server.request('events/list', {});
+    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'worker.done', 'worker.status']);
+
+    const sub = server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
+    await server.waitFor(m => m.method === 'notifications/events/active' && m.params._meta['io.modelcontextprotocol/subscriptionId'] === sub);
+
+    writeFileSync(join(screens, 'W1'), screen(['Working on it.', 'STATUS: done — first']));
+    const first = await server.waitFor(m => m.method === 'notifications/events/event');
+    expect(first.params).toMatchObject({ name: 'worker.done', eventId: 'team:2', data: { label: 'api', status: 'STATUS: done — first', confidence: 'confirmed' } });
+    expect(typeof first.params.cursor).toBe('string');
+    await server.stop();
+
+    // While no server runs, the worker finishes again.
+    writeFileSync(join(screens, 'W1'), screen(['STATUS: done — first', 'more work', 'STATUS: done — second']));
+
+    server = startServer();
+    await server.request('server/discover', {});
+    // The monitor only runs while someone is subscribed, so this subscription
+    // (from the cursor) also brings it back; the change is caught on its first rounds.
+    server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: first.params.cursor, maxAgeMs: 3_600_000 });
+    const active = await server.waitFor(m => m.method === 'notifications/events/active');
+    expect(active.params.truncated).toBe(false);
+    const second = await server.waitFor(m => m.method === 'notifications/events/event');
+    expect(second.params).toMatchObject({ eventId: 'team:4', data: { status: 'STATUS: done — second' } });
+    await new Promise(r => setTimeout(r, 400));
+    expect(server.messages.filter(m => m.method === 'notifications/events/event')).toHaveLength(1);
+
+    // Cancelling ends the stream.
+    server.send('notifications/cancelled', { requestId: 2 });
+    await server.stop();
+  }, 60_000);
+});

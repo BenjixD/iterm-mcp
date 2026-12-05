@@ -121,7 +121,10 @@ Adjust if they push back.
    - `projectId`: the project id
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
-     `--permission-mode plan`
+     `--permission-mode plan`. Workers that will run setup commands (installs,
+     builds, cleanups in their own worktree) stop at a permission prompt for
+     each one, and only the user can answer those; for such work, suggest a
+     permission mode to the user up front rather than discovering it later.
    - `model`: leave it out. Workers run Claude Sonnet 5.5 by default; set it
      only if the user asked for a different model (e.g. `claude-opus-5-5`).
 
@@ -132,7 +135,12 @@ Adjust if they push back.
    with that filled in. `{{projectName}}`, `{{projectId}}`,
    `{{workingDirectory}}` and `{{sessionId}}` work the same way.
    They start concurrently. Labels must be unique within the project. If some
-   entries fail, fix those and send just them again.
+   entries fail, fix those and send just them again. An entry with
+   `launched: true` is different: the agent is running and registered but
+   can't work (`state` `model-unavailable` or `unsent`, reason in `error`).
+   Don't launch it again; `relaunch_agent` with its `sessionId` (and, for
+   `model-unavailable`, a `model` the error or `opencode models` in that
+   directory lists).
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
 
 ## 5. Write each brief
@@ -174,10 +182,8 @@ returns early if any worker stops at an approval prompt (`needsApproval`):
 a permission request, or "Do you trust the files in this folder?".
 
 If one does, don't answer it and don't ask whether to continue. Tell the user
-in one line per pane which pane (row, column, label) and what it asks, then
-call `wait_for_sessions` again on all workers with
-`waitThroughApprovals: true` and `timeoutSeconds: 600`. That keeps watching
-until they've answered and the workers settle. Claude Code remembers a trusted
+in one line per pane which pane (row, column, label) and what it asks. Don't
+block waiting for the answer: the watching set up in step 7 reports it. Claude Code remembers a trusted
 folder, so the trust prompt only appears the first time workers start in a
 given directory. opencode has no trust prompt; its permission requests show
 "Permission required" with "Allow once / Always allow / Reject".
@@ -191,10 +197,13 @@ Give the user:
 - A table of pane position (row, column), label, repo, task, and session id.
 - Deferred items and which worker they wait on.
 
-Then, unless the user said they'll drive alone, keep watching: follow
-"Watching a project" in `iterm-project-status` until every worker is done,
-needs the user, or the watch time runs out. Don't stop after the hand-over to
-ask whether to keep going.
+Then, unless the user said they'll drive alone, set up watching as
+"Watching a project" in `iterm-project-status` says. In opencode that means
+event automations (`worker.attention`, `worker.done`) plus a 10-minute
+safety-net timer, and then ending your turn, so you stay free for the user
+and are woken only when a worker needs you. Never sit in a watch loop: no
+tool call should wait more than about 60 seconds. Don't stop after the
+hand-over to ask whether to keep going.
 
 Before reading worker panes, see "Reading agent panes" in
 `iterm-project-status` (scrolled panes, and grey suggestions that look like

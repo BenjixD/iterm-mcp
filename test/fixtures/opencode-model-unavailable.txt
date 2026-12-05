@@ -1,0 +1,25 @@
+   New sessio   New sessio ⠋ Sandbox pr ⠋ SIG-117635   New session            + 
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+                                                                                
+  ┃                                                                             
+  ┃  Reply with exactly: hello there. Then STATUS: done — said hi               
+  ┃                                                                             
+  ┃  Build · claude-opus-5-5 (unavailable) anthropic                            
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀  
+  …/mono-go:fe…/app-orchestrator-grpc-proxy  shift+tab agents  ctrl+p commands  
+                                                                                

@@ -1,21 +1,18 @@
 #!/usr/bin/env node
 
-import { Server } from "@modelcontextprotocol/sdk/server/index.js";
-import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import {
-  CallToolRequest,
-  CallToolRequestSchema,
-  ListToolsRequestSchema,
-} from "@modelcontextprotocol/sdk/types.js";
+import { Server, type CallToolRequest, type CallToolResult, type ListToolsResult } from "@modelcontextprotocol/server";
+import { serveStdio } from "@modelcontextprotocol/server/stdio";
+import { EventHub, registerEvents } from "./Events.js";
 import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { MAX_WORKERS_PER_WINDOW, WorkerLayout } from "./Layout.js";
 import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, paneFromItermSessionId, withCaller } from "./ItermScript.js";
-import { checkClaimedPane, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
+import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import ModelSwitcher from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
@@ -58,6 +55,38 @@ async function describeProject(project: Project, outputLines = 0) {
 }
 
 /**
+ * Flags opencode panes that show another session (tab) than the one their
+ * agent was launched on, e.g. a stale tab from a failed launch: their screen
+ * state is of the wrong session. Uses opencode's own view of the launched
+ * session where it can.
+ */
+/** Per pane, the STATUS line from a worker's previous task (retask_agent), which no longer counts. */
+function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const p of store.list()) for (const s of p.sessions) if (s.retiredStatus) map.set(s.sessionId, s.retiredStatus);
+  return map;
+}
+
+async function markOtherTabs(results: WaitResult[], paneNames?: Map<string, string>): Promise<void> {
+  const store = new ProjectStore();
+  const launchedOn = new Map<string, string>();
+  for (const a of store.agents()) launchedOn.set(a.sessionId, a.agentSessionId);
+  for (const p of store.list()) for (const s of p.sessions) if (s.agentSessionId) launchedOn.set(s.sessionId, s.agentSessionId);
+  const candidates = results.filter(r => r.ui === "opencode" && launchedOn.has(r.sessionId) && !r.error);
+  if (candidates.length === 0) return;
+  const names = paneNames ?? new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
+  await Promise.all(candidates.map(async r => {
+    const name = names.get(r.sessionId);
+    if (!name) return;
+    const tab = await checkOpencodeTab(name, launchedOn.get(r.sessionId)!).catch(() => undefined);
+    if (!tab) return;
+    r.otherTab = tab;
+    if (tab.running) r.state = "working";
+    r.reason = `This pane shows another opencode session ("${tab.showing}"), not the one its agent was launched on ("${tab.launched}")${tab.running ? ", which is still working" : ""}, so the state and output here are of the wrong session. Ask the user to switch that pane back to the "${tab.launched}" tab.`;
+  }));
+}
+
+/**
  * A wait result as text: one summary line, then one compact JSON line per
  * pane (no indentation, empty output left out), panes with news first.
  */
@@ -70,14 +99,17 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
     const label = labels?.get(r.sessionId);
     const output = r.output && !r.unchanged ? compactOutput(r.output, r.status?.line) : "";
     return JSON.stringify({
-      ...(label ? { label } : {}),
+      ...(label && label !== r.sessionId ? { label } : {}),
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
       ...(r.status ? { status: r.status.line } : {}),
+      ...(r.reason && (!r.unchanged || r.otherTab) ? { reason: r.reason } : {}),
+      ...(r.confidence ? { confidence: r.confidence } : {}),
       ...(r.settled ? {} : { settled: false }),
       ...(r.unchanged ? { unchanged: true } : {}),
       ...(r.interrupted ? { interrupted: true } : {}),
       ...(r.needsApproval ? { needsApproval: true, approvalPrompt: r.approvalPrompt } : {}),
+      ...(r.approvalPendingMs ? { approvalPendingMinutes: Math.round(r.approvalPendingMs / 6_000) / 10 } : {}),
       ...(r.approvalAnswered ? { approvalAnswered: true } : {}),
       ...(r.looksScrolled ? { looksScrolled: true } : {}),
       ...(r.error ? { error: r.error } : {}),
@@ -95,7 +127,14 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
 
   const approvals = results.filter(r => r.needsApproval).map(r => labels?.get(r.sessionId) ?? r.sessionId);
   if (approvals.length) {
-    summary += ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
+    const stale = results.filter(r => r.approvalPendingMs).map(r => labels?.get(r.sessionId) ?? r.sessionId);
+    summary += stale.length
+      ? ` Still waiting on a permission or trust prompt after ${Math.round(Math.max(...results.map(r => r.approvalPendingMs ?? 0)) / 60_000)} minutes: ${stale.join(", ")}. Remind the user which pane and what it asks; don't answer it yourself.`
+      : ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
+  }
+  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
+  if (stuck.length) {
+    summary += ` Not able to work until you act: ${stuck.join(", ")}; see each one's reason.`;
   }
   const scrolled = results.filter(r => r.looksScrolled).map(r => r.sessionId);
   if (scrolled.length) {
@@ -113,7 +152,7 @@ const launchAgentProperties = {
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
-            model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' (opencode assumes the anthropic provider) or 'provider/model' for opencode. 'default' leaves it to the agent CLI." },
+            model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' or, for opencode, 'provider/model'. For opencode it is checked against the models allowed in workingDirectory first: a bare name is taken as anthropic's, and if that provider isn't allowed but the same model is available through another (e.g. openrouter), that one is used. 'default' leaves it to the agent CLI." },
             command: { type: "string", description: "Agent command. Leave it out to start the same agent CLI you are running in (claude or opencode). Defaults to $ITERM_MCP_AGENT_COMMAND if set." }
 };
 
@@ -185,33 +224,14 @@ const toLaunchOptions = (a: any) => ({
   command: optionalString(a?.command),
 });
 
-const text = (value: string) => ({ content: [{ type: "text", text: value }] });
+const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
 const sessionIdProperty = {
   type: "string",
   description: "Optional iTerm session id (from create_session or list_sessions). Defaults to the active session of the frontmost window."
 };
 
-const server = new Server(
-  {
-    name: "iterm-mcp",
-    version: "0.1.0",
-  },
-  {
-    capabilities: {
-      tools: {},
-    },
-  }
-);
-
-// SDK 0.6.0 predates server instructions, so add them to its initialize result.
-if (!process.env.ITERM_MCP_NO_INSTRUCTIONS) {
-  const internals = server as unknown as { _oninitialize: (request: unknown) => Promise<Record<string, unknown>> };
-  const initialize = internals._oninitialize.bind(server);
-  internals._oninitialize = async (request: unknown) => ({ ...(await initialize(request)), instructions: SERVER_INSTRUCTIONS });
-}
-
-server.setRequestHandler(ListToolsRequestSchema, async () => {
+const listTools = async (): Promise<ListToolsResult> => {
   return {
     tools: [
       {
@@ -332,7 +352,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, idle, done, blocked, needs-input, approval), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, starting, idle, done, blocked, needs-input, approval, unsent, model-unavailable; the last three, and starting, come with a reason), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -342,24 +362,30 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." },
             returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
+            maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long, so you can remind the user (default 180)." },
             returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
-            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." }
+            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." },
+            returnOn: { type: "string", enum: ["settled", "status"], description: "With returnWhen \"any\": \"settled\" (default) returns when a pane pauses with anything new; \"status\" only when an agent wrote a STATUS line, needs approval, can't work, or has stopped for 60 seconds." }
           },
           required: ["sessionIds"]
         }
       },
       {
         name: "watch_project",
-        description: "Watches every live agent in a project and returns as soon as one of them has news: it finished, wrote a STATUS line, went idle, or is waiting on a permission or trust prompt. Agents still working come back with state working and a few lines. Agents that are quiet with nothing new since the last call don't end the wait. Call it in a loop to watch a team; it replaces tracking session ids for wait_for_sessions yourself.",
+        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and worker.done events (see tools.opencode.list_mcp_events) and end your turn.",
         inputSchema: {
           type: "object",
           properties: {
             projectId: { type: "string", description: "The project to watch." },
-            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 300)." },
+            projectIds: { type: "array", items: { type: "string" }, description: "Several projects to watch at once, instead of projectId." },
+            sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
+            timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 60). Keep it short; use event automations for longer watching." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
-            waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." }
-          },
-          required: ["projectId"]
+            returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
+            stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
+            waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." },
+            maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long (default 180)." }
+          }
         }
       },
       {
@@ -491,6 +517,53 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
         }
       },
       {
+        name: "relaunch_agent",
+        description: "Restarts the agent in a pane, keeping its label, role, brief, working directory and project entry: quits the running agent (Ctrl-C until it has exited), then starts it again with the same brief, optionally on another model or with other flags. Use it for a worker whose model is unavailable, whose brief never went in, or that should start over. An opencode session that never got a reply is deleted so it doesn't linger as a tab. The new agent starts from its brief; it does not keep the old conversation. Returns the same result as launch_agent.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The pane the agent runs in." },
+            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." },
+            model: launchAgentProperties.model,
+            extraArgs: launchAgentProperties.extraArgs,
+            command: launchAgentProperties.command,
+            workingDirectory: { type: "string", description: "Only for a pane not registered in a project (or to change it)." },
+            promptFile: { type: "string", description: "Only for a pane not registered in a project, or to start it on a different brief." },
+            label: { type: "string", description: "Only to change the label." },
+            role: { type: "string", description: "Only to change the role." }
+          },
+          required: ["sessionId"]
+        }
+      },
+      {
+        name: "retask_agent",
+        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types \"New task: read <brief>\" into the worker (marked as from you). Update the project context first with set_project_context if the rules change for everyone.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The worker's pane." },
+            prompt: { type: "string", description: "The new brief. May use {{label}}, {{role}}, {{teamFile}} and the other launch_agent placeholders." },
+            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the new brief." },
+            role: { type: "string", description: "A new one-line role for the team file, if it changes." },
+            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." }
+          },
+          required: ["sessionId"]
+        }
+      },
+      {
+        name: "set_agent_model",
+        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-status\" waits for the worker's next STATUS line (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
+        inputSchema: {
+          type: "object",
+          properties: {
+            sessionId: { type: "string", description: "The worker's pane." },
+            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'." },
+            when: { type: "string", enum: ["now", "after-status"], description: "\"now\" (default), or \"after-status\": once the worker next writes a STATUS line." }
+          },
+          required: ["sessionId", "model"]
+        }
+      },
+      {
         name: "launch_agent",
         description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
         inputSchema: {
@@ -503,9 +576,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       }
     ]
   };
-});
+};
 
-async function handleToolCall(request: CallToolRequest) {
+async function handleToolCall(request: CallToolRequest): Promise<CallToolResult> {
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
@@ -664,28 +737,49 @@ async function handleToolCall(request: CallToolRequest) {
         outputLines: clamp(args.outputLines, 40, 1, 200),
         returnOnApproval: args.returnOnApproval !== false,
         waitThroughApprovals: args.waitThroughApprovals === true,
+        maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
+        returnOn: args.returnOn === "status" ? "status" : "settled",
+        retiredStatus: retiredStatusMap(),
       });
+      await markOtherTabs(results);
       return text(formatWaitResults(results, "wait_for_sessions"));
     }
     case "watch_project": {
       const args = request.params.arguments ?? {};
       const clamp = (v: unknown, def: number, min: number, max: number) =>
         Math.max(min, Math.min(max, Number(v) || def));
-      const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
+      const store = new ProjectStore();
+      const ids = [
+        ...(optionalString(args.projectId) ? [String(args.projectId)] : []),
+        ...(Array.isArray(args.projectIds) ? args.projectIds.map(String) : []),
+      ];
+      const extra = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v)).filter((v: string | undefined): v is string => Boolean(v)) : [];
+      if (ids.length === 0 && extra.length === 0) throw new Error("Pass projectId, projectIds or sessionIds");
+      const projects = [...new Set(ids)].map(id => store.requireProject(id));
       const live = new Set((await new SessionManager().listSessions()).map(s => s.sessionId));
       const self = ownSessionId();
-      const agents = project.sessions.filter(s => s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self);
-      if (agents.length === 0) return text(`Project ${project.id} has no live agent panes to watch.`);
+      const labels = new Map<string, string>();
+      for (const p of projects) {
+        for (const s of p.sessions) {
+          if (s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self) labels.set(s.sessionId, projects.length > 1 ? `${p.id}/${s.label}` : s.label);
+        }
+      }
+      for (const id of extra) if (!labels.has(id) && id !== self) labels.set(id, id);
+      if (labels.size === 0) return text(`No live agent panes to watch in ${projects.map(p => p.id).join(", ") || "the given sessions"}.`);
       const results = await new SessionIO().wait({
-        sessionIds: agents.map(s => s.sessionId),
-        timeoutMs: clamp(args.timeoutSeconds, 300, 1, 600) * 1000,
+        sessionIds: [...labels.keys()],
+        timeoutMs: clamp(args.timeoutSeconds, 60, 1, 600) * 1000,
         outputLines: clamp(args.outputLines, 30, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
+        maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
+        returnOn: args.returnOn === "settled" ? "settled" : "status",
+        retiredStatus: retiredStatusMap(store),
+        stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
       });
-      const labels = new Map(agents.map(s => [s.sessionId, s.label]));
+      await markOtherTabs(results);
       return text(formatWaitResults(results, "watch_project", labels));
     }
     case "create_sessions": {
@@ -703,7 +797,11 @@ async function handleToolCall(request: CallToolRequest) {
       const brief = results.map(r => r.ok
         ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
         : r);
-      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}. Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
+      const stuck = results.filter(r => !r.ok && r.launched).length;
+      const stuckNote = stuck
+        ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
+        : "";
+      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}.${stuckNote} Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
     }
     case "close_sessions": {
       const args = request.params.arguments ?? {};
@@ -804,11 +902,56 @@ async function handleToolCall(request: CallToolRequest) {
       store.delete(project.id);
       return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
     }
+    case "relaunch_agent": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const result = await new AgentLauncher().relaunch({
+        sessionId,
+        projectId: optionalString(args.projectId),
+        model: optionalString(args.model),
+        extraArgs: optionalString(args.extraArgs),
+        command: optionalString(args.command),
+        workingDirectory: optionalString(args.workingDirectory),
+        promptFile: optionalString(args.promptFile),
+        label: optionalString(args.label),
+        role: optionalString(args.role),
+      });
+      const head = `${result.quitPrevious ? "Quit the old agent and restarted" : "Started"} "${result.label}" in session ${sessionId}.${result.removedAgentSessionId ? ` Deleted its old opencode session ${result.removedAgentSessionId}, which never got a reply.` : ""}`;
+      const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
+      if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
+      return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
+    }
+    case "retask_agent": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const store = new ProjectStore();
+      const r = await new AgentLauncher(store).retask({ sessionId, projectId: optionalString(args.projectId), prompt: optionalString(args.prompt), promptFile: optionalString(args.promptFile), role: optionalString(args.role) });
+      const [sent] = await new SessionIO().send([{ sessionId, text: markMessage(r.message, senderMarkFor(sessionId, store)) }]);
+      const delivery = !sent.ok
+        ? `\nCould not type the message into the worker (${sent.error}); send it yourself: ${r.message}`
+        : sent.possiblyUnsent ? "\nWarning: the message may be sitting unsent in its input box; read the pane." : "";
+      return text(`Retasked "${r.label}" (phase ${r.phase}). Brief: ${r.briefPath}.${r.retiredStatus ? ` Its previous STATUS line no longer counts: "${r.retiredStatus}".` : ""}${delivery}`);
+    }
+    case "set_agent_model": {
+      const args = request.params.arguments ?? {};
+      const sessionId = normalizeSessionId(args.sessionId);
+      if (!sessionId) throw new Error("sessionId is required");
+      const when = optionalString(args.when);
+      if (when !== undefined && when !== "now" && when !== "after-status") throw new Error('when must be "now" or "after-status"');
+      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-status" | undefined });
+      const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
+      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} after its next STATUS line.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
+    }
     case "launch_agent": {
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const result = await new AgentLauncher().launch(toLaunchOptions(args));
+      if (result.problem) {
+        return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
+      }
       return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
     }
     default:
@@ -859,7 +1002,7 @@ async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => P
   return withCaller({ pane, agentSessionId, source }, fn);
 }
 
-server.setRequestHandler(CallToolRequestSchema, async (request) => {
+const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   const started = Date.now();
   if (process.env.ITERM_MCP_DRY_RUN) {
     const result = text(`Dry run: ${request.params.name} was not executed. Stop here and say which tool you would have used and why.`);
@@ -874,14 +1017,27 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     traceToolCall(request.params.name, request.params.arguments, started, undefined, error);
     throw error;
   }
-});
+};
 
-async function main() {
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+/**
+ * One server per connection. serveStdio picks the protocol era from the
+ * client's opening: Claude Code opens with initialize (2025 era), opencode
+ * with server/discover (2026-07-28), which it needs for MCP events.
+ */
+const eventHub = new EventHub();
+
+function createServer(): Server {
+  const server = new Server(
+    { name: "iterm-mcp", version: "0.1.0" },
+    {
+      capabilities: { tools: {} },
+      ...(process.env.ITERM_MCP_NO_INSTRUCTIONS ? {} : { instructions: SERVER_INSTRUCTIONS }),
+    }
+  );
+  server.setRequestHandler("tools/list", listTools);
+  server.setRequestHandler("tools/call", callTool);
+  registerEvents(server, eventHub);
+  return server;
 }
 
-main().catch((error) => {
-  console.error("Server error:", error);
-  process.exit(1);
-});
+serveStdio(createServer, { onerror: (error) => console.error("iterm-mcp:", error.message) });
