@@ -1,7 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { a2aEnabled } from './TaskStore.js';
+import { AgentCard, messageText } from './A2ATypes.js';
+import { buildAgentCards, buildContextMessage, writeTeamArtifacts } from './AgentCard.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -12,6 +15,15 @@ import { a2aEnabled } from './TaskStore.js';
  */
 
 export type SessionKind = 'agent' | 'shell';
+
+/** A skill a member advertises in its Agent Card (A2A AgentSkill). Missing id and tags are filled in when the card is built. */
+export interface ProjectSkill {
+  id?: string;
+  name: string;
+  description: string;
+  tags?: string[];
+  examples?: string[];
+}
 
 export interface ProjectSession {
   sessionId: string;
@@ -24,6 +36,8 @@ export interface ProjectSession {
   notes?: string;
   /** The agent's own session id, for opencode workers (passed as --session). */
   agentSessionId?: string;
+  /** What the member can do, set at launch; shown in its Agent Card and the roster. */
+  skills?: ProjectSkill[];
   /** Which task this is, counting from 1; raised by retask_agent. */
   phase?: number;
   /** The STATUS line from its previous task, which no longer counts (set by retask_agent). */
@@ -133,6 +147,7 @@ export default class ProjectStore {
         context: input.context || undefined,
         orchestratorSessionId: input.orchestratorSessionId || undefined,
         orchestratorAgentSessionId: input.orchestratorAgentSessionId || undefined,
+        contextId: randomUUID(),
         createdAt: new Date().toISOString(),
         sessions: [],
       };
@@ -240,9 +255,10 @@ export default class ProjectStore {
 
   private read(): StoreFile {
     if (!existsSync(this.file)) return { version: 1, projects: [] };
+    let data: StoreFile;
     try {
       const parsed = JSON.parse(readFileSync(this.file, 'utf8'));
-      return {
+      data = {
         version: 1,
         projects: Array.isArray(parsed.projects) ? parsed.projects : [],
         ...(Array.isArray(parsed.agents) ? { agents: parsed.agents } : {}),
@@ -250,26 +266,47 @@ export default class ProjectStore {
     } catch (error) {
       throw new Error(`Could not read ${this.file}: ${(error as Error).message}`);
     }
+    // Projects saved before contextId existed get one, kept from then on.
+    const missing = data.projects.filter(p => !p.contextId);
+    if (missing.length) {
+      for (const project of missing) project.contextId = randomUUID();
+      try {
+        this.persist(data);
+      } catch {
+        // Read-only registry: the ids are made again on the next load.
+      }
+    }
+    return data;
   }
 
   private mutate<T>(fn: (data: StoreFile) => T): T {
     const data = this.read();
     const result = fn(data);
+    this.persist(data);
+    return result;
+  }
+
+  /** Saves the registry, then rewrites every project's team file, context.json and Agent Cards to match. */
+  private persist(data: StoreFile): void {
     mkdirSync(this.home, { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
     renameSync(tmp, this.file);
-    // Keep every project's team file in step with the registry.
+    // Keep every project's team file and its A2A form in step with the registry.
     for (const project of data.projects) {
       try {
         const dir = join(this.home, 'projects', project.id);
         mkdirSync(dir, { recursive: true });
+        writeTeamArtifacts(dir, project);
+      } catch {
+        // The cards are derived data; a failed write is not fatal.
+      }
+      try {
         writeFileSync(this.teamFilePath(project.id), renderTeamFile(project, this.teamFilePath(project.id)));
       } catch {
         // The registry is the source of truth; a failed team-file write is not fatal.
       }
     }
-    return result;
   }
 }
 
@@ -285,11 +322,16 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
  * between members are marked.
  */
 export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled()): string {
-  const rows = [
-    `| orchestrator | Plans the work, assigns tasks, answers questions and coordinates the team | — | ${cell(project.orchestratorSessionId)} |`,
-    ...project.sessions.map(s =>
-      `| ${cell(s.label)} | ${cell(s.role ?? s.notes)} | ${cell(s.workingDirectory)} | ${cell(s.sessionId)} |`),
-  ];
+  const cards = buildAgentCards(project);
+  const context = messageText(buildContextMessage(project));
+  const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
+  const rows = cards.map(({ card }, i) => {
+    const session = project.sessions[i - 1];
+    return i === 0
+      ? `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`
+      : `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
+  });
+  const teamDir = dirname(path);
   const outcomeTo = project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line';
   const peerRules = a2a
     ? [
@@ -348,13 +390,20 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '',
     '## Context',
     '',
-    project.context?.trim() || '_The orchestrator has not written any shared context yet._',
+    context || '_The orchestrator has not written any shared context yet._',
     '',
     '## Team',
     '',
-    '| Member | Role | Works in | Session |',
-    '| --- | --- | --- | --- |',
+    '| Member | Role | Skills | Works in | Session |',
+    '| --- | --- | --- | --- | --- |',
     ...rows,
+    '',
+    '## A2A',
+    '',
+    'The team is also written as A2A objects, and this file is rendered from them. They are the machine-readable source:',
+    '',
+    `- Shared context (an A2A message): ${join(teamDir, 'context.json')}`,
+    `- Agent Cards, one folder per member: ${join(teamDir, 'agents')}/<label>/agent-card.json`,
     '',
     '## Who is talking to you',
     '',

@@ -450,6 +450,106 @@ describe('team file', () => {
   });
 });
 
+describe('project contextId', () => {
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  test('every new project gets its own UUID, kept across loads', () => {
+    const a = store.create({ name: 'A' });
+    const b = store.create({ name: 'B' });
+    expect(a.contextId).toMatch(UUID);
+    expect(b.contextId).toMatch(UUID);
+    expect(a.contextId).not.toBe(b.contextId);
+    store.addSession(a.id, { sessionId: 'S1', label: 'x' });
+    expect(new ProjectStore(home).get(a.id).contextId).toBe(a.contextId);
+  });
+
+  test('projects saved before it existed get one on load, saved and written out', () => {
+    const old = { id: 'old', name: 'Old', createdAt: '2026-01-01T00:00:00.000Z', sessions: [{ sessionId: 'S1', label: 'p1', kind: 'agent', role: 'Does p1', addedAt: '' }] };
+    const keeper = { id: 'new', name: 'New', contextId: '11111111-1111-4111-8111-111111111111', createdAt: '', sessions: [] };
+    writeFileSync(join(home, 'projects.json'), JSON.stringify({ version: 1, projects: [old, keeper] }));
+
+    const first = new ProjectStore(home).get('old');
+    expect(first.contextId).toMatch(UUID);
+    expect(new ProjectStore(home).get('old').contextId).toBe(first.contextId);
+    expect(JSON.parse(readFileSync(join(home, 'projects.json'), 'utf8')).projects[0].contextId).toBe(first.contextId);
+    expect(new ProjectStore(home).get('new').contextId).toBe('11111111-1111-4111-8111-111111111111');
+
+    const context = JSON.parse(readFileSync(join(home, 'projects', 'old', 'context.json'), 'utf8'));
+    expect(context.contextId).toBe(first.contextId);
+    expect(existsSync(join(home, 'projects', 'old', 'agents', 'p1', 'agent-card.json'))).toBe(true);
+    expect(readFileSync(join(home, 'projects', 'old', 'TEAM.md'), 'utf8')).toContain('## A2A');
+  });
+});
+
+describe('team file in A2A form', () => {
+  const dirOf = (id) => join(home, 'projects', id);
+
+  test('the roster has a Skills column with skill names', () => {
+    const project = store.create({ name: 'Billing', orchestratorSessionId: 'ORCH-1' });
+    store.addSession(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent', role: 'Owns the API', workingDirectory: '/r/api',
+      skills: [{ name: 'API design', description: 'd' }, { name: 'Tests', description: 'd' }] });
+    store.addSession(project.id, { sessionId: 'W-2', label: 'docs', kind: 'agent', role: 'Writes docs', workingDirectory: '/r/docs' });
+    const team = readFileSync(store.teamFilePath(project.id), 'utf8');
+    expect(team).toContain('| Member | Role | Skills | Works in | Session |\n| --- | --- | --- | --- | --- |');
+    expect(team).toContain('| orchestrator | Plans the work, assigns tasks, answers questions and coordinates the team | orchestrator | — | ORCH-1 |');
+    expect(team).toContain('| api | Owns the API | API design, Tests | /r/api | W-1 |');
+    expect(team).toContain('| docs | Writes docs | docs | /r/docs | W-2 |');
+  });
+
+  test('an A2A section points at context.json and the cards as the machine-readable source', () => {
+    const project = store.create({ name: 'Billing' });
+    const team = readFileSync(store.teamFilePath(project.id), 'utf8');
+    const section = team.slice(team.indexOf('## A2A'), team.indexOf('## Who is talking to you'));
+    expect(section).toContain(join(dirOf(project.id), 'context.json'));
+    expect(section).toContain(join(dirOf(project.id), 'agents') + '/<label>/agent-card.json');
+    expect(section).toMatch(/machine-readable source/);
+  });
+
+  test('the context section is the context message text', () => {
+    const project = store.create({ name: 'Billing', context: '  Use the v2 schema.  ' });
+    const team = readFileSync(store.teamFilePath(project.id), 'utf8');
+    expect(team).toContain('## Context\n\nUse the v2 schema.\n\n## Team');
+    store.setContext(project.id, '');
+    expect(readFileSync(store.teamFilePath(project.id), 'utf8')).toContain('_The orchestrator has not written any shared context yet._');
+  });
+
+  const fixture = (name) => readFileSync(new URL(`../fixtures/${name}.md`, import.meta.url), 'utf8');
+  const rules = (text) => text.slice(text.indexOf('## Who is talking to you'));
+  const withOrch = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'ORCH-1' } as any;
+  const noOrch = { id: 'p', name: 'P', createdAt: '', sessions: [] } as any;
+
+  test('the rules are word for word what they were, with and without A2A', () => {
+    expect(rules(renderTeamFile(withOrch, '/t/TEAM.md', false))).toBe(fixture('team-rules-requests'));
+    expect(rules(renderTeamFile(noOrch, '/t/TEAM.md', false))).toBe(fixture('team-rules-requests-no-orchestrator'));
+    expect(rules(renderTeamFile(withOrch, '/t/TEAM.md', true))).toBe(fixture('team-rules-tasks'));
+    expect(rules(renderTeamFile(noOrch, '/t/TEAM.md', true))).toBe(fixture('team-rules-tasks-no-orchestrator'));
+  });
+
+  test('the file on disk has the same rules', () => {
+    const project = store.create({ name: 'P', orchestratorSessionId: 'ORCH-1' });
+    const saved = process.env.ITERM_MCP_A2A;
+    try {
+      delete process.env.ITERM_MCP_A2A;
+      store.setContext(project.id, 'x');
+      expect(rules(readFileSync(store.teamFilePath(project.id), 'utf8'))).toBe(fixture('team-rules-requests'));
+      process.env.ITERM_MCP_A2A = '1';
+      store.setContext(project.id, 'y');
+      expect(rules(readFileSync(store.teamFilePath(project.id), 'utf8'))).toBe(fixture('team-rules-tasks'));
+    } finally {
+      if (saved === undefined) delete process.env.ITERM_MCP_A2A; else process.env.ITERM_MCP_A2A = saved;
+    }
+  });
+
+  test('cards go with their member', () => {
+    const project = store.create({ name: 'P' });
+    store.addSession(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent' });
+    expect(existsSync(join(dirOf('p'), 'agents', 'api', 'agent-card.json'))).toBe(true);
+    store.removeSession(project.id, 'W-1');
+    expect(existsSync(join(dirOf('p'), 'agents', 'api'))).toBe(false);
+    expect(readFileSync(store.teamFilePath('p'), 'utf8')).not.toContain('| api |');
+  });
+});
+
 describe('sender marks', () => {
   let project;
   beforeEach(() => {

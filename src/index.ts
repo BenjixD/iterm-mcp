@@ -12,6 +12,7 @@ import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, p
 import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import { parseSkills } from "./AgentCard.js";
 import ModelSwitcher from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
@@ -144,6 +145,22 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
   return `${summary}\n${lines.join("\n")}`;
 }
 
+const skillsProperty = {
+  type: "array",
+  description: "What this agent can do, for its A2A Agent Card and the team file's roster. Without skills the card has one skill made from the label and role.",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Skill id. Defaults to a slug of the name." },
+      name: { type: "string", description: "Short skill name, shown in the roster." },
+      description: { type: "string", description: "What the skill does." },
+      tags: { type: "array", items: { type: "string" }, description: "Keywords. Defaults to [projectId, \"worker\"]." },
+      examples: { type: "array", items: { type: "string" }, description: "Example requests." }
+    },
+    required: ["name", "description"]
+  }
+};
+
 const launchAgentProperties = {
             sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
             workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
@@ -151,6 +168,7 @@ const launchAgentProperties = {
             promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief. Use it to give several agents the same brief. If it contains {{label}} or the other placeholders, each agent gets its own filled-in copy (so a shared brief can tell each agent who it is); otherwise the file is used as is." },
             label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
+            skills: skillsProperty,
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
             model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' or, for opencode, 'provider/model'. For opencode it is checked against the models allowed in workingDirectory first: a bare name is taken as anthropic's, and if that provider isn't allowed but the same model is available through another (e.g. openrouter), that one is used. 'default' leaves it to the agent CLI." },
@@ -219,6 +237,7 @@ const toLaunchOptions = (a: any) => ({
   promptFile: optionalString(a?.promptFile),
   label: optionalString(a?.label),
   role: optionalString(a?.role),
+  skills: parseSkills(a?.skills),
   projectId: optionalString(a?.projectId),
   extraArgs: optionalString(a?.extraArgs),
   model: optionalString(a?.model),
@@ -636,7 +655,8 @@ const listTools = async (): Promise<ListToolsResult> => {
             workingDirectory: { type: "string", description: "Only for a pane not registered in a project (or to change it)." },
             promptFile: { type: "string", description: "Only for a pane not registered in a project, or to start it on a different brief." },
             label: { type: "string", description: "Only to change the label." },
-            role: { type: "string", description: "Only to change the role." }
+            role: { type: "string", description: "Only to change the role." },
+            skills: { ...skillsProperty, description: "Only to change the skills (see launch_agent)." }
           },
           required: ["sessionId"]
         }
@@ -1027,6 +1047,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         promptFile: optionalString(args.promptFile),
         label: optionalString(args.label),
         role: optionalString(args.role),
+        skills: parseSkills(args.skills),
       });
       const head = `${result.quitPrevious ? "Quit the old agent and restarted" : "Started"} "${result.label}" in session ${sessionId}.${result.removedAgentSessionId ? ` Deleted its old opencode session ${result.removedAgentSessionId}, which never got a reply.` : ""}`;
       const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
