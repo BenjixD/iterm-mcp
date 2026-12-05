@@ -1,4 +1,7 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import AgentLauncher from '../../src/AgentLauncher.js';
 import ProjectStore from '../../src/ProjectStore.js';
 
@@ -179,5 +182,24 @@ describe('pane reads while an agent starts', () => {
     await launcher.checkOpencodeStart('PANE-1');
     expect(scripts.length).toBeGreaterThan(0);
     expect(scripts.every(s => s.includes('return my tailText(contents, 200)'))).toBe(true);
+  });
+});
+
+describe('launchMany with opencode', () => {
+  test('agents in the same directory share one `opencode models` run', async () => {
+    const dirA = mkdtempSync(join(tmpdir(), 'iterm-mcp-a-'));
+    const dirB = mkdtempSync(join(tmpdir(), 'iterm-mcp-b-'));
+    const listModels = jest.fn(async (_dir: string) => ['anthropic/claude-sonnet-5-5']);
+    const home = mkdtempSync(join(tmpdir(), 'iterm-mcp-home-'));
+    try {
+      const launcher = new AgentLauncher(new ProjectStore(home), async () => '', { timeoutMs: 20, pollMs: 5 }, { listModels, createSession: async () => {} });
+      const results = await launcher.launchMany(
+        [dirA, dirA, dirA, dirB].map((workingDirectory, i) => ({ sessionId: `S${i}`, workingDirectory, command: 'opencode', label: `w${i}`, model: 'anthropic/claude-sonnet-5-5' })),
+      );
+      expect(results.every(r => r.ok)).toBe(true);
+      expect(listModels.mock.calls.map(c => c[0]).sort()).toEqual([dirA, dirB].sort());
+    } finally {
+      for (const d of [dirA, dirB, home]) rmSync(d, { recursive: true, force: true });
+    }
   });
 });

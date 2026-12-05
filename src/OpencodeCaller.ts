@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
-import { OpencodeModelRef, processAncestors } from './AgentKind.js';
+import { OpencodeModelRef, ProcessEntry, processAncestors } from './AgentKind.js';
+import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from './ItermScript.js';
 import ProjectStore from './ProjectStore.js';
 import SessionManager from './SessionManager.js';
 
@@ -172,15 +173,22 @@ export async function checkClaimedPane(agentSessionId: string, pane: string, dep
   return undefined;
 }
 
-/** The opencode CLI that started this server, so `api` reaches the same service. */
-function opencodeExecutable(): string {
+let executable: string | undefined;
+
+/**
+ * The opencode CLI that started this server, so `api` reaches the same
+ * service. Looked up once: listing the processes blocks for about 120 ms, and
+ * the parent process does not change while the server runs.
+ */
+export function opencodeExecutable(ancestors: () => ProcessEntry[] = processAncestors): string {
+  if (executable !== undefined) return executable;
   try {
-    const own = processAncestors().find(p => /^opencode(-cli)?$/.test(basename(p.comm)));
-    if (own) return own.comm;
+    const own = ancestors().find(p => /^opencode(-cli)?$/.test(basename(p.comm)));
+    executable = own?.comm ?? 'opencode';
   } catch {
-    // fall back to PATH
+    return 'opencode'; // PATH; not remembered, so a failed listing is tried again
   }
-  return 'opencode';
+  return executable;
 }
 
 /**
@@ -270,9 +278,15 @@ async function opencodeSessionTitle(agentSessionId: string): Promise<string | un
 }
 
 /** Is Claude Code or opencode running in this iTerm pane? Undefined if it can't tell. */
-export async function paneRunsAgent(sessionId: string): Promise<boolean | undefined> {
-  const pane = (await new SessionManager().listSessions()).find(p => p.sessionId === sessionId);
-  const name = pane ? basename(pane.tty) : '';
+export async function paneRunsAgent(sessionId: string, run: RunAppleScript = defaultRunner): Promise<boolean | undefined> {
+  let tty: string;
+  try {
+    tty = (await retryTransient(() => run(withSession(validateSessionId(sessionId), 'return tty')))).trim();
+  } catch (error) {
+    if (/iTerm session not found/.test(String((error as Error)?.message))) return undefined;
+    throw error;
+  }
+  const name = basename(tty);
   if (!name) return undefined;
   const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'args='], { timeout: 5_000 });
   return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));

@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import ProjectStore from '../../src/ProjectStore.js';
 import { ownSessionId, withCaller } from '../../src/ItermScript.js';
 import { senderMarkFor } from '../../src/Sender.js';
 import {
-  CallerDeps, PaneInfo, checkClaimedPane, clearCallerCache, newOpencodeSessionId, opencodeSessionIdOf, resolveOpencodeCaller, titleFromPaneName,
+  CallerDeps, PaneInfo, checkClaimedPane, clearCallerCache, newOpencodeSessionId, opencodeExecutable, opencodeSessionIdOf, paneRunsAgent, resolveOpencodeCaller, titleFromPaneName,
 } from '../../src/OpencodeCaller.js';
 
 let home: string;
@@ -173,5 +173,37 @@ describe('checkOpencodeTab', () => {
   test('cannot tell: not an opencode pane name, or no title', async () => {
     expect(await checkOpencodeTab('Chat (-zsh)', 'ses_1', deps('x'))).toBeUndefined();
     expect(await checkOpencodeTab('OC | New session (opencode)', 'ses_1', deps(undefined))).toBeUndefined();
+  });
+});
+
+describe('opencodeExecutable', () => {
+  test('looks at the process tree once and remembers the answer', () => {
+    const ancestors = jest.fn(() => [
+      { pid: 20, ppid: 10, comm: '/usr/bin/node', args: 'node server.js' },
+      { pid: 10, ppid: 1, comm: '/opt/bin/opencode', args: 'opencode' },
+    ]);
+    expect(opencodeExecutable(ancestors)).toBe('/opt/bin/opencode');
+    expect(opencodeExecutable(ancestors)).toBe('/opt/bin/opencode');
+    expect(opencodeExecutable(() => { throw new Error('ps failed'); })).toBe('/opt/bin/opencode');
+    expect(ancestors).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('paneRunsAgent', () => {
+  test('reads the one pane\'s tty, not the whole pane list', async () => {
+    const run = jest.fn(async () => '\n');
+    expect(await paneRunsAgent('PANE-1', run)).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(1);
+    const script = run.mock.calls[0][0] as string;
+    expect(script).toContain('return tty');
+    expect(script).toContain('is "PANE-1" then');
+    expect(script).not.toContain('"ROW"');
+  });
+
+  test('a pane that is gone is "can\'t tell", other failures are raised', async () => {
+    const gone = jest.fn(async () => { throw new Error('execution error: iTerm session not found: PANE-1 (-2700)'); });
+    expect(await paneRunsAgent('PANE-1', gone)).toBeUndefined();
+    expect(gone).toHaveBeenCalledTimes(1);
+    await expect(paneRunsAgent('PANE-1', async () => { throw new Error('iTerm is not running'); })).rejects.toThrow('not running');
   });
 });

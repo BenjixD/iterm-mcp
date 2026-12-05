@@ -351,6 +351,13 @@ export default class AgentLauncher {
       labelCount.set(labelKey(o), (labelCount.get(labelKey(o)) ?? 0) + 1);
     }
 
+    // Agents in the same directory share one `opencode models` run.
+    const modelsByDirectory = new Map<string, Promise<string[]>>();
+    const listModels = (directory: string) => {
+      if (!modelsByDirectory.has(directory)) modelsByDirectory.set(directory, this.opencode.listModels(directory));
+      return modelsByDirectory.get(directory)!;
+    };
+
     return Promise.all(list.map(async o => {
       const label = this.labelFor(o);
       if ((sessionCount.get(o.sessionId) ?? 0) > 1) {
@@ -360,7 +367,7 @@ export default class AgentLauncher {
         return { ok: false as const, sessionId: o.sessionId, label, error: `The label "${label}" appears more than once in this batch for the same project` };
       }
       try {
-        const result = await this.launch(o);
+        const result = await this.launch(o, listModels);
         // Started, but it can't work: not a success.
         if (result.problem) return { ok: false as const, sessionId: o.sessionId, label: result.label, state: result.problem.state, launched: true as const, error: result.problem.reason };
         return { ok: true as const, result };
@@ -498,7 +505,7 @@ export default class AgentLauncher {
     return { sessionId: options.sessionId, label: entry.label, projectId: project.id, phase, briefPath, ...(retiredStatus ? { retiredStatus } : {}), message };
   }
 
-  async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
+  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
     if (options.sessionId === ownSessionId()) {
@@ -575,7 +582,7 @@ export default class AgentLauncher {
       // Fail before starting anything if the model can't be used here.
       let available: string[] = [];
       try {
-        available = await this.opencode.listModels(workingDirectory);
+        available = await listModels(workingDirectory);
       } catch {
         // Can't tell; let opencode decide.
       }
