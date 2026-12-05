@@ -34,6 +34,9 @@ is files in the project folder (see `src/TaskStore.ts` for the layout and
 `src/A2ATypes.ts` for the types):
 
 - no port, no tokens, no new dependency, nothing to keep alive;
+- one A2A `Task` per file in `tasks/<taskId>.json`, replaced atomically; the
+  human-readable team log is `a2a-log.md` and every change also appends a
+  `task.updated` event to the existing `events.jsonl`;
 - tasks survive any agent restarting, including the orchestrator;
 - identity can't be spoofed: the caller's label comes from its pane, never
   from tool arguments;
@@ -53,10 +56,15 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   `status { state, message, timestamp }`, `history: Message[]`,
   `artifacts: Artifact[]`, content in `Part`s (`text` / `url` / `data` /
   `raw`), camelCase, `TASK_STATE_*` / `ROLE_*` enum strings, ISO 8601 UTC
-  timestamps, message and artifact ids as UUIDs, no `kind` fields. Data only
-  iterm-mcp needs (sender and assignee labels, pane id, stalled flags) lives in
-  `metadata["iterm-mcp"]`, which the spec allows. Roles: the sender side writes
-  `ROLE_USER` messages, the assignee `ROLE_AGENT`.
+  timestamps, message and artifact ids as UUIDs, no `kind` fields. Task ids are
+  opaque strings: `T-<n>` (counting up per project) for tasks made here, the
+  remote agent's own id for a mirrored one. A task's `contextId` is the one
+  passed to `task_send`, or a new UUID. Data only iterm-mcp needs (sender and
+  assignee labels, pane id, stalled flags; on a message, who wrote it, or
+  `system` for the server's own notes) lives in `metadata["iterm-mcp"]`, which
+  the spec allows. Roles: the sender side writes `ROLE_USER` messages, the
+  assignee `ROLE_AGENT`. A message that comes with a state change is also the
+  new `status.message`; `status.timestamp` changes only when the state does.
 - **Operations:** each tool is one A2A operation (or the agent side of one),
   with the same rules:
 
@@ -74,7 +82,11 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   assignee for work it won't do.
 - **Errors:** store and tool errors use A2A's names (`TaskNotFoundError`,
   `TaskNotCancelableError`, `UnsupportedOperationError`) in their messages, so
-  the binding can map them to JSON-RPC codes.
+  the binding can map them to JSON-RPC codes. The store itself refuses any
+  change to a terminal task (`completed`, `failed`, `canceled`, `rejected`),
+  except the monitor's stalled flags; the tools report that as
+  `TaskNotCancelableError` for `task_cancel` and `UnsupportedOperationError`
+  for the others.
 
 **Phase 2: A2A binding (next project, after v1):**
 
@@ -114,7 +126,7 @@ results:
 | new task | assignee | `T-7: <summary> (task_get "T-7" for the full task)` |
 | reply | assignee | `T-7 reply: <summary> (task_get "T-7" for the full text)` |
 | cancel | assignee | `T-7 canceled: <reason or "no reason given">. Stop work on it.` |
-| assignee sets input-required / auth-required / completed / failed | sender, **only if the sender is a worker** | `T-7 <state>: <summary>` |
+| assignee sets input-required / auth-required / completed / failed / rejected | sender, **only if the sender is a worker** | `T-7 <state>: <summary>` |
 | pane went quiet on an open task (monitor) | assignee | `[iterm-mcp] You stopped without updating task T-7. Call task_update for it: working, input-required, completed or failed.` |
 
 The orchestrator's pane is **never** typed into: it learns of changes through
@@ -153,8 +165,9 @@ environment forwarded to workers (`FORWARDED_ENV`).
   while it has a task in `submitted` or `working` that was not updated since
   the pane went idle gets one nudge (`stallNudged: true`). If it is still idle
   and the task still not updated 2 minutes after the nudge, the task gets
-  `stalled: true` (in `metadata["iterm-mcp"]`; not an A2A state) and the monitor emits `worker.attention` with the new kind
-  `stalled` (reason: the task id). Any task update clears both flags.
+  `stalled: true` (in `metadata["iterm-mcp"]`; not an A2A state) and the
+  monitor emits `worker.attention` with the new kind `stalled` (reason: the
+  task id). Any task update clears both flags.
 - The `STATUS:` line stays in the team-file rules as a fallback for v1 and the
   existing `worker.status` / `worker.done` events keep working.
 
@@ -175,7 +188,11 @@ environment forwarded to workers (`FORWARDED_ENV`).
 
 ## Team file rules (when A2A is on)
 
-Replaces "Making requests to the orchestrator" in `TEAM.md`:
+Replaces "Making requests to the orchestrator" in `TEAM.md` with a "Tasks"
+section (`renderTeamFile` in `src/ProjectStore.ts`). "Who is talking to you"
+also says that a message carrying a task id (`T-n`) is a task and one without
+is chat, and that peers at a shared interface get a `task_send` instead of a
+typed message. The rules:
 
 - Work arrives as `[from X] T-n: …`. Call `task_get`, then
   `task_update(state: "working")` and do it.
@@ -184,8 +201,11 @@ Replaces "Making requests to the orchestrator" in `TEAM.md`:
 - Finished: `task_update(state: "completed", message: <one sentence>,
   artifacts: [branch, test summary, file paths])`. Can't do it:
   `state: "failed"` with the reason.
-- Need something from the orchestrator or (at a shared interface) a peer:
-  `task_send` to them; don't wait idle for it unless it blocks you.
+- Need something from the orchestrator (blocked, or a change that could
+  affect the whole project: ask first) or, at a shared interface, a peer:
+  `task_send` to them; don't wait idle for it unless it blocks you. Without
+  an orchestrator session, anything but a peer request goes in the `STATUS:`
+  line.
 - A message without `T-n` is chat or the user; answer it in your pane.
 - Still end each turn with the `STATUS:` line (fallback during rollout).
 

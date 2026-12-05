@@ -2,7 +2,7 @@
 name: iterm-project-status
 description: Check on an iTerm project's sessions — which workers are running, done, blocked or waiting on the user — message one or many workers in parallel and collect their replies, or close a worker that has finished (after the user confirms). Use when the user asks how the workers/agents/panes are doing, for a project status or standup, to ask or tell one or more workers something, or when a worker looks finished.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get mcp__iterm-mcp__task_cancel
 ---
 
 # Project status
@@ -198,6 +198,31 @@ When something changes, post one short progress line (e.g. "p1 done, p2
 working, p3 waiting on your approval"). Don't ask whether to continue. When
 every worker is done or waiting on the user, give the status table and offer
 to close the finished workers.
+
+## When A2A is on (task_* tools are listed)
+
+Work is tracked as tasks, so use them instead of the screen where you can.
+If no `task_*` tools are listed, skip this section.
+
+- **Assign:** `task_send` (`to`, `message`) instead of `send_to_sessions`.
+  Keep `send_to_sessions` for free-form chat and the user's own requests.
+- **Watch in Claude Code:** `task_wait` (at most 60 s per call; pass the
+  returned `cursor` to the next one). It returns changed tasks (`state`,
+  `lastMessage`, `artifacts`) and an `attention` entry when a worker is stuck
+  at a prompt. Handle both, then call it again.
+- **Watch in opencode:** set up the automations from "Watching a project", plus
+  one for `task.updated` (`projectId`; `data` has `taskId`, `status.state`,
+  `from`, `to`, `by`, `summary`, `stalled?`) whose prompt names the task and
+  says to handle it as below. `worker.attention` stays: it covers prompts,
+  stalled tasks (`kind: "stalled"`) and crashes.
+- **Handle a task change:** `input-required` or `auth-required`: answer with
+  `task_reply` if the design doc or user settles it, else ask the user.
+  `completed`: note the result and artifacts. `failed` or `rejected`: read the
+  reason, then re-send, reassign or report it. `stalled`: read the pane, then
+  `task_reply` to nudge or report it. `task_get` gives the full task;
+  `task_cancel` stops one.
+- Still read panes for what tasks can't report (approval prompts, crashes),
+  and offer the team-log pane (`iterm-fanout`).
 
 ## Messaging workers
 
