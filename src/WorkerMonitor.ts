@@ -40,7 +40,7 @@ export interface WorkerEventData {
   projectId: string;
   label: string;
   sessionId: string;
-  /** What happened: done, blocked, needs-input (STATUS lines), approval, model-unavailable, stopped. */
+  /** What happened: done, blocked, needs-input (STATUS lines), approval, model-unavailable, stopped, stalled. */
   kind: 'done' | AttentionKind;
   /** The pane's state when it was seen. */
   state: string;

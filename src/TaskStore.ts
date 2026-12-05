@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 import EventLog, { withProjectLock } from './EventLog.js';
 import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
-import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
+import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
 
 /**
  * Tasks between members of a project (the "data plane" in
@@ -34,9 +34,8 @@ import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } fr
  * "Tools"). It does reject changes to a task in a terminal state, except the
  * monitor's stalled flags.
  *
- * CONTRACT: the exported types and the method signatures below are shared by
- * the task-store, task-tools, task-monitor and task-docs workers. Change them
- * only through the orchestrator.
+ * The exported types and the methods below are what TaskTools, WorkerMonitor
+ * and the tests use.
  */
 
 /** Content for a new message: plain text, or A2A parts. */
@@ -199,7 +198,7 @@ export default class TaskStore {
       taskId: task.id,
       role,
       parts: toParts(content, 'message'),
-      metadata: { [ITERM_META]: { from } },
+      metadata: { [ITERM_META]: { from } satisfies ItermMessageMeta },
       extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];

@@ -7,6 +7,7 @@ import TaskStore, { ArtifactInput, TaskEventData, a2aEnabled, summarize } from '
 import {
   INTERRUPTED_STATES,
   ITERM_META,
+  ItermMessageMeta,
   Message,
   Part,
   ShortState,
@@ -46,8 +47,8 @@ export function isTaskTool(name: string): name is TaskToolName {
 export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 /** States that need a message: the question, the result, the reason. */
 const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
-/** States whose change the sender must act on, so it gets a nudge if it is a worker. */
-const NUDGE_SENDER_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+/** States whose change the sender must act on, so it gets a nudge if it is a worker. These are the same states that need a message; split this out if they ever differ. */
+const NUDGE_SENDER_STATES = MESSAGE_STATES;
 
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
@@ -129,7 +130,7 @@ function lastMessageText(task: Task): string {
 }
 
 function writer(task: Task, message: Message): string {
-  const meta = message.metadata?.[ITERM_META] as { from?: string } | undefined;
+  const meta = message.metadata?.[ITERM_META] as Partial<ItermMessageMeta> | undefined;
   if (meta?.from) return meta.from;
   const t = itermMeta(task);
   return message.role === 'ROLE_AGENT' ? t.to : t.from;
