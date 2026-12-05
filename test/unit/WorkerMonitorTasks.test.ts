@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog from '../../src/EventLog.js';
 import WorkerMonitor, { stallNudgeText } from '../../src/WorkerMonitor.js';
+import TaskStore from '../../src/TaskStore.js';
 import { ITERM_META } from '../../src/A2ATypes.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -261,5 +262,38 @@ describe('stalled tasks', () => {
     await poll(monitor(), 215_000);
     expect(attention()).toHaveLength(1);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('with the real TaskStore', () => {
+  test('nudge, stall and update round trip through the task files and events', async () => {
+    const real = new TaskStore(home);
+    const task = real.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'Add retries' });
+    tasks = real;
+    const m = monitor();
+    const round = async at => { t = at; await m.poll(); await m.poll(); };
+    const flags = () => real.get('team', task.id).metadata[ITERM_META];
+    await round(0);
+    await round(60_000);
+    expect(sent).toHaveLength(1);
+    expect(sent[0].text).toBe(stallNudgeText(task.id));
+    expect(flags().stallNudged).toBe(true);
+    expect(flags().stalled).toBeUndefined();
+
+    await round(180_000);
+    expect(flags()).toMatchObject({ stallNudged: true, stalled: true });
+    expect(attention()).toMatchObject([{ kind: 'stalled', reason: task.id, label: 'api' }]);
+    const events = log.entries('team').filter(e => e.name === 'task.updated').map(e => [e.data.by, e.data.stalled]);
+    expect(events).toEqual([['orchestrator', undefined], ['system', undefined], ['system', true]]);
+
+    // The assignee updates: both flags are cleared and the clocks start over.
+    real.update('team', task.id, { by: 'api', state: 'TASK_STATE_WORKING', message: 'on it' });
+    expect(flags().stalled).toBeUndefined();
+    expect(flags().stallNudged).toBeUndefined();
+    await round(200_000);
+    await round(259_000);
+    expect(sent).toHaveLength(1);
+    await round(260_000);
+    expect(sent).toHaveLength(2);
   });
 });
