@@ -79,6 +79,15 @@ describe('caller identity', () => {
     expect(await errorOf(call('task_get', { taskId: 'T-1' }))).toMatch(/Can't tell which pane/);
   });
 
+  test('an orchestrator pane that is also a registered session counts once, as the orchestrator', async () => {
+    projects.addSession('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
+    const [r] = await call('task_send', { to: 'api', message: 'x' });
+    expect(r.taskId).toBe('T-1');
+    expect(store.get('team', 'T-1').metadata[ITERM_META].from).toBe('orchestrator');
+    expect(tools.caller()).toMatchObject({ label: 'orchestrator', project: { id: 'team' } });
+    expect(tools.caller('team').label).toBe('orchestrator');
+  });
+
   test('projectId is inferred, and needed when the caller is in several projects', async () => {
     projects.create({ name: 'Other', orchestratorSessionId: ORCH });
     expect(await errorOf(call('task_send', { to: 'api', message: 'x' }))).toMatch(/several projects \(team, other\); pass projectId/);

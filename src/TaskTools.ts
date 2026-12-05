@@ -248,7 +248,9 @@ export default class TaskTools {
 
   /**
    * Who is calling, from the pane the call comes from. With no projectId, the
-   * project the caller belongs to (an error if none or several).
+   * project the caller belongs to (an error if none or several). A pane that
+   * is a project's orchestrator and also one of its sessions counts once, as
+   * the orchestrator.
    */
   caller(projectId?: string): Caller {
     const pane = this.self();
@@ -256,7 +258,10 @@ export default class TaskTools {
     const memberships: Caller[] = [];
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
-      if (project.orchestratorSessionId === pane) memberships.push({ project, label: 'orchestrator', pane });
+      if (project.orchestratorSessionId === pane) {
+        memberships.push({ project, label: 'orchestrator', pane });
+        continue;
+      }
       const member = project.sessions.find(s => s.sessionId === pane);
       if (member) memberships.push({ project, label: member.label, pane });
     }
