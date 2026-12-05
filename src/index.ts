@@ -286,6 +286,25 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
     }
   },
   {
+    name: "task_list",
+    description: "A2A ListTasks: lists tasks, newest update first, one page at a time. The orchestrator sees every task in the project; other members see the tasks they sent or were assigned. Result: { tasks: [{ id, contextId, from, to, state, createdAt, updatedAt, history, artifacts? }], nextPageToken, pageSize, totalSize }. nextPageToken is \"\" on the last page; pass it as pageToken to get the next one. Artifacts are left out unless includeArtifacts is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contextId: { type: "string", description: "Only tasks in this context." },
+        state: { type: "string", enum: ["submitted", "working", "input-required", "auth-required", "completed", "failed", "canceled", "rejected"], description: "Only tasks in this state." },
+        from: { type: "string", description: "Only tasks sent by this member label." },
+        to: { type: "string", description: "Only tasks assigned to this member label." },
+        statusTimestampAfter: { type: "string", description: "Only tasks whose state changed at or after this ISO 8601 time, e.g. 2026-12-05T10:00:00Z." },
+        pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Tasks per page. Default 50." },
+        pageToken: { type: "string", description: "The nextPageToken from the previous page." },
+        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages of each task (0 for none). Default: all." },
+        includeArtifacts: { type: "boolean", description: "Include each task's artifacts. Default false." },
+        projectId: taskProjectIdProperty
+      }
+    }
+  },
+  {
     name: "task_update",
     description: "Assignee only. Updates your task: set its state, add a message, attach artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, the one-sentence result, the reason); then end your turn. The sender is nudged if it is a worker. A finished task can't be updated.",
     inputSchema: {

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 import EventLog, { withProjectLock } from './EventLog.js';
-import { ITERM_META, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
+import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
 import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
 
 /**
@@ -27,7 +27,8 @@ import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } fr
  * Ids: tasks created here get 'T-<n>' (n counts up per project). Ids are
  * opaque strings everywhere else: a task mirrored from a remote A2A agent
  * keeps that agent's id. Message and artifact ids are UUIDs
- * (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'.
+ * (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
+ * lists TEAM_EXTENSION_URI in `extensions`.
  *
  * The store does not decide who may do what; the tools do (docs/a2a-design.md,
  * "Tools"). It does reject changes to a task in a terminal state, except the
@@ -197,6 +198,7 @@ export default class TaskStore {
       role,
       parts: toParts(content, 'message'),
       metadata: { [ITERM_META]: { from } },
+      extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
     return msg;

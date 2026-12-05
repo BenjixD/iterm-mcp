@@ -73,6 +73,7 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   | `task_send` | `SendMessage` without `taskId` (creates a Task) | |
   | `task_reply` | `SendMessage` with `taskId` (multi-turn) | rejected on terminal tasks (`UnsupportedOperationError`) |
   | `task_get` | `GetTask` (`historyLength` supported) | |
+  | `task_list` | `ListTasks` | the caller's visible tasks, newest update first, paged |
   | `task_cancel` | `CancelTask` | |
   | `task_wait` | `SubscribeToTask` / `ListTasks` with `statusTimestampAfter` | events come from the EventLog, so a stream can replay them |
   | `task_update` | the agent producing `TaskStatusUpdateEvent` / `TaskArtifactUpdateEvent` | |
@@ -80,6 +81,13 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   States: the tools accept short names (`working`, `input-required`, …), and
   `toTaskState` / `toShortState` convert. `rejected` is available to the
   assignee for work it won't do.
+- **Binding:** the tools together are a custom A2A protocol binding, identified
+  by `MCP_TASKS_BINDING_URI`, as A2A sections 5.8 and 12 allow. Every member's
+  Agent Card lists it as its interface. Streaming, push notifications and the
+  extended card are declared unsupported in the card's `capabilities`, and
+  `task_wait` stands in for `SubscribeToTask`. The binding is specified in
+  [a2a-binding.md](a2a-binding.md): identifier and URL form, operations, data
+  types, errors, service parameters, the nudge, and who may call what.
 - **Errors:** store and tool errors use A2A's names (`TaskNotFoundError`,
   `TaskNotCancelableError`, `UnsupportedOperationError`) in their messages, so
   the binding can map them to JSON-RPC codes. The store itself refuses any
@@ -178,6 +186,9 @@ The orchestrator's pane is **never** typed into: it learns of changes through
 
 ## Tools (only listed when `ITERM_MCP_A2A=1`)
 
+The same tools, as a protocol binding with examples, errors and data types:
+[a2a-binding.md](a2a-binding.md).
+
 All take an optional `projectId`; when left out it is the project the caller
 is a member of (error if none or several). "Caller" is the label resolved from
 the caller's pane: `orchestrator` or a member label.
@@ -186,6 +197,7 @@ the caller's pane: `orchestrator` or a member label.
 | --- | --- | --- | --- |
 | `task_send` | `to: string \| string[]` (labels, may include `orchestrator`), `message`, `contextId?` | any member | One task per recipient (state `submitted`), nudges each recipient except the orchestrator. Returns `[{ taskId, to, nudged, error? }]`. Recipients must be agent members of the project; not yourself. |
 | `task_get` | `taskId` | sender, assignee, orchestrator | The whole task: state, history, artifacts. |
+| `task_list` | `contextId?`, `state?`, `from?`, `to?`, `statusTimestampAfter?`, `pageSize` (default 50, 1 to 100), `pageToken?`, `historyLength?`, `includeArtifacts` (default false) | any member | A2A `ListTasks`: `{ tasks, nextPageToken, pageSize, totalSize }`, newest update first, `nextPageToken` is `""` on the last page. The orchestrator sees every task; others see the tasks they sent or were assigned. Tasks have the same form as in `task_get`; `artifacts` is left out unless `includeArtifacts` is true. |
 | `task_update` | `taskId`, `state?` (`working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`), `message?`, `artifacts?` (each `{ name, description?, text? \| url? \| data? }`, turned into an A2A Artifact with one Part) | assignee only | Updates the task. `input-required`, `completed`, `failed` and `rejected` need a `message` (the question, the one-sentence result, the reason). Nudges the sender if it is a worker. |
 | `task_reply` | `taskId`, `message` | sender, orchestrator | Adds the message; if the task was `input-required` or `auth-required` it goes back to `working`. Nudges the assignee. |
 | `task_cancel` | `taskId`, `reason?` | sender, orchestrator | State `canceled`, nudges the assignee. |
