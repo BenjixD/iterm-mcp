@@ -1,6 +1,5 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
-import { openSync, closeSync } from 'node:fs';
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
 import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
@@ -17,11 +16,27 @@ import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js
 const execPromise = promisify(exec);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** How long executeCommand waits for a command to finish by default. */
+export const DEFAULT_TIMEOUT_MS = 120_000;
+
+/** The note appended to the output when executeCommand gave up waiting starts with this. */
+export const TIMEOUT_NOTE_PREFIX = '[iterm-mcp: ';
+
+export interface ExecuteOptions {
+  /** Longest wait for the command to finish, in milliseconds. */
+  timeoutMs?: number;
+}
+
+const timeoutNote = (timeoutMs: number) =>
+  `${TIMEOUT_NOTE_PREFIX}stopped waiting after ${Math.round(timeoutMs / 1000)}s; the command may still be running. Read the terminal output to check.]`;
+
 class CommandExecutor {
   private _execPromise: typeof execPromise;
+  private tracker: ProcessTracker;
 
-  constructor(execPromiseOverride?: typeof execPromise) {
+  constructor(execPromiseOverride?: typeof execPromise, tracker?: ProcessTracker) {
     this._execPromise = execPromiseOverride || execPromise;
+    this.tracker = tracker ?? new ProcessTracker();
   }
 
   /**
@@ -30,15 +45,22 @@ class CommandExecutor {
    * This method handles both single-line and multiline commands by:
    * 1. Properly escaping the command string for AppleScript
    * 2. Using different AppleScript approaches based on whether the command contains newlines
-   * 3. Waiting for the command to complete execution
+   * 3. Waiting for the command to finish: iTerm2 stops processing and the
+   *    foreground processes stay below 1% CPU for a second
    * 4. Retrieving the terminal output after command execution
+   * 
+   * If that takes longer than the timeout, it stops waiting and returns the
+   * output so far with a note at the end (starting with TIMEOUT_NOTE_PREFIX)
+   * that the command may still be running.
    * 
    * @param command The command to execute (can contain newlines)
    * @param sessionId Optional iTerm session id; defaults to the current session
+   * @param options `timeoutMs` caps the whole wait (default DEFAULT_TIMEOUT_MS)
    * @returns A promise that resolves to the terminal output after command execution
    */
-  async executeCommand(command: string, sessionId?: string): Promise<string> {
+  async executeCommand(command: string, sessionId?: string, options: ExecuteOptions = {}): Promise<string> {
     const escapedCommand = this.escapeForAppleScript(command);
+    const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     
     try {
       // Text with newlines or control characters is an AppleScript
@@ -51,14 +73,19 @@ class CommandExecutor {
       await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, typeAndSubmitBody(textExpr))}'`);
       
       // Wait until iTerm2 reports that command processing is complete
+      let timedOut = false;
       while (await this.isProcessing(sessionId)) {
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
         await sleep(100);
       }
       
-      // Get the TTY path and check if it's waiting for user input
-      const ttyPath = await this.retrieveTtyPath(sessionId);
-      while (await this.isWaitingForUserInput(ttyPath) === false) {
-        await sleep(100);
+      // Get the TTY path and wait for the foreground processes to go quiet
+      if (!timedOut) {
+        const ttyPath = await this.retrieveTtyPath(sessionId);
+        timedOut = !(await this.isWaitingForUserInput(ttyPath, deadline));
       }
 
       // Give a small delay for output to settle
@@ -66,46 +93,34 @@ class CommandExecutor {
       
       // Retrieve the terminal output after command execution
       const afterCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId)
-      return afterCommandBuffer
+      return timedOut ? `${afterCommandBuffer}\n\n${timeoutNote(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)}` : afterCommandBuffer;
     } catch (error: unknown) {
       throw new Error(`Failed to execute command: ${(error as Error).message}`);
     }
   }
 
-  async isWaitingForUserInput(ttyPath: string): Promise<boolean> {
-    let fd;
-    try {
-      // Open the TTY file descriptor in non-blocking mode
-      fd = openSync(ttyPath, 'r');
-      const tracker = new ProcessTracker();
-      let belowThresholdTime = 0;
-      
-      while (true) {
-        try {
-          const activeProcess = await tracker.getActiveProcess(ttyPath);
-          
-          if (!activeProcess) return true;
+  /**
+   * Waits until the foreground processes on the tty have stayed under 1% CPU
+   * for a second, or there are none (or `ps` fails). Returns false if the
+   * deadline (a Date.now() value) passes first.
+   */
+  async isWaitingForUserInput(ttyPath: string, deadline = Infinity): Promise<boolean> {
+    let quietSince: number | undefined;
 
-          if (activeProcess.metrics.totalCPUPercent < 1) {
-            belowThresholdTime += 350;
-            if (belowThresholdTime >= 1000) return true;
-          } else {
-            belowThresholdTime = 0;
-          }
+    while (true) {
+      const cpu = await this.tracker.getForegroundCpuPercent(ttyPath);
+      if (cpu === null) return true;
 
-        } catch {
-          return true;
-        }
-
-        await sleep(350);
+      const now = Date.now();
+      if (cpu < 1) {
+        quietSince ??= now;
+        if (now - quietSince >= 1000) return true;
+      } else {
+        quietSince = undefined;
       }
-    } catch (error: unknown) {
-      return true;
-    } finally {
-      if (fd !== undefined) {
-        closeSync(fd);
-      }
-      return true;
+      if (now >= deadline) return false;
+
+      await sleep(350);
     }
   }
 
