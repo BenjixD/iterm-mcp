@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import TaskStore, { a2aEnabled, summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
-import { ITERM_META, TERMINAL_STATES, messageText } from '../../src/A2ATypes.js';
+import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText } from '../../src/A2ATypes.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const P = 'proj';
@@ -216,6 +216,19 @@ describe('get and update', () => {
     store.update(P, 'T-1', { by: 'system', stalled: true });
     store.update(P, 'T-1', { by: 'system', stalled: false });
     expect(store.get(P, 'T-1')!.metadata[ITERM_META].stalled).toBeUndefined();
+  });
+});
+
+describe('extensions', () => {
+  test('every message lists the team extension: the brief, updates, status messages', () => {
+    store.create(P, brief());
+    store.update(P, 'T-1', { by: 'p1', state: 'TASK_STATE_INPUT_REQUIRED', message: 'which?' });
+    store.update(P, 'T-1', { by: 'orchestrator', state: 'TASK_STATE_WORKING', message: 'this one' });
+    store.update(P, 'T-1', { by: 'system', message: 'note' });
+    const t = store.get(P, 'T-1')!;
+    expect(t.history).toHaveLength(4);
+    for (const m of t.history!) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
+    expect(t.status.message!.extensions).toEqual([TEAM_EXTENSION_URI]);
   });
 });
 

@@ -30,7 +30,7 @@ import {
  * is never taken from the arguments.
  */
 
-export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
+export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
 export type TaskToolName = (typeof TASK_TOOL_NAMES)[number];
 
 /** The tools to list and accept: all of them with ITERM_MCP_A2A=1, none otherwise. */
@@ -49,6 +49,8 @@ const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required'
 /** States whose change the sender must act on, so it gets a nudge if it is a worker. */
 const NUDGE_SENDER_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 
+export const DEFAULT_PAGE_SIZE = 50;
+export const MAX_PAGE_SIZE = 100;
 export const DEFAULT_WAIT_SECONDS = 50;
 export const MAX_WAIT_SECONDS = 60;
 const LAST_MESSAGE_MAX = 400;
@@ -82,6 +84,8 @@ export interface NudgeResult {
 }
 
 type Args = Record<string, unknown>;
+
+const SHORT_STATES: readonly ShortState[] = ['submitted', 'working', 'input-required', 'auth-required', 'completed', 'failed', 'canceled', 'rejected'];
 
 const isOpen = (state: TaskState) => !TERMINAL_STATES.includes(state);
 const needsClient = (state: TaskState) => INTERRUPTED_STATES.includes(state);
@@ -179,6 +183,21 @@ export function taskView(task: Task, historyLength?: number) {
   };
 }
 
+/** An opaque page token: where the next page starts, and the last task of this page (to find our place if the list shifted). */
+function encodePageToken(offset: number, lastId: string): string {
+  return Buffer.from(JSON.stringify({ o: offset, id: lastId })).toString('base64url');
+}
+
+function decodePageToken(token: string): { offset: number; lastId: string } {
+  try {
+    const { o, id } = JSON.parse(Buffer.from(token, 'base64url').toString('utf8'));
+    if (Number.isInteger(o) && o >= 0 && typeof id === 'string') return { offset: o, lastId: id };
+  } catch {
+    // falls through to the error
+  }
+  throw new Error('Invalid pageToken: pass the nextPageToken a previous task_list returned.');
+}
+
 /** One `{ name, description?, text? | url? | data? }` from task_update, as an A2A Artifact with one Part. */
 export function toArtifactInput(raw: unknown, index: number): ArtifactInput {
   const a = raw as Args | null;
@@ -219,6 +238,7 @@ export default class TaskTools {
     switch (name) {
       case 'task_send': return this.taskSend(args);
       case 'task_get': return this.taskGet(args);
+      case 'task_list': return this.taskList(args);
       case 'task_update': return this.taskUpdate(args);
       case 'task_reply': return this.taskReply(args);
       case 'task_cancel': return this.taskCancel(args);
@@ -295,7 +315,7 @@ export default class TaskTools {
     const caller = this.caller(str(args.projectId, 'projectId'));
     const { project } = caller;
     const message = str(args.message, 'message', { required: true })!;
-    const contextId = str(args.contextId, 'contextId');
+    const contextId = str(args.contextId, 'contextId') ?? project.contextId;
     const rawTo = args.to;
     const recipients = [...new Set(Array.isArray(rawTo) ? rawTo.map(String) : rawTo === undefined ? [] : [String(rawTo)])];
     if (recipients.length === 0) throw new Error('to is required: a member label, or a list of them');
@@ -342,6 +362,58 @@ export default class TaskTools {
       if (!Number.isInteger(historyLength) || historyLength < 0) throw new Error('historyLength must be a whole number, 0 or more');
     }
     return taskView(task, historyLength);
+  }
+
+  /** A2A ListTasks: the tasks the caller may see, newest update first, one page at a time. */
+  private taskList(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const contextId = str(args.contextId, 'contextId');
+    const from = str(args.from, 'from');
+    const to = str(args.to, 'to');
+    const rawState = str(args.state, 'state');
+    if (rawState !== undefined && !SHORT_STATES.includes(rawState as ShortState)) throw new Error(`state must be one of ${SHORT_STATES.join(', ')}`);
+    const after = str(args.statusTimestampAfter, 'statusTimestampAfter');
+    if (after !== undefined && Number.isNaN(Date.parse(after))) throw new Error('statusTimestampAfter must be an ISO 8601 timestamp, e.g. 2026-12-05T10:00:00Z');
+
+    let pageSize = DEFAULT_PAGE_SIZE;
+    if (args.pageSize !== undefined && args.pageSize !== null) {
+      pageSize = Number(args.pageSize);
+      if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) throw new Error(`pageSize must be a whole number from 1 to ${MAX_PAGE_SIZE}`);
+    }
+    let historyLength: number | undefined;
+    if (args.historyLength !== undefined && args.historyLength !== null) {
+      historyLength = Number(args.historyLength);
+      if (!Number.isInteger(historyLength) || historyLength < 0) throw new Error('historyLength must be a whole number, 0 or more');
+    }
+    if (args.includeArtifacts !== undefined && args.includeArtifacts !== null && typeof args.includeArtifacts !== 'boolean') throw new Error('includeArtifacts must be true or false');
+    const includeArtifacts = args.includeArtifacts === true;
+    const pageToken = str(args.pageToken, 'pageToken');
+    const token = pageToken === undefined ? undefined : decodePageToken(pageToken);
+
+    const matching = this.store.list(caller.project.id, {
+      ...(contextId ? { contextId } : {}),
+      ...(from ? { from } : {}),
+      ...(to ? { to } : {}),
+      ...(rawState ? { states: [toTaskState(rawState as ShortState)] } : {}),
+      ...(after ? { statusTimestampAfter: after } : {}),
+    }).filter(t => this.canSee(caller, t));
+
+    let start = 0;
+    if (token) {
+      const seenAt = matching.findIndex(t => t.id === token.lastId);
+      start = Math.max(token.offset, seenAt + 1);
+    }
+    const page = matching.slice(start, start + pageSize);
+    const end = start + page.length;
+    return {
+      tasks: page.map(t => {
+        const { artifacts, ...view } = taskView(t, historyLength);
+        return includeArtifacts ? { ...view, artifacts } : view;
+      }),
+      nextPageToken: end < matching.length ? encodePageToken(end, page[page.length - 1].id) : '',
+      pageSize,
+      totalSize: matching.length,
+    };
   }
 
   private async taskUpdate(args: Args) {

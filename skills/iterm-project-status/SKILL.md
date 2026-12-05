@@ -2,7 +2,7 @@
 name: iterm-project-status
 description: Check on an iTerm project's sessions — which workers are running, done, blocked or waiting on the user — message one or many workers in parallel and collect their replies, or close a worker that has finished (after the user confirms). Use when the user asks how the workers/agents/panes are doing, for a project status or standup, to ask or tell one or more workers something, or when a worker looks finished.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get mcp__iterm-mcp__task_cancel
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get mcp__iterm-mcp__task_list mcp__iterm-mcp__task_cancel
 ---
 
 # Project status
@@ -221,6 +221,11 @@ If no `task_*` tools are listed, skip this section.
   reason, then re-send, reassign or report it. `stalled`: read the pane, then
   `task_reply` to nudge or report it. `task_get` gives the full task;
   `task_cancel` stops one.
+- **Overview:** `task_list` shows the project's tasks, newest update first
+  (`state`, `to`, `from` or `contextId` narrow it; `pageSize` and
+  `pageToken` page through it; `includeArtifacts: true` adds the results). Use
+  it for a status table or to find what is waiting on you, e.g.
+  `state: "input-required"`.
 - Still read panes for what tasks can't report (approval prompts, crashes),
   and offer the team-log pane (`iterm-fanout`).
 

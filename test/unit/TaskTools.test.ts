@@ -1,13 +1,13 @@
 // @ts-nocheck
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../src/EventLog.js';
 import TaskStore, { summarize } from '../../src/TaskStore.js';
 import TaskTools, { TASK_TOOL_NAMES, isTaskTool, listedTaskTools, toArtifactInput } from '../../src/TaskTools.js';
-import { ITERM_META } from '../../src/A2ATypes.js';
+import { ITERM_META, TEAM_EXTENSION_URI } from '../../src/A2ATypes.js';
 
 let home, projects, log, store, tools, sent, pane, sendOutcome, clock;
 
@@ -18,6 +18,14 @@ const SHELL = 'SHELL-PANE';
 
 const as = (p) => { pane = p; };
 const call = (name, args = {}) => tools.call(name, args);
+const CONTEXT = '6f1c1d0e-7d0c-4a52-9a54-0e4f7d1a2b11';
+/** Gives a project a contextId, as create_project does. */
+const setContextId = (id, contextId) => {
+  const file = join(home, 'projects.json');
+  const data = JSON.parse(readFileSync(file, 'utf8'));
+  data.projects.find(p => p.id === id).contextId = contextId;
+  writeFileSync(file, JSON.stringify(data));
+};
 const errorOf = async (promise) => { try { await promise; } catch (e) { return e.message; } throw new Error('expected an error'); };
 
 beforeEach(() => {
@@ -29,6 +37,7 @@ beforeEach(() => {
   projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
   projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   projects.addSession('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
+  setContextId('team', CONTEXT);
   sent = [];
   sendOutcome = () => ({ ok: true });
   clock = 0;
@@ -138,6 +147,42 @@ describe('task_send', () => {
     const [r] = await call('task_send', { to: 'dup', message: 'x' });
     expect(r.nudged).toBe(false);
     expect(sent).toEqual([]);
+  });
+});
+
+describe('contextId and extensions', () => {
+  test('task_send defaults contextId to the project contextId, and an explicit one wins', async () => {
+    const out = await call('task_send', { to: ['api', 'web'], message: 'x' });
+    expect(out.map(r => store.get('team', r.taskId).contextId)).toEqual([CONTEXT, CONTEXT]);
+    expect(store.get('team', 'T-1').history[0].contextId).toBe(CONTEXT);
+    const [r] = await call('task_send', { to: 'api', message: 'y', contextId: 'mine' });
+    expect(store.get('team', r.taskId).contextId).toBe('mine');
+  });
+
+  test('a project without a contextId leaves the store default (a new UUID)', async () => {
+    setContextId('team', undefined);
+    const [a] = await call('task_send', { to: 'api', message: 'x' });
+    const [b] = await call('task_send', { to: 'api', message: 'y' });
+    const ids = [a, b].map(r => store.get('team', r.taskId).contextId);
+    expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
+    expect(ids[0]).not.toBe(ids[1]);
+  });
+
+  test('every message the tools write lists the team extension', async () => {
+    await call('task_send', { to: 'api', message: 'brief' });
+    as(API);
+    await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'which?' });
+    as(ORCH);
+    await call('task_reply', { taskId: 'T-1', message: 'this one' });
+    as(API);
+    await call('task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
+    const task = store.get('team', 'T-1');
+    expect(task.history).toHaveLength(4);
+    for (const m of [...task.history, task.status.message]) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
+    as(ORCH);
+    await call('task_send', { to: 'web', message: 'second' });
+    await call('task_cancel', { taskId: 'T-2', reason: 'no longer needed' });
+    for (const m of store.get('team', 'T-2').history) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
   });
 });
 
@@ -532,5 +577,152 @@ describe('task_wait', () => {
     for (let i = 0; i < 5; i++) small.append('team', 'worker.status', { label: 'api' });
     const r = await tools.call('task_wait', { cursor, timeoutSeconds: 0 });
     expect(r.truncated).toBe(true);
+  });
+});
+
+
+describe('task_list', () => {
+  const ids = (r) => r.tasks.map(t => t.id);
+
+  /** T-1 orchestrator→api (working), T-2 orchestrator→web, T-3 api→web, T-4 web→orchestrator (completed); updated in that order. */
+  beforeEach(async () => {
+    await call('task_send', { to: 'api', message: 'one', contextId: 'c1' });
+    await call('task_send', { to: 'web', message: 'two', contextId: 'c2' });
+    as(API);
+    await call('task_send', { to: 'web', message: 'three', contextId: 'c1' });
+    await call('task_update', { taskId: 'T-1', state: 'working', message: 'on it' });
+    as(WEB);
+    await call('task_send', { to: 'orchestrator', message: 'four' });
+    await call('task_update', { taskId: 'T-2', state: 'working' });
+    as(ORCH);
+    await call('task_update', { taskId: 'T-4', state: 'completed', message: 'done', artifacts: [{ name: 'note', text: 'hi' }] });
+    sent.length = 0;
+  });
+
+  const touch = (taskId, mtimeSeconds) => {
+    const file = join(home, 'projects', 'team', 'tasks', `${taskId}.json`);
+    utimesSync(file, mtimeSeconds, mtimeSeconds);
+  };
+  const order = (...taskIds) => taskIds.forEach((id, i) => touch(id, 1_700_000_000 + i * 10));
+
+  test('lists the whole project for the orchestrator, newest update first, with the A2A result fields', async () => {
+    order('T-3', 'T-1', 'T-4', 'T-2');
+    const r = await call('task_list');
+    expect(ids(r)).toEqual(['T-2', 'T-4', 'T-1', 'T-3']);
+    expect(r).toMatchObject({ nextPageToken: '', pageSize: 50, totalSize: 4 });
+    expect(r.tasks[0]).toMatchObject({ id: 'T-2', from: 'orchestrator', to: 'web', state: 'working', contextId: 'c2' });
+    expect(typeof r.tasks[0].updatedAt).toBe('string');
+  });
+
+  test('an empty project gives an empty page with nextPageToken ""', async () => {
+    projects.create({ name: 'Empty', orchestratorSessionId: ORCH });
+    const r = await call('task_list', { projectId: 'empty' });
+    expect(r).toEqual({ tasks: [], nextPageToken: '', pageSize: 50, totalSize: 0 });
+  });
+
+  test('other members see only tasks they sent or were assigned', async () => {
+    as(API);
+    expect(ids(await call('task_list')).sort()).toEqual(['T-1', 'T-3']);
+    as(WEB);
+    expect(ids(await call('task_list')).sort()).toEqual(['T-2', 'T-3', 'T-4']);
+    expect((await call('task_list')).totalSize).toBe(3);
+    projects.addSession('team', { sessionId: 'LONE', label: 'lone', kind: 'agent' });
+    as('LONE');
+    expect(await call('task_list')).toMatchObject({ tasks: [], totalSize: 0, nextPageToken: '' });
+  });
+
+  test('filters narrow what a member may see, never widen it', async () => {
+    as(API);
+    expect(ids(await call('task_list', { to: 'orchestrator' }))).toEqual([]);
+    expect(ids(await call('task_list', { contextId: 'c2' }))).toEqual([]);
+    expect(ids(await call('task_list', { contextId: 'c1' })).sort()).toEqual(['T-1', 'T-3']);
+  });
+
+  test('filters by contextId, state, from, to and statusTimestampAfter, and combines them', async () => {
+    expect(ids(await call('task_list', { contextId: 'c1' })).sort()).toEqual(['T-1', 'T-3']);
+    expect(ids(await call('task_list', { state: 'working' })).sort()).toEqual(['T-1', 'T-2']);
+    expect(ids(await call('task_list', { state: 'submitted' }))).toEqual(['T-3']);
+    expect(ids(await call('task_list', { from: 'orchestrator' })).sort()).toEqual(['T-1', 'T-2']);
+    expect(ids(await call('task_list', { to: 'web' })).sort()).toEqual(['T-2', 'T-3']);
+    expect(ids(await call('task_list', { from: 'orchestrator', to: 'web', state: 'working' }))).toEqual(['T-2']);
+    expect(ids(await call('task_list', { statusTimestampAfter: '2000-01-01T00:00:00Z' }))).toHaveLength(4);
+    expect(ids(await call('task_list', { statusTimestampAfter: '2999-01-01T00:00:00Z' }))).toEqual([]);
+    const stamp = store.get('team', 'T-2').status.timestamp;
+    expect(ids(await call('task_list', { statusTimestampAfter: stamp }))).toContain('T-2');
+    expect((await call('task_list', { state: 'working' })).totalSize).toBe(2);
+  });
+
+  test('rejects bad arguments', async () => {
+    expect(await errorOf(call('task_list', { state: 'TASK_STATE_WORKING' }))).toMatch(/state must be one of/);
+    expect(await errorOf(call('task_list', { statusTimestampAfter: 'yesterday' }))).toMatch(/statusTimestampAfter/);
+    for (const pageSize of [0, 101, 1.5, 'x']) expect(await errorOf(call('task_list', { pageSize }))).toMatch(/pageSize/);
+    expect(await errorOf(call('task_list', { historyLength: -1 }))).toMatch(/historyLength/);
+    expect(await errorOf(call('task_list', { includeArtifacts: 'yes' }))).toMatch(/includeArtifacts/);
+    expect(await errorOf(call('task_list', { pageToken: 'garbage' }))).toMatch(/Invalid pageToken/);
+  });
+
+  test('pages with pageSize and nextPageToken, "" on the last page', async () => {
+    order('T-1', 'T-2', 'T-3', 'T-4');
+    const first = await call('task_list', { pageSize: 3 });
+    expect(ids(first)).toEqual(['T-4', 'T-3', 'T-2']);
+    expect(first).toMatchObject({ pageSize: 3, totalSize: 4 });
+    expect(first.nextPageToken).not.toBe('');
+    const second = await call('task_list', { pageSize: 3, pageToken: first.nextPageToken });
+    expect(ids(second)).toEqual(['T-1']);
+    expect(second).toMatchObject({ nextPageToken: '', pageSize: 3, totalSize: 4 });
+
+    const exact = await call('task_list', { pageSize: 4 });
+    expect(exact.nextPageToken).toBe('');
+    const ones = [];
+    let token;
+    do {
+      const page = await call('task_list', { pageSize: 1, ...(token ? { pageToken: token } : {}) });
+      ones.push(...ids(page));
+      token = page.nextPageToken;
+    } while (token);
+    expect(ones).toEqual(['T-4', 'T-3', 'T-2', 'T-1']);
+  });
+
+  test('a page token still works after a new task or update shifts the list', async () => {
+    order('T-1', 'T-2', 'T-3', 'T-4');
+    const first = await call('task_list', { pageSize: 2 });
+    expect(ids(first)).toEqual(['T-4', 'T-3']);
+    await call('task_send', { to: 'api', message: 'five' });
+    const second = await call('task_list', { pageSize: 2, pageToken: first.nextPageToken });
+    expect(ids(second)).toEqual(['T-2', 'T-1']);
+  });
+
+  test('uses the filters of each call, so a token applies to the same filtered list', async () => {
+    order('T-1', 'T-2', 'T-3', 'T-4');
+    const first = await call('task_list', { contextId: 'c1', pageSize: 1 });
+    expect(ids(first)).toEqual(['T-3']);
+    expect(ids(await call('task_list', { contextId: 'c1', pageSize: 1, pageToken: first.nextPageToken }))).toEqual(['T-1']);
+  });
+
+  test('leaves artifacts out entirely unless includeArtifacts is true', async () => {
+    as(API);
+    await call('task_update', { taskId: 'T-1', message: 'x', artifacts: [{ name: 'branch', text: 'feat/x' }] });
+    as(ORCH);
+    const without = await call('task_list', { to: 'api' });
+    expect('artifacts' in without.tasks[0]).toBe(false);
+    expect(await call('task_list', { to: 'api', includeArtifacts: false })).toEqual(without);
+    const withIt = await call('task_list', { to: 'api', includeArtifacts: true });
+    expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', parts: [{ text: 'feat/x' }] }]);
+    const noArtifacts = await call('task_list', { to: 'web', includeArtifacts: true });
+    expect(noArtifacts.tasks.every(t => Array.isArray(t.artifacts))).toBe(true);
+  });
+
+  test('historyLength limits the messages of each task, 0 for none, default all', async () => {
+    const byId = async (args) => Object.fromEntries((await call('task_list', args)).tasks.map(t => [t.id, t.history.map(m => m.text)]));
+    expect((await byId({ to: 'api' }))['T-1']).toEqual(['one', 'on it']);
+    expect((await byId({ to: 'api', historyLength: 1 }))['T-1']).toEqual(['on it']);
+    expect((await byId({ to: 'api', historyLength: 0 }))['T-1']).toEqual([]);
+    expect((await byId({ to: 'api', historyLength: 10 }))['T-1']).toEqual(['one', 'on it']);
+  });
+
+  test('is listed with the other task tools', () => {
+    expect(TASK_TOOL_NAMES).toContain('task_list');
+    expect(listedTaskTools({ ITERM_MCP_A2A: '1' })).toContain('task_list');
+    expect(listedTaskTools({})).not.toContain('task_list');
   });
 });
