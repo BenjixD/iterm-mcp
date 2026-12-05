@@ -15,6 +15,9 @@ export default class TtyOutputReader {
     if (!linesOfOutput) {
       return text;
     }
+    // Returns linesOfOutput + 1 lines, on purpose: 674cc95 added the extra line
+    // so the last line is not cut off when a caller reads back the number of
+    // lines a command produced.
     return tailLines(text, linesOfOutput + 1);
   }
 
