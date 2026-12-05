@@ -147,8 +147,9 @@ export default class WorkerMonitor {
 
   /** Looks at every live agent pane of the given projects (all if omitted) once. Returns the events written. */
   async poll(projectIds?: string[]): Promise<number> {
+    const projects = this.deps.store.list().filter(p => (!projectIds || projectIds.includes(p.id)) && p.sessions.some(s => s.kind === 'agent'));
+    if (projects.length === 0) return 0;
     const live = await this.deps.livePanes();
-    const projects = this.deps.store.list().filter(p => !projectIds || projectIds.includes(p.id));
     let written = 0;
     for (const project of projects) written += await this.pollProject(project, live);
     return written;
@@ -160,6 +161,18 @@ export default class WorkerMonitor {
     const memory = this.load(project.id);
     let written = 0;
     let changed = false;
+    // The open tasks of the project by assignee, listed once per poll and only if an idle agent needs them.
+    let openTasks: Map<string, Task[]> | undefined;
+    const openFor = (label: string): Task[] => {
+      if (!openTasks) {
+        openTasks = new Map();
+        for (const task of this.tasks().list(project.id, { states: [...OPEN_STATES] })) {
+          const to = (task.metadata?.[ITERM_META] as ItermTaskMeta | undefined)?.to;
+          if (to !== undefined) openTasks.set(to, [...(openTasks.get(to) ?? []), task]);
+        }
+      }
+      return openTasks.get(label) ?? [];
+    };
     for (const agent of agents) {
       let screen: string;
       try {
@@ -184,7 +197,7 @@ export default class WorkerMonitor {
       this.react(reading, approval, pane, emit);
       if (a2aEnabled()) {
         try {
-          await this.checkTasks(project, agent, reading, approval, pane, emit);
+          await this.checkTasks(project, agent, reading, approval, pane, emit, openFor);
         } catch {
           // The store or the pane failed this round; the next poll tries again.
         }
@@ -280,6 +293,7 @@ export default class WorkerMonitor {
     approval: string | null,
     pane: PaneMemory,
     emit: (name: WorkerEventName, data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => void,
+    openFor: (label: string) => Task[],
   ): Promise<void> {
     if (agent.label === 'orchestrator' || agent.sessionId === project.orchestratorSessionId) return;
     const state = reading.state!;
@@ -292,7 +306,7 @@ export default class WorkerMonitor {
 
     const now = this.now();
     const store = this.tasks();
-    const open = store.list(project.id, { to: agent.label, states: [...OPEN_STATES] })
+    const open = openFor(agent.label)
       .filter(t => {
         const meta = t.metadata?.[ITERM_META] as ItermTaskMeta | undefined;
         return !meta?.toSessionId || meta.toSessionId === agent.sessionId;

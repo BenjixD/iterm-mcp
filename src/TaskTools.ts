@@ -520,9 +520,9 @@ export default class TaskTools {
 
     const watchesByDefault = (from: string, to: string) => isOrchestrator || from === label || to === label;
     /** Open tasks to watch right now: the explicit ones, or by default what the caller sent or was assigned (orchestrator: all). */
-    const watchedTasks = (): Task[] => explicit
+    const watchedTasks = (ordered = true): Task[] => explicit
       ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t))
-      : this.store.list(project.id).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
+      : this.store.list(project.id, ordered ? {} : { unordered: true }).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
     const relevant = (d: TaskEventData) => explicit ? explicit.has(d.taskId) : watchesByDefault(d.from, d.to);
 
     let allSet: Task[] | undefined;
@@ -554,7 +554,7 @@ export default class TaskTools {
         if (at >= 0) changedIds.splice(at, 1);
         changedIds.push(id);
       }
-      const attention = this.attention(fresh, watchedTasks, label);
+      const attention = this.attention(fresh, () => watchedTasks(false), label);
 
       let ready = false;
       if (returnWhen === 'all') {

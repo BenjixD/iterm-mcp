@@ -81,6 +81,8 @@ export interface TaskFilter {
   contextId?: string;
   /** Only tasks whose status.timestamp is at or after this (A2A ListTasks statusTimestampAfter). */
   statusTimestampAfter?: string;
+  /** The caller doesn't need the order: skip the stat of each file and return the tasks in directory order. */
+  unordered?: boolean;
 }
 
 /** Data of the `task.updated` event written to the project's EventLog on every create and update. */
@@ -259,7 +261,7 @@ export default class TaskStore {
     return this.read(projectId, taskId);
   }
 
-  /** Most recently updated first (A2A ListTasks order). */
+  /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. Only tasks that pass the filter are stat'ed. */
   list(projectId: string, filter: TaskFilter = {}): Task[] {
     const dir = this.tasksDir(projectId);
     let names: string[];
@@ -274,11 +276,9 @@ export default class TaskStore {
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       let task: Task;
-      let updated: number;
+      const file = join(dir, name);
       try {
-        const file = join(dir, name);
         task = JSON.parse(readFileSync(file, 'utf8'));
-        updated = statSync(file).mtimeMs;
       } catch {
         continue; // replaced or removed while we listed
       }
@@ -289,8 +289,17 @@ export default class TaskStore {
       if (filter.ids && !filter.ids.includes(task.id)) continue;
       if (filter.contextId !== undefined && task.contextId !== filter.contextId) continue;
       if (after !== undefined && !(Date.parse(task.status.timestamp ?? '') >= after)) continue;
+      let updated = 0;
+      if (!filter.unordered) {
+        try {
+          updated = statSync(file).mtimeMs;
+        } catch {
+          continue; // removed while we listed
+        }
+      }
       found.push({ task, updated, n: Number(/^T-(\d+)$/.exec(task.id)?.[1] ?? 0) });
     }
+    if (filter.unordered) return found.map(f => f.task);
     found.sort((a, b) => b.updated - a.updated || b.n - a.n || (a.task.id < b.task.id ? 1 : -1));
     return found.map(f => f.task);
   }
