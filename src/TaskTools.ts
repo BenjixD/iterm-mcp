@@ -1,0 +1,557 @@
+import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
+import ProjectStore, { Project } from './ProjectStore.js';
+import { ownSessionId } from './ItermScript.js';
+import { markMessage, senderMarkFor } from './Sender.js';
+import SessionIO, { OutgoingMessage, SendResult } from './SessionIO.js';
+import TaskStore, { ArtifactInput, TaskEventData, a2aEnabled, summarize } from './TaskStore.js';
+import {
+  INTERRUPTED_STATES,
+  ITERM_META,
+  Message,
+  Part,
+  ShortState,
+  Task,
+  TaskState,
+  TERMINAL_STATES,
+  itermMeta,
+  messageText,
+  toShortState,
+  toTaskState,
+} from './A2ATypes.js';
+
+/**
+ * The task_* MCP tools (docs/a2a-design.md, "Tools" and "Waking a CLI
+ * agent: the nudge"): who may call, the nudge typed into the other side's
+ * pane, and compact results. index.ts only holds the schemas and dispatches
+ * here; the data lives in TaskStore.
+ *
+ * The caller is the member whose pane the call comes from (ownSessionId(),
+ * which is right in Claude Code and, inside asCaller, in opencode). A label
+ * is never taken from the arguments.
+ */
+
+export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
+export type TaskToolName = (typeof TASK_TOOL_NAMES)[number];
+
+/** The tools to list and accept: all of them with ITERM_MCP_A2A=1, none otherwise. */
+export function listedTaskTools(env: NodeJS.ProcessEnv = process.env): readonly TaskToolName[] {
+  return a2aEnabled(env) ? TASK_TOOL_NAMES : [];
+}
+
+export function isTaskTool(name: string): name is TaskToolName {
+  return (TASK_TOOL_NAMES as readonly string[]).includes(name);
+}
+
+/** States an assignee may set with task_update. */
+export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+/** States that need a message: the question, the result, the reason. */
+const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+/** States whose change the sender must act on, so it gets a nudge if it is a worker. */
+const NUDGE_SENDER_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+
+export const DEFAULT_WAIT_SECONDS = 50;
+export const MAX_WAIT_SECONDS = 60;
+const LAST_MESSAGE_MAX = 400;
+const ARTIFACT_VALUE_MAX = 200;
+
+export interface TaskToolsDeps {
+  store?: TaskStore;
+  projects?: ProjectStore;
+  events?: EventLog;
+  /** The caller's pane. Default: ownSessionId(). */
+  self?: () => string | undefined;
+  /** Types the nudges. Default: SessionIO.send. */
+  send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  now?: () => number;
+  sleep?: (ms: number) => Promise<void>;
+  /** How often task_wait looks at the event log. Default 1000. */
+  pollMs?: number;
+}
+
+export interface Caller {
+  project: Project;
+  /** 'orchestrator' or a member label. */
+  label: string;
+  pane: string;
+}
+
+export interface NudgeResult {
+  nudged: boolean;
+  error?: string;
+  warning?: string;
+}
+
+type Args = Record<string, unknown>;
+
+const isOpen = (state: TaskState) => !TERMINAL_STATES.includes(state);
+const needsClient = (state: TaskState) => INTERRUPTED_STATES.includes(state);
+/** Done, or waiting on someone else: nothing more happens without them. */
+const settled = (state: TaskState) => !isOpen(state) || needsClient(state);
+
+function cut(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
+}
+
+function str(value: unknown, name: string, { required = false }: { required?: boolean } = {}): string | undefined {
+  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
+    if (required) throw new Error(`${name} is required`);
+    return undefined;
+  }
+  if (typeof value !== 'string') throw new Error(`${name} must be a string`);
+  return value;
+}
+
+function partValue(part: Part): string {
+  if (typeof part.text === 'string') return part.text;
+  if (typeof part.url === 'string') return part.url;
+  if (part.data !== undefined) return JSON.stringify(part.data);
+  return part.raw !== undefined ? '(binary)' : '';
+}
+
+function partView(part: Part): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  if (part.text !== undefined) out.text = part.text;
+  if (part.url !== undefined) out.url = part.url;
+  if (part.data !== undefined) out.data = part.data;
+  if (part.raw !== undefined) out.raw = part.raw;
+  if (part.filename) out.filename = part.filename;
+  if (part.mediaType) out.mediaType = part.mediaType;
+  return out;
+}
+
+function lastMessageText(task: Task): string {
+  const last = task.history?.length ? task.history[task.history.length - 1] : task.status.message;
+  return cut(messageText(last), LAST_MESSAGE_MAX);
+}
+
+function writer(task: Task, message: Message): string {
+  const meta = message.metadata?.[ITERM_META] as { from?: string } | undefined;
+  if (meta?.from) return meta.from;
+  const t = itermMeta(task);
+  return message.role === 'ROLE_AGENT' ? t.to : t.from;
+}
+
+/** The compact form task_wait returns per task: no history. */
+export function compactTask(task: Task) {
+  const meta = itermMeta(task);
+  return {
+    id: task.id,
+    from: meta.from,
+    to: meta.to,
+    state: toShortState(task.status.state),
+    ...(meta.stalled ? { stalled: true } : {}),
+    lastMessage: lastMessageText(task),
+    artifacts: (task.artifacts ?? []).map(a => ({
+      name: a.name ?? a.artifactId,
+      ...(a.parts.length ? { value: cut(partValue(a.parts[0]), ARTIFACT_VALUE_MAX) } : {}),
+    })),
+  };
+}
+
+/** The whole task for task_get: state, history and artifacts, with short state names. */
+export function taskView(task: Task, historyLength?: number) {
+  const meta = itermMeta(task);
+  let history = task.history ?? [];
+  if (historyLength !== undefined) history = historyLength === 0 ? [] : history.slice(-historyLength);
+  return {
+    id: task.id,
+    contextId: task.contextId,
+    from: meta.from,
+    to: meta.to,
+    state: toShortState(task.status.state),
+    ...(meta.stalled ? { stalled: true } : {}),
+    createdAt: meta.createdAt,
+    updatedAt: task.status.timestamp,
+    history: history.map(m => {
+      const nonText = m.parts.filter(p => typeof p.text !== 'string');
+      return {
+        from: writer(task, m),
+        text: messageText(m),
+        ...(nonText.length ? { parts: nonText.map(partView) } : {}),
+      };
+    }),
+    artifacts: (task.artifacts ?? []).map(a => ({
+      artifactId: a.artifactId,
+      name: a.name,
+      ...(a.description ? { description: a.description } : {}),
+      parts: a.parts.map(partView),
+    })),
+  };
+}
+
+/** One `{ name, description?, text? | url? | data? }` from task_update, as an A2A Artifact with one Part. */
+export function toArtifactInput(raw: unknown, index: number): ArtifactInput {
+  const a = raw as Args | null;
+  if (!a || typeof a !== 'object') throw new Error(`artifacts[${index}] must be an object`);
+  const name = str(a.name, `artifacts[${index}].name`, { required: true })!;
+  const description = str(a.description, `artifacts[${index}].description`);
+  const given = (['text', 'url', 'data'] as const).filter(k => a[k] !== undefined && a[k] !== null);
+  if (given.length !== 1) throw new Error(`artifacts[${index}] ("${name}") needs exactly one of text, url or data`);
+  const kind = given[0];
+  if (kind !== 'data' && typeof a[kind] !== 'string') throw new Error(`artifacts[${index}].${kind} must be a string`);
+  const part: Part = { [kind]: a[kind] };
+  return { name, ...(description ? { description } : {}), parts: [part] };
+}
+
+export default class TaskTools {
+  readonly store: TaskStore;
+  readonly projects: ProjectStore;
+  readonly events: EventLog;
+  private self: () => string | undefined;
+  private send: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  private now: () => number;
+  private sleep: (ms: number) => Promise<void>;
+  private pollMs: number;
+
+  constructor(deps: TaskToolsDeps = {}) {
+    this.store = deps.store ?? new TaskStore();
+    this.projects = deps.projects ?? new ProjectStore();
+    this.events = deps.events ?? new EventLog();
+    this.self = deps.self ?? (() => ownSessionId());
+    this.send = deps.send ?? (messages => new SessionIO().send(messages));
+    this.now = deps.now ?? Date.now;
+    this.sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
+    this.pollMs = deps.pollMs ?? 1000;
+  }
+
+  /** Runs a tool by name. The result is plain data for JSON. */
+  async call(name: TaskToolName, args: Args = {}): Promise<unknown> {
+    switch (name) {
+      case 'task_send': return this.taskSend(args);
+      case 'task_get': return this.taskGet(args);
+      case 'task_update': return this.taskUpdate(args);
+      case 'task_reply': return this.taskReply(args);
+      case 'task_cancel': return this.taskCancel(args);
+      case 'task_wait': return this.taskWait(args);
+    }
+  }
+
+  /**
+   * Who is calling, from the pane the call comes from. With no projectId, the
+   * project the caller belongs to (an error if none or several).
+   */
+  caller(projectId?: string): Caller {
+    const pane = this.self();
+    if (!pane) throw new Error("Can't tell which pane this call comes from, so the task tools can't tell who you are. Use them from a pane that is registered in a project.");
+    const memberships: Caller[] = [];
+    for (const project of this.projects.list()) {
+      if (projectId !== undefined && project.id !== projectId) continue;
+      if (project.orchestratorSessionId === pane) memberships.push({ project, label: 'orchestrator', pane });
+      const member = project.sessions.find(s => s.sessionId === pane);
+      if (member) memberships.push({ project, label: member.label, pane });
+    }
+    if (projectId !== undefined) {
+      this.projects.requireProject(projectId);
+      if (memberships.length === 0) throw new Error(`Your pane (${pane}) is not a member of project ${projectId}.`);
+    } else if (memberships.length === 0) {
+      throw new Error(`Your pane (${pane}) is not a member of any project, so you can't use the task tools.`);
+    } else if (memberships.length > 1) {
+      throw new Error(`You are a member of several projects (${memberships.map(m => m.project.id).join(', ')}); pass projectId.`);
+    }
+    return memberships[0];
+  }
+
+  private loadTask(caller: Caller, taskId: string): Task {
+    const task = this.store.get(caller.project.id, taskId);
+    if (!task) throw new Error(`TaskNotFoundError: no task ${taskId} in project ${caller.project.id}.`);
+    return task;
+  }
+
+  private canSee(caller: Caller, task: Task): boolean {
+    const meta = itermMeta(task);
+    return caller.label === 'orchestrator' || caller.label === meta.from || caller.label === meta.to;
+  }
+
+  /** The agent pane of a member, or undefined for the orchestrator, shells and unknown labels. */
+  private paneOf(project: Project, label: string): string | undefined {
+    if (label === 'orchestrator') return undefined;
+    const member = project.sessions.find(s => s.label === label && s.kind === 'agent');
+    if (!member || member.sessionId === project.orchestratorSessionId) return undefined;
+    return member.sessionId;
+  }
+
+  /**
+   * Types a short line into a member's pane, marked as from the caller. Never
+   * the orchestrator's pane (it learns through task_wait and events), and
+   * never the caller's own.
+   */
+  private async nudge(caller: Caller, label: string, text: string): Promise<NudgeResult> {
+    const sessionId = this.paneOf(caller.project, label);
+    if (!sessionId || sessionId === caller.pane) return { nudged: false };
+    try {
+      const mark = senderMarkFor(sessionId, this.projects, caller.pane);
+      const [r] = await this.send([{ sessionId, text: markMessage(text, mark) }]);
+      if (!r?.ok) return { nudged: false, error: `Could not nudge ${label}: ${r?.error ?? 'unknown error'}` };
+      return {
+        nudged: true,
+        ...(r.possiblyUnsent ? { warning: `The nudge may be sitting unsent in ${label}'s input box.` } : {}),
+      };
+    } catch (error) {
+      return { nudged: false, error: `Could not nudge ${label}: ${(error as Error).message}` };
+    }
+  }
+
+  private async taskSend(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const { project } = caller;
+    const message = str(args.message, 'message', { required: true })!;
+    const contextId = str(args.contextId, 'contextId');
+    const rawTo = args.to;
+    const recipients = [...new Set(Array.isArray(rawTo) ? rawTo.map(String) : rawTo === undefined ? [] : [String(rawTo)])];
+    if (recipients.length === 0) throw new Error('to is required: a member label, or a list of them');
+
+    return Promise.all(recipients.map(async to => {
+      const problem = this.recipientProblem(caller, to);
+      if (problem) return { to, nudged: false, error: problem };
+      const toSessionId = this.paneOf(project, to);
+      let task: Task;
+      try {
+        task = this.store.create(project.id, {
+          from: caller.label,
+          to,
+          ...(toSessionId ? { toSessionId } : {}),
+          message,
+          ...(contextId ? { contextId } : {}),
+        });
+      } catch (error) {
+        return { to, nudged: false, error: (error as Error).message };
+      }
+      const n = await this.nudge(caller, to, `${task.id}: ${summarize(message)} (task_get "${task.id}" for the full task)`);
+      return { taskId: task.id, to, ...n };
+    }));
+  }
+
+  private recipientProblem(caller: Caller, to: string): string | undefined {
+    if (to === caller.label) return `You can't send a task to yourself (${to}).`;
+    if (to === 'orchestrator') return undefined;
+    const member = caller.project.sessions.find(s => s.label === to);
+    if (!member) return `${to} is not a member of project ${caller.project.id}.`;
+    if (member.kind !== 'agent') return `${to} is a shell pane, not an agent; tasks go to agents.`;
+    if (member.sessionId === caller.pane) return `You can't send a task to yourself (${to}).`;
+    return undefined;
+  }
+
+  private taskGet(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const task = this.loadTask(caller, taskId);
+    if (!this.canSee(caller, task)) throw new Error(`Not allowed: ${taskId} is between ${itermMeta(task).from} and ${itermMeta(task).to}; only they and the orchestrator may read it.`);
+    let historyLength: number | undefined;
+    if (args.historyLength !== undefined && args.historyLength !== null) {
+      historyLength = Number(args.historyLength);
+      if (!Number.isInteger(historyLength) || historyLength < 0) throw new Error('historyLength must be a whole number, 0 or more');
+    }
+    return taskView(task, historyLength);
+  }
+
+  private async taskUpdate(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const task = this.loadTask(caller, taskId);
+    const meta = itermMeta(task);
+    if (caller.label !== meta.to) throw new Error(`Not allowed: only the assignee (${meta.to}) can update ${taskId}.`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; a finished task can't be updated.`);
+
+    const rawState = str(args.state, 'state');
+    if (rawState !== undefined && !UPDATE_STATES.includes(rawState as ShortState)) {
+      throw new Error(`state must be one of ${UPDATE_STATES.join(', ')}`);
+    }
+    const state = rawState as ShortState | undefined;
+    const message = str(args.message, 'message');
+    if (state && MESSAGE_STATES.includes(state) && !message) {
+      throw new Error(`state ${state} needs a message: ${state === 'input-required' || state === 'auth-required' ? 'the question' : state === 'completed' ? 'the one-sentence result' : 'the reason'}.`);
+    }
+    if (args.artifacts !== undefined && !Array.isArray(args.artifacts)) throw new Error('artifacts must be an array');
+    const artifacts = (args.artifacts as unknown[] | undefined)?.map(toArtifactInput);
+    if (!state && !message && !artifacts?.length) throw new Error('Nothing to update: pass state, message or artifacts.');
+
+    const updated = this.store.update(caller.project.id, taskId, {
+      by: caller.label,
+      ...(state ? { state: toTaskState(state) } : {}),
+      ...(message ? { message } : {}),
+      ...(artifacts?.length ? { artifacts } : {}),
+    });
+    const short = toShortState(updated.status.state);
+    const result: Record<string, unknown> = { taskId, state: short };
+    if (state && NUDGE_SENDER_STATES.includes(state)) {
+      Object.assign(result, await this.nudge(caller, meta.from, `${taskId} ${state}: ${summarize(message!)}`));
+    } else {
+      result.nudged = false;
+    }
+    return result;
+  }
+
+  private async taskReply(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const message = str(args.message, 'message', { required: true })!;
+    const task = this.loadTask(caller, taskId);
+    const meta = itermMeta(task);
+    if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
+    if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; use task_update to answer.`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; send a new task instead.`);
+
+    const updated = this.store.update(caller.project.id, taskId, {
+      by: caller.label,
+      message,
+      ...(needsClient(task.status.state) ? { state: toTaskState('working') } : {}),
+    });
+    const n = await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(message)} (task_get "${taskId}" for the full text)`);
+    return { taskId, state: toShortState(updated.status.state), ...n };
+  }
+
+  private async taskCancel(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const reason = str(args.reason, 'reason');
+    const task = this.loadTask(caller, taskId);
+    const meta = itermMeta(task);
+    if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
+    if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toShortState(task.status.state)}.`);
+
+    const updated = this.store.update(caller.project.id, taskId, {
+      by: caller.label,
+      state: toTaskState('canceled'),
+      ...(reason ? { message: reason } : {}),
+    });
+    const n = await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`);
+    return { taskId, state: toShortState(updated.status.state), ...n };
+  }
+
+  private async taskWait(args: Args) {
+    const caller = this.caller(str(args.projectId, 'projectId'));
+    const { project, label } = caller;
+    const isOrchestrator = label === 'orchestrator';
+
+    const returnWhen = args.returnWhen === undefined ? 'any' : args.returnWhen;
+    if (returnWhen !== 'any' && returnWhen !== 'all') throw new Error('returnWhen must be "any" or "all"');
+    const seconds = args.timeoutSeconds === undefined || args.timeoutSeconds === null ? DEFAULT_WAIT_SECONDS : Number(args.timeoutSeconds);
+    if (!Number.isFinite(seconds)) throw new Error('timeoutSeconds must be a number');
+    const deadline = this.now() + Math.min(MAX_WAIT_SECONDS, Math.max(0, seconds)) * 1000;
+
+    let explicit: Set<string> | undefined;
+    if (args.taskIds !== undefined && args.taskIds !== null) {
+      if (!Array.isArray(args.taskIds)) throw new Error('taskIds must be an array of task ids');
+      if (args.taskIds.length) {
+        explicit = new Set(args.taskIds.map(String));
+        for (const id of explicit) {
+          const task = this.loadTask(caller, id);
+          if (!this.canSee(caller, task)) throw new Error(`Not allowed: ${id} is between ${itermMeta(task).from} and ${itermMeta(task).to}.`);
+        }
+      }
+    }
+
+    const watchesByDefault = (from: string, to: string) => isOrchestrator || from === label || to === label;
+    /** Open tasks to watch right now: the explicit ones, or by default what the caller sent or was assigned (orchestrator: all). */
+    const watchedTasks = (): Task[] => explicit
+      ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t))
+      : this.store.list(project.id).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
+    const relevant = (d: TaskEventData) => explicit ? explicit.has(d.taskId) : watchesByDefault(d.from, d.to);
+
+    let allSet: Task[] | undefined;
+    if (returnWhen === 'all') {
+      allSet = watchedTasks().filter(t => explicit || isOpen(t.status.state));
+      if (allSet.length === 0) return { changed: [], message: 'No open tasks to wait for.', cursor: encodeCursor({ ...this.positions(args.cursor), [project.id]: this.events.lastSeq(project.id) }) };
+    }
+
+    const given = args.cursor !== undefined && args.cursor !== null && args.cursor !== '' ? this.positions(args.cursor) : undefined;
+    const positions: Positions = { ...(given ?? {}) };
+    if (positions[project.id] === undefined) positions[project.id] = this.baseline(project.id, label);
+    const { start, truncated } = this.events.resume([project.id], positions);
+    let seen = start[project.id];
+    const base = { ...positions };
+
+    const snapshot = !given && explicit
+      ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t) && settled(t!.status.state))
+      : [];
+
+    const changedIds: string[] = snapshot.map(t => t.id);
+    for (;;) {
+      const fresh = this.events.after(project.id, seen);
+      const cursor = () => encodeCursor({ ...base, [project.id]: fresh.length ? fresh[fresh.length - 1].seq : seen });
+      const extra = truncated ? { truncated: true } : {};
+
+      for (const id of this.changedIds(fresh, relevant, label)) {
+        const at = changedIds.indexOf(id);
+        if (at >= 0) changedIds.splice(at, 1);
+        changedIds.push(id);
+      }
+      const attention = this.attention(fresh, watchedTasks, label);
+
+      let ready = false;
+      if (returnWhen === 'all') {
+        const current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
+        ready = current.every(t => settled(t.status.state));
+        if (ready) return { changed: current.map(compactTask), ...(attention.length ? { attention } : {}), cursor: cursor(), ...extra };
+      }
+      if (returnWhen === 'any' ? changedIds.length > 0 || attention.length > 0 : attention.length > 0) {
+        const tasks = changedIds.map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t));
+        return { changed: tasks.map(compactTask), ...(attention.length ? { attention } : {}), ...this.pending(project.id, returnWhen, explicit, allSet, tasks), cursor: cursor(), ...extra };
+      }
+      if (this.now() >= deadline) {
+        const tasks = changedIds.map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t));
+        return { changed: tasks.map(compactTask), timedOut: true, ...this.pending(project.id, returnWhen, explicit, allSet, tasks), cursor: cursor(), ...extra };
+      }
+      if (fresh.length) seen = fresh[fresh.length - 1].seq;
+      await this.sleep(Math.min(this.pollMs, Math.max(0, deadline - this.now())));
+    }
+  }
+
+  /** Ids of watched tasks with a change by someone else in `events`, oldest change first. */
+  private changedIds(events: LoggedEvent[], relevant: (d: TaskEventData) => boolean, label: string): string[] {
+    const ids: string[] = [];
+    for (const e of events) {
+      if (e.name !== 'task.updated') continue;
+      const d = e.data as unknown as TaskEventData;
+      if (d.by === label || !relevant(d)) continue;
+      const at = ids.indexOf(d.taskId);
+      if (at >= 0) ids.splice(at, 1);
+      ids.push(d.taskId);
+    }
+    return ids;
+  }
+
+  /** worker.attention events for assignees of watched open tasks. */
+  private attention(events: LoggedEvent[], watchedTasks: () => Task[], label: string) {
+    const raised = events.filter(e => e.name === 'worker.attention');
+    if (raised.length === 0) return [];
+    const open = watchedTasks().filter(t => isOpen(t.status.state) && itermMeta(t).to !== label);
+    const out = new Map<string, { label: string; kind: unknown; reason?: unknown; tasks: string[] }>();
+    for (const e of raised) {
+      const who = String(e.data.label);
+      const tasks = open.filter(t => itermMeta(t).to === who).map(t => t.id);
+      if (tasks.length === 0) continue;
+      out.set(`${who}/${e.data.kind}`, { label: who, kind: e.data.kind, ...(e.data.reason ? { reason: e.data.reason } : {}), tasks });
+    }
+    return [...out.values()];
+  }
+
+  /** Open watched tasks that did not change, so the caller knows what is still running. */
+  private pending(projectId: string, returnWhen: string, explicit: Set<string> | undefined, allSet: Task[] | undefined, changed: Task[]) {
+    if (!explicit && returnWhen !== 'all') return {};
+    const done = new Set(changed.map(t => t.id));
+    const ids = (allSet ? allSet.map(t => t.id) : [...explicit!])
+      .filter(id => !done.has(id))
+      .filter(id => {
+        const t = this.store.get(projectId, id);
+        return t && isOpen(t.status.state);
+      });
+    return ids.length ? { pending: ids } : {};
+  }
+
+  private positions(cursor: unknown): Positions {
+    if (cursor === undefined || cursor === null || cursor === '') return {};
+    const decoded = typeof cursor === 'string' ? decodeCursor(cursor) : undefined;
+    if (!decoded) throw new Error('Invalid cursor: pass the cursor a previous task_wait returned.');
+    return decoded;
+  }
+
+  /** Without a cursor, a wait starts after the caller's own latest change (or from now), so news that came in since is not missed. */
+  private baseline(projectId: string, label: string): number {
+    const all = this.events.entries(projectId);
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i].name === 'task.updated' && all[i].data.by === label) return all[i].seq;
+    }
+    return all.length ? all[all.length - 1].seq : 0;
+  }
+}

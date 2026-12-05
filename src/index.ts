@@ -18,6 +18,7 @@ import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
 
 const projectIdProperty = {
   type: "string",
@@ -230,6 +231,111 @@ const sessionIdProperty = {
   type: "string",
   description: "Optional iTerm session id (from create_session or list_sessions). Defaults to the active session of the frontmost window."
 };
+
+const taskProjectIdProperty = {
+  type: "string",
+  description: "Project id. Leave it out: it is the project you are a member of (an error if none or several)."
+};
+
+/** The task_* tools (docs/a2a-design.md), only listed when ITERM_MCP_A2A=1. */
+const taskToolSchemas = (): ListToolsResult["tools"] => [
+  {
+    name: "task_send",
+    description: "Gives work to one or more project members as a task (state submitted) and types a short nudge into each agent's pane so it wakes up. The orchestrator is never nudged; it sees changes through task_wait. Use it instead of send_to_sessions for assignments, questions and requests between members. Returns [{ taskId, to, nudged, error? }], one per recipient.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Must be agent members of the project, not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        message: { type: "string", description: "The brief or question. Say what done looks like." },
+        contextId: { type: "string", description: "Optional: group this task with earlier ones (use the contextId of a related task)." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["to", "message"]
+    }
+  },
+  {
+    name: "task_get",
+    description: "Reads a task: state, message history and artifacts. Only the sender, the assignee and the orchestrator may read it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages (0 for none). Default: all." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_update",
+    description: "Assignee only. Updates your task: set its state, add a message, attach artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, the one-sentence result, the reason); then end your turn. The sender is nudged if it is a worker. A finished task can't be updated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        state: { type: "string", enum: [...UPDATE_STATES], description: "The new state." },
+        message: { type: "string", description: "The question, the result or the reason, or a progress note." },
+        artifacts: {
+          type: "array",
+          description: "Results to attach, e.g. a branch, a test summary, file paths.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              description: { type: "string" },
+              text: { type: "string" },
+              url: { type: "string" },
+              data: { description: "Any JSON value." }
+            },
+            required: ["name"]
+          }
+        },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_reply",
+    description: "Sender or orchestrator. Adds a message to a task (an answer to a question, or new instructions). If the task was input-required or auth-required it goes back to working. Types a nudge into the assignee's pane. Fails on a finished task: send a new one.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        message: { type: "string", description: "The answer or instruction." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId", "message"]
+    }
+  },
+  {
+    name: "task_cancel",
+    description: "Sender or orchestrator. Cancels an open task and tells the assignee to stop.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        reason: { type: "string", description: "Why. Shown to the assignee." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_wait",
+    description: `Waits (up to ${MAX_WAIT_SECONDS} s) for news on tasks, polling the project's event log about once a second. Returns when a watched task changes, or (returnWhen "all") when every watched task is finished or needs input, or on timeout. Also returns early with \`attention\` when an assignee of a watched task needs someone (approval prompt, stalled, ...), since a stuck worker can't update its task. Watches by default every open task you sent or were assigned (orchestrator: every task in the project). Result: { changed: [{ id, from, to, state, stalled?, lastMessage, artifacts }], attention?, pending?, timedOut?, cursor }. Pass the cursor to the next call so nothing is missed. Use task_get for a task's full history.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskIds: { type: "array", items: { type: "string" }, description: "Only these tasks. Default: all your open tasks." },
+        returnWhen: { type: "string", enum: ["any", "all"], description: "\"any\" (default): the first change. \"all\": when every watched task is finished or needs input." },
+        timeoutSeconds: { type: "number", minimum: 0, maximum: MAX_WAIT_SECONDS, description: "Default 50, max 60." },
+        cursor: { type: "string", description: "The cursor from the previous task_wait." },
+        projectId: taskProjectIdProperty
+      }
+    }
+  }
+];
 
 const listTools = async (): Promise<ListToolsResult> => {
   return {
@@ -573,12 +679,17 @@ const listTools = async (): Promise<ListToolsResult> => {
           },
           required: ["sessionId", "workingDirectory"]
         }
-      }
+      },
+      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never))
     ]
   };
 };
 
 async function handleToolCall(request: CallToolRequest): Promise<CallToolResult> {
+  if (isTaskTool(request.params.name)) {
+    if (!listedTaskTools().includes(request.params.name)) throw new Error("Unknown tool");
+    return text(JSON.stringify(await new TaskTools().call(request.params.name, request.params.arguments ?? {})));
+  }
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
