@@ -150,6 +150,22 @@ describe('SessionManager.listSessions / closeSession', () => {
     ]);
   });
 
+  test('reads id, name and tty of a tab as lists, with the per-pane read only as a fallback', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    await new SessionManager(runner).listSessions();
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set paneNames to (get name of sessions of tab ti of w)');
+    expect(script).toContain('set paneTtys to (get tty of sessions of tab ti of w)');
+    const bulk = script.indexOf('if bulk then');
+    const fallback = script.indexOf('(name of s)');
+    expect(bulk).toBeGreaterThan(-1);
+    expect(fallback).toBeGreaterThan(script.indexOf('else', bulk));
+    // Row and error formats are unchanged.
+    expect(script.match(/"ROW" & sep/g)).toHaveLength(2);
+    expect(script.match(/"ERR" & sep/g)).toHaveLength(3);
+  });
+
   test('no generated script uses "contents of" inside the iTerm tell block', async () => {
     const scripts = [];
     const runner = jest.fn(async (script) => { scripts.push(script); return ''; });

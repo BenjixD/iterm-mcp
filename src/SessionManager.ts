@@ -398,17 +398,39 @@ end tell`;
     try
       set w to window id wid
       repeat with ti from 1 to (count of tabs of w)
-        repeat with si from 1 to (count of sessions of tab ti of w)
-          try
-            set s to session si of tab ti of w
-            set sid to id of s
-            set isCur to "false"
-            if sid is currentId then set isCur to "true"
-            set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
-          on error errMsg number errNum
-            set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-          end try
-        end repeat
+        -- One Apple event per property and tab, not per pane; if that fails,
+        -- fall back to reading the panes of this tab one at a time.
+        set bulk to false
+        try
+          set paneIds to (get id of sessions of tab ti of w)
+          set paneNames to (get name of sessions of tab ti of w)
+          set paneTtys to (get tty of sessions of tab ti of w)
+          set bulk to ((count of paneNames) is (count of paneIds)) and ((count of paneTtys) is (count of paneIds))
+        end try
+        if bulk then
+          repeat with si from 1 to (count of paneIds)
+            try
+              set sid to item si of paneIds
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        else
+          repeat with si from 1 to (count of sessions of tab ti of w)
+            try
+              set s to session si of tab ti of w
+              set sid to id of s
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        end if
       end repeat
     on error errMsg number errNum
       set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed
