@@ -175,7 +175,39 @@ describe('events/stream', () => {
   const until = async (f, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
 
   test('lists push-only event types', () => {
-    expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['worker.done', ['push']], ['worker.status', ['push']]]);
+    expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['worker.done', ['push']], ['worker.status', ['push']], ['task.updated', ['push']]]);
+  });
+
+  test('task.updated has a payload schema for TaskEventData and takes projectId and labels', () => {
+    const t = eventTypeList().find(e => e.name === 'task.updated');
+    expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels']);
+    expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled']);
+    expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
+    expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
+    expect(eventTypeList().find(e => e.name === 'worker.attention').payloadSchema.properties.kind.enum).toContain('stalled');
+  });
+
+  test('task.updated events match labels against the task\'s from or to, and carry a cursor', async () => {
+    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { pollMs: 10_000, tailMs: 10 });
+    const task = (taskId, from, to) => ({ projectId: 'team', taskId, contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED', timestamp: '2026-12-05T10:00:00.000Z' }, from, to, by: from });
+    const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', labels: ['api'] }, cursor: null });
+    await until(() => s.got.length >= 1);
+    log.append('team', 'task.updated', task('T-1', 'orchestrator', 'api')); // to
+    log.append('team', 'task.updated', task('T-2', 'web', 'orchestrator')); // neither
+    log.append('team', 'worker.done', { label: 'api', kind: 'done' }); // other type
+    log.append('team', 'task.updated', task('T-3', 'api', 'orchestrator')); // from
+    await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= 2);
+    await s.stop();
+    const ev = s.got.filter(n => n.method === 'notifications/events/event');
+    expect(ev.map(n => [n.params.eventId, n.params.data.taskId])).toEqual([['team:1', 'T-1'], ['team:4', 'T-3']]);
+    expect(decodeCursor(ev[1].params.cursor)).toEqual({ team: 4 });
+
+    // Without labels every task event of the project; resuming from a cursor replays what was missed.
+    log.append('team', 'task.updated', task('T-4', 'web', 'orchestrator'));
+    const r = run(hub, { name: 'task.updated', arguments: { projectId: 'team' }, cursor: ev[1].params.cursor });
+    await until(() => r.got.length >= 2);
+    await r.stop();
+    expect(r.got[1].params).toMatchObject({ name: 'task.updated', eventId: 'team:5', data: { taskId: 'T-4' } });
   });
 
   test('confirms, delivers matching events with a cursor each, and resumes from that cursor', async () => {

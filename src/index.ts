@@ -12,12 +12,14 @@ import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, p
 import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
+import { parseSkills } from "./AgentCard.js";
 import ModelSwitcher from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
+import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
 
 const projectIdProperty = {
   type: "string",
@@ -143,6 +145,22 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
   return `${summary}\n${lines.join("\n")}`;
 }
 
+const skillsProperty = {
+  type: "array",
+  description: "What this agent can do, for its A2A Agent Card and the team file's roster. Without skills the card has one skill made from the label and role.",
+  items: {
+    type: "object",
+    properties: {
+      id: { type: "string", description: "Skill id. Defaults to a slug of the name." },
+      name: { type: "string", description: "Short skill name, shown in the roster." },
+      description: { type: "string", description: "What the skill does." },
+      tags: { type: "array", items: { type: "string" }, description: "Keywords. Defaults to [projectId, \"worker\"]." },
+      examples: { type: "array", items: { type: "string" }, description: "Example requests." }
+    },
+    required: ["name", "description"]
+  }
+};
+
 const launchAgentProperties = {
             sessionId: { type: "string", description: "The iTerm session to start the agent in (from create_session). It should be at a shell prompt." },
             workingDirectory: { type: "string", description: "Directory to start in, usually the repo root. Absolute or ~/ path." },
@@ -150,6 +168,7 @@ const launchAgentProperties = {
             promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the brief. Use it to give several agents the same brief. If it contains {{label}} or the other placeholders, each agent gets its own filled-in copy (so a shared brief can tell each agent who it is); otherwise the file is used as is." },
             label: { type: "string", description: "Short task name, e.g. 'api-auth'. Also used for the brief file name." },
             role: { type: "string", description: "One line on what this agent is responsible for. Listed in the project's team file so other members know who owns what." },
+            skills: skillsProperty,
             projectId: { type: "string", description: "Project to register this agent in." },
             extraArgs: { type: "string", description: "Extra CLI flags for the agent, e.g. '--permission-mode plan'." },
             model: { type: "string", description: "Model for the agent. Leave it out for the default: $ITERM_MCP_WORKER_MODEL if set, else Claude Sonnet 5.5 (claude-sonnet-5-5). Takes a model name such as 'claude-opus-5-5' or, for opencode, 'provider/model'. For opencode it is checked against the models allowed in workingDirectory first: a bare name is taken as anthropic's, and if that provider isn't allowed but the same model is available through another (e.g. openrouter), that one is used. 'default' leaves it to the agent CLI." },
@@ -218,6 +237,7 @@ const toLaunchOptions = (a: any) => ({
   promptFile: optionalString(a?.promptFile),
   label: optionalString(a?.label),
   role: optionalString(a?.role),
+  skills: parseSkills(a?.skills),
   projectId: optionalString(a?.projectId),
   extraArgs: optionalString(a?.extraArgs),
   model: optionalString(a?.model),
@@ -230,6 +250,130 @@ const sessionIdProperty = {
   type: "string",
   description: "Optional iTerm session id (from create_session or list_sessions). Defaults to the active session of the frontmost window."
 };
+
+const taskProjectIdProperty = {
+  type: "string",
+  description: "Project id. Leave it out: it is the project you are a member of (an error if none or several)."
+};
+
+/** The task_* tools (docs/a2a-design.md), only listed when ITERM_MCP_A2A=1. */
+const taskToolSchemas = (): ListToolsResult["tools"] => [
+  {
+    name: "task_send",
+    description: "Gives work to one or more project members as a task (state submitted) and types a short nudge into each agent's pane so it wakes up. The orchestrator is never nudged; it sees changes through task_wait. Use it instead of send_to_sessions for assignments, questions and requests between members. Returns [{ taskId, to, nudged, error? }], one per recipient.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Must be agent members of the project, not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        message: { type: "string", description: "The brief or question. Say what done looks like." },
+        contextId: { type: "string", description: "Optional: group this task with earlier ones (use the contextId of a related task)." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["to", "message"]
+    }
+  },
+  {
+    name: "task_get",
+    description: "Reads a task: state, message history and artifacts. Only the sender, the assignee and the orchestrator may read it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages (0 for none). Default: all." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_list",
+    description: "A2A ListTasks: lists tasks, newest update first, one page at a time. The orchestrator sees every task in the project; other members see the tasks they sent or were assigned. Result: { tasks: [{ id, contextId, from, to, state, createdAt, updatedAt, history, artifacts? }], nextPageToken, pageSize, totalSize }. nextPageToken is \"\" on the last page; pass it as pageToken to get the next one. Artifacts are left out unless includeArtifacts is true.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        contextId: { type: "string", description: "Only tasks in this context." },
+        state: { type: "string", enum: ["submitted", "working", "input-required", "auth-required", "completed", "failed", "canceled", "rejected"], description: "Only tasks in this state." },
+        from: { type: "string", description: "Only tasks sent by this member label." },
+        to: { type: "string", description: "Only tasks assigned to this member label." },
+        statusTimestampAfter: { type: "string", description: "Only tasks whose state changed at or after this ISO 8601 time, e.g. 2026-12-05T10:00:00Z." },
+        pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Tasks per page. Default 50." },
+        pageToken: { type: "string", description: "The nextPageToken from the previous page." },
+        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages of each task (0 for none). Default: all." },
+        includeArtifacts: { type: "boolean", description: "Include each task's artifacts. Default false." },
+        projectId: taskProjectIdProperty
+      }
+    }
+  },
+  {
+    name: "task_update",
+    description: "Assignee only. Updates your task: set its state, add a message, attach artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, the one-sentence result, the reason); then end your turn. The sender is nudged if it is a worker. A finished task can't be updated.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        state: { type: "string", enum: [...UPDATE_STATES], description: "The new state." },
+        message: { type: "string", description: "The question, the result or the reason, or a progress note." },
+        artifacts: {
+          type: "array",
+          description: "Results to attach, e.g. a branch, a test summary, file paths.",
+          items: {
+            type: "object",
+            properties: {
+              name: { type: "string" },
+              description: { type: "string" },
+              text: { type: "string" },
+              url: { type: "string" },
+              data: { description: "Any JSON value." }
+            },
+            required: ["name"]
+          }
+        },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_reply",
+    description: "Sender or orchestrator. Adds a message to a task (an answer to a question, or new instructions). If the task was input-required or auth-required it goes back to working. Types a nudge into the assignee's pane. Fails on a finished task: send a new one.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        message: { type: "string", description: "The answer or instruction." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId", "message"]
+    }
+  },
+  {
+    name: "task_cancel",
+    description: "Sender or orchestrator. Cancels an open task and tells the assignee to stop.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskId: { type: "string", description: "Task id, e.g. T-7." },
+        reason: { type: "string", description: "Why. Shown to the assignee." },
+        projectId: taskProjectIdProperty
+      },
+      required: ["taskId"]
+    }
+  },
+  {
+    name: "task_wait",
+    description: `Waits (up to ${MAX_WAIT_SECONDS} s) for news on tasks, polling the project's event log about once a second. Returns when a watched task changes, or (returnWhen "all") when every watched task is finished or needs input, or on timeout. Also returns early with \`attention\` when an assignee of a watched task needs someone (approval prompt, stalled, ...), since a stuck worker can't update its task. Watches by default every open task you sent or were assigned (orchestrator: every task in the project). Result: { changed: [{ id, from, to, state, stalled?, lastMessage, artifacts }], attention?, pending?, timedOut?, cursor }. Pass the cursor to the next call so nothing is missed. Use task_get for a task's full history.`,
+    inputSchema: {
+      type: "object",
+      properties: {
+        taskIds: { type: "array", items: { type: "string" }, description: "Only these tasks. Default: all your open tasks." },
+        returnWhen: { type: "string", enum: ["any", "all"], description: "\"any\" (default): the first change. \"all\": when every watched task is finished or needs input." },
+        timeoutSeconds: { type: "number", minimum: 0, maximum: MAX_WAIT_SECONDS, description: "Default 50, max 60." },
+        cursor: { type: "string", description: "The cursor from the previous task_wait." },
+        projectId: taskProjectIdProperty
+      }
+    }
+  }
+];
 
 const listTools = async (): Promise<ListToolsResult> => {
   return {
@@ -530,7 +674,8 @@ const listTools = async (): Promise<ListToolsResult> => {
             workingDirectory: { type: "string", description: "Only for a pane not registered in a project (or to change it)." },
             promptFile: { type: "string", description: "Only for a pane not registered in a project, or to start it on a different brief." },
             label: { type: "string", description: "Only to change the label." },
-            role: { type: "string", description: "Only to change the role." }
+            role: { type: "string", description: "Only to change the role." },
+            skills: { ...skillsProperty, description: "Only to change the skills (see launch_agent)." }
           },
           required: ["sessionId"]
         }
@@ -573,12 +718,17 @@ const listTools = async (): Promise<ListToolsResult> => {
           },
           required: ["sessionId", "workingDirectory"]
         }
-      }
+      },
+      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never))
     ]
   };
 };
 
 async function handleToolCall(request: CallToolRequest): Promise<CallToolResult> {
+  if (isTaskTool(request.params.name)) {
+    if (!listedTaskTools().includes(request.params.name)) throw new Error("Unknown tool");
+    return text(JSON.stringify(await new TaskTools().call(request.params.name, request.params.arguments ?? {})));
+  }
   switch (request.params.name) {
     case "write_to_terminal": {
       let executor = new CommandExecutor();
@@ -916,6 +1066,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         promptFile: optionalString(args.promptFile),
         label: optionalString(args.label),
         role: optionalString(args.role),
+        skills: parseSkills(args.skills),
       });
       const head = `${result.quitPrevious ? "Quit the old agent and restarted" : "Started"} "${result.label}" in session ${sessionId}.${result.removedAgentSessionId ? ` Deleted its old opencode session ${result.removedAgentSessionId}, which never got a reply.` : ""}`;
       const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;

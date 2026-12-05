@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Start several agent workers (Claude Code or opencode, matching yours) as separate conversations in iTerm panes the user can watch, type to, and resume later, grouped into one project. Use when the user wants several other sessions, agents, workers or players to do something themselves, in parallel or interacting (a plan's action items, features built in parallel, competing approaches, a game or debate between agents), or asks to fan out, parallelize, split up or kick off work. Prefer this over built-in subagents whenever the user may want to follow, steer or continue the workers. Not for agents that only search, read or summarise and report back to you: use subagents for those. For one worker, use iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get
 ---
 
 # Fan out a plan into parallel iTerm workers
@@ -208,3 +208,24 @@ hand-over to ask whether to keep going.
 Before reading worker panes, see "Reading agent panes" in
 `iterm-project-status` (scrolled panes, and grey suggestions that look like
 typed input). Close finished workers only after the user says yes.
+
+## When A2A is on (task_* tools are listed)
+
+The launch and the briefs stay as above; the work after that moves from the
+screen to tasks. If no `task_*` tools are listed, ignore this section.
+
+- Assign each piece of work (the first one too, if the brief only points at
+  the team file) with `task_send` (`to`: a label or an array of labels,
+  `message`), not `send_to_sessions`. Each worker gets a `T-n` nudge and
+  reports with `task_update`.
+- Watch with `task_wait` (Claude Code; a round of at most 60 s, then call it
+  again with the returned `cursor`), or `task.updated` event automations plus
+  `worker.attention` (opencode; see "When A2A is on" in `iterm-project-status`).
+  A worker stuck at a prompt can't update its task, so the screen-based
+  health check still applies.
+- Answer a worker in `input-required` with `task_reply`; `task_get` shows the
+  full task.
+- Offer a team-log pane (count it in `W`): in a spare pane run
+  `touch <log> && tail -f <log>` with `write_to_terminal`, where `<log>` is
+  `~/.iterm-mcp/projects/<id>/a2a-log.md` (under `$ITERM_MCP_HOME` if set),
+  then `add_session_to_project` with `kind: "shell"` and `label: "a2a-log"`.

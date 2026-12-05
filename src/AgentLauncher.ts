@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
-import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
+import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
@@ -35,6 +35,8 @@ export interface LaunchAgentOptions {
   label?: string;
   /** What this agent is responsible for; listed in the project's team file. */
   role?: string;
+  /** What this agent can do, for its Agent Card; saved on the project member. */
+  skills?: ProjectSkill[];
   projectId?: string;
   /** Extra CLI flags, e.g. "--permission-mode acceptEdits". */
   extraArgs?: string;
@@ -101,6 +103,8 @@ export interface RelaunchAgentOptions {
   promptFile?: string;
   label?: string;
   role?: string;
+  /** Only to change the skills. */
+  skills?: ProjectSkill[];
 }
 
 export interface RelaunchAgentResult extends LaunchAgentResult {
@@ -173,7 +177,7 @@ export function expandHome(path: string): string {
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
+export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
 
 /** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
 const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
@@ -447,6 +451,7 @@ export default class AgentLauncher {
       ...(promptFile ? { promptFile } : {}),
       label: options.label ?? entry?.label,
       role: options.role ?? entry?.role,
+      skills: options.skills ?? entry?.skills,
       projectId: project?.id,
       extraArgs: options.extraArgs,
       model: options.model,
@@ -624,6 +629,7 @@ export default class AgentLauncher {
         workingDirectory,
         briefPath,
         role: options.role?.trim() || undefined,
+        skills: options.skills,
         agentSessionId,
       });
     }
