@@ -3,62 +3,11 @@ import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { randomUUID } from 'node:crypto';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../src/EventLog.js';
-import { summarize } from '../../src/TaskStore.js';
+import TaskStore, { summarize } from '../../src/TaskStore.js';
 import TaskTools, { TASK_TOOL_NAMES, isTaskTool, listedTaskTools, toArtifactInput } from '../../src/TaskTools.js';
-import { ITERM_META, TERMINAL_STATES } from '../../src/A2ATypes.js';
-
-/** In-memory TaskStore with the real contract: same ids, roles, events and terminal rule. */
-class FakeTaskStore {
-  tasks = new Map();
-  n = 0;
-  constructor(log) { this.log = log; }
-  parts(content) { return typeof content === 'string' ? [{ text: content }] : content; }
-  emit(projectId, task, by, message, artifacts) {
-    const m = task.metadata[ITERM_META];
-    this.log.append(projectId, 'task.updated', {
-      projectId, taskId: task.id, contextId: task.contextId, status: { state: task.status.state, timestamp: task.status.timestamp },
-      from: m.from, to: m.to, by, ...(message ? { summary: message } : {}), ...(artifacts?.length ? { artifacts: artifacts.map(a => ({ artifactId: a.artifactId, name: a.name })) } : {}),
-    });
-  }
-  create(projectId, input) {
-    const id = `T-${++this.n}`;
-    const message = { messageId: randomUUID(), taskId: id, role: 'ROLE_USER', parts: this.parts(input.message), metadata: { [ITERM_META]: { from: input.from } } };
-    const task = {
-      id, contextId: input.contextId ?? randomUUID(),
-      status: { state: 'TASK_STATE_SUBMITTED', timestamp: new Date().toISOString() },
-      history: [message], artifacts: [],
-      metadata: { [ITERM_META]: { projectId, from: input.from, to: input.to, ...(input.toSessionId ? { toSessionId: input.toSessionId } : {}), createdAt: new Date().toISOString() } },
-    };
-    this.tasks.set(`${projectId}/${id}`, task);
-    this.emit(projectId, task, input.from);
-    return structuredClone(task);
-  }
-  get(projectId, id) { const t = this.tasks.get(`${projectId}/${id}`); return t && structuredClone(t); }
-  list(projectId, filter = {}) {
-    return [...this.tasks.entries()].filter(([k]) => k.startsWith(`${projectId}/`)).map(([, t]) => structuredClone(t)).reverse()
-      .filter(t => !filter.states || filter.states.includes(t.status.state));
-  }
-  update(projectId, id, input) {
-    const task = this.tasks.get(`${projectId}/${id}`);
-    if (!task) throw new Error(`TaskNotFoundError: ${id}`);
-    if (TERMINAL_STATES.includes(task.status.state)) throw new Error(`UnsupportedOperationError: ${id} is terminal`);
-    const meta = task.metadata[ITERM_META];
-    let message;
-    if (input.message !== undefined) {
-      message = { messageId: randomUUID(), taskId: id, role: input.by === meta.to ? 'ROLE_AGENT' : 'ROLE_USER', parts: this.parts(input.message), metadata: { [ITERM_META]: { from: input.by } } };
-      task.history.push(message);
-    }
-    if (input.state) task.status = { state: input.state, timestamp: new Date().toISOString(), ...(message ? { message } : {}) };
-    const added = (input.artifacts ?? []).map(a => ({ artifactId: randomUUID(), ...a }));
-    task.artifacts.push(...added);
-    delete meta.stalled;
-    this.emit(projectId, task, input.by, input.message && this.parts(input.message)[0].text, added);
-    return structuredClone(task);
-  }
-}
+import { ITERM_META } from '../../src/A2ATypes.js';
 
 let home, projects, log, store, tools, sent, pane, sendOutcome, clock;
 
@@ -75,7 +24,7 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-tt-'));
   projects = new ProjectStore(home);
   log = new EventLog(home);
-  store = new FakeTaskStore(log);
+  store = new TaskStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
   projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
   projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
@@ -126,7 +75,8 @@ describe('caller identity', () => {
     expect(await errorOf(call('task_send', { to: 'api', message: 'x' }))).toMatch(/several projects \(team, other\); pass projectId/);
     const [r] = await call('task_send', { to: 'api', message: 'x', projectId: 'team' });
     expect(r.taskId).toBe('T-1');
-    expect(await errorOf(call('task_send', { to: 'api', message: 'x', projectId: 'other' }))).not.toBe('');
+    const [wrong] = await call('task_send', { to: 'api', message: 'x', projectId: 'other' });
+    expect(wrong.error).toMatch(/not a member of project other/);
     as(API);
     expect(await errorOf(call('task_get', { taskId: 'T-1', projectId: 'other' }))).toMatch(/not a member of project other/);
   });
@@ -345,9 +295,9 @@ describe('task_reply', () => {
     expect((await call('task_reply', { taskId: peer.taskId, message: 'a' })).nudged).toBe(true);
     expect(sent[0].text).toMatch(/^\[from web\] T-2 reply: a /);
     as(API);
-    expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/assignee/);
+    expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed: only the sender \(web\)/);
     as(SHELL);
-    expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/not a member|Can't tell/);
+    expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed/);
     projects.addSession('team', { sessionId: 'OTHER', label: 'ops', kind: 'agent' });
     as('OTHER');
     expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed/);
@@ -502,7 +452,10 @@ describe('task_wait', () => {
     expect(w.changed).toEqual([]);
     const done = await call('task_wait', { taskIds: ['T-1'], timeoutSeconds: 0 });
     expect(done.changed.map(t => [t.id, t.state])).toEqual([['T-1', 'completed']]);
-    expect((await call('task_wait', { taskIds: ['T-1', 'T-2'], timeoutSeconds: 0 })).pending).toEqual(['T-2']);
+    const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
+    const both = await call('task_wait', { taskIds: ['T-1', 'T-2'], timeoutSeconds: 0, cursor });
+    expect(both.changed).toEqual([]);
+    expect(both.pending).toEqual(['T-2']);
     expect(await errorOf(call('task_wait', { taskIds: ['T-9'] }))).toMatch(/TaskNotFoundError/);
   });
 
@@ -520,7 +473,7 @@ describe('task_wait', () => {
     as(ORCH);
     const full = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 3 });
     expect(full.timedOut).toBeUndefined();
-    expect(full.changed.map(t => [t.id, t.state])).toEqual([['T-1', 'completed'], ['T-2', 'input-required']]);
+    expect(full.changed.map(t => [t.id, t.state])).toEqual([['T-2', 'input-required']]);
   });
 
   test('returnWhen all with nothing open returns at once', async () => {
@@ -560,22 +513,21 @@ describe('task_wait', () => {
     expect((await call('task_wait', { cursor: ww.cursor, timeoutSeconds: 2 })).attention[0]).toMatchObject({ label: 'api', kind: 'stalled', tasks: [peer.taskId] });
   });
 
-  test('marks a stalled task and rejects a bad cursor or returnWhen', async () => {
-    store.tasks.get('team/T-1').metadata[ITERM_META].stalled = true;
-    as(API);
-    await call('task_update', { taskId: 'T-2', state: 'working' }).catch(() => {});
-    as(ORCH);
-    store.tasks.get('team/T-1').metadata[ITERM_META].stalled = true;
-    log.append('team', 'task.updated', { projectId: 'team', taskId: 'T-1', contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED' }, from: 'orchestrator', to: 'api', by: 'system' });
-    const r = await call('task_wait', { timeoutSeconds: 0, cursor: (await call('task_wait', { timeoutSeconds: 0 })).cursor });
-    expect(r.changed).toEqual([]);
+  test('shows the stalled flag the monitor set', async () => {
+    const w = await call('task_wait', { timeoutSeconds: 0 });
+    store.update('team', 'T-1', { by: 'system', stalled: true, stallNudged: true });
+    const r = await call('task_wait', { cursor: w.cursor, timeoutSeconds: 0 });
+    expect(r.changed).toMatchObject([{ id: 'T-1', state: 'submitted', stalled: true }]);
+  });
+
+  test('rejects a bad cursor or returnWhen', async () => {
     expect(await errorOf(call('task_wait', { cursor: 'junk' }))).toMatch(/Invalid cursor/);
     expect(await errorOf(call('task_wait', { returnWhen: 'some' }))).toMatch(/returnWhen/);
   });
 
   test('a cursor from before the log was trimmed is flagged', async () => {
     const small = new EventLog(home, { max: 3, keep: 2 });
-    tools = new TaskTools({ store: new FakeTaskStore(small), projects, events: small, self: () => pane, send: async () => [], now: () => clock, sleep: async ms => { clock += ms; } });
+    tools = new TaskTools({ store, projects, events: small, self: () => pane, send: async () => [], now: () => clock, sleep: async ms => { clock += ms; } });
     const cursor = (await tools.call('task_wait', { timeoutSeconds: 0 })).cursor;
     for (let i = 0; i < 5; i++) small.append('team', 'worker.status', { label: 'api' });
     const r = await tools.call('task_wait', { cursor, timeoutSeconds: 0 });
