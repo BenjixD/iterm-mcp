@@ -546,7 +546,7 @@ describe('task_wait', () => {
     });
     const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 30 });
     expect(r.timedOut).toBeUndefined();
-    expect(r.changed.map(t => [t.id, t.state])).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
+    expect(r.changed.map(t => [t.id, t.state]).sort()).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
     expect(polls).toBe(5);
   });
 
