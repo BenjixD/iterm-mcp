@@ -57,12 +57,6 @@ async function describeProject(project: Project, outputLines = 0) {
   return { ...project, sessions };
 }
 
-/**
- * Flags opencode panes that show another session (tab) than the one their
- * agent was launched on, e.g. a stale tab from a failed launch: their screen
- * state is of the wrong session. Uses opencode's own view of the launched
- * session where it can.
- */
 /** Per pane, the STATUS line from a worker's previous task (retask_agent), which no longer counts. */
 function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
   const map = new Map<string, string>();
@@ -70,14 +64,20 @@ function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
   return map;
 }
 
-async function markOtherTabs(results: WaitResult[], paneNames?: Map<string, string>): Promise<void> {
+/**
+ * Flags opencode panes that show another session (tab) than the one their
+ * agent was launched on, e.g. a stale tab from a failed launch: their screen
+ * state is of the wrong session. Uses opencode's own view of the launched
+ * session where it can.
+ */
+async function markOtherTabs(results: WaitResult[]): Promise<void> {
   const store = new ProjectStore();
   const launchedOn = new Map<string, string>();
   for (const a of store.agents()) launchedOn.set(a.sessionId, a.agentSessionId);
   for (const p of store.list()) for (const s of p.sessions) if (s.agentSessionId) launchedOn.set(s.sessionId, s.agentSessionId);
   const candidates = results.filter(r => r.ui === "opencode" && launchedOn.has(r.sessionId) && !r.error);
   if (candidates.length === 0) return;
-  const names = paneNames ?? new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
+  const names = new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
   await Promise.all(candidates.map(async r => {
     const name = names.get(r.sessionId);
     if (!name) return;
@@ -261,7 +261,7 @@ const taskProjectIdProperty = {
 const taskToolSchemas = (): ListToolsResult["tools"] => [
   {
     name: "task_send",
-    description: "Gives work to one or more project members as a task (state submitted) and types a short nudge into each agent's pane so it wakes up. The orchestrator is never nudged; it sees changes through task_wait. Use it instead of send_to_sessions for assignments, questions and requests between members. Returns [{ taskId, to, nudged, error? }], one per recipient.",
+    description: "Gives work to one or more project members as a task (state submitted) and types a short nudge into each agent's pane so it wakes up. The orchestrator is never nudged; it sees changes through task_wait. Use it instead of send_to_sessions for assignments, questions and requests between members. Returns [{ taskId?, to, nudged, error?, warning? }], one per recipient. A recipient that failed has an error and no taskId; warning says a nudge may be sitting unsent.",
     inputSchema: {
       type: "object",
       properties: {
@@ -288,7 +288,7 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
   },
   {
     name: "task_list",
-    description: "A2A ListTasks: lists tasks, newest update first, one page at a time. The orchestrator sees every task in the project; other members see the tasks they sent or were assigned. Result: { tasks: [{ id, contextId, from, to, state, createdAt, updatedAt, history, artifacts? }], nextPageToken, pageSize, totalSize }. nextPageToken is \"\" on the last page; pass it as pageToken to get the next one. Artifacts are left out unless includeArtifacts is true.",
+    description: "A2A ListTasks: lists tasks, newest update first, one page at a time. The orchestrator sees every task in the project; other members see the tasks they sent or were assigned. Result: { tasks: [{ id, contextId, from, to, state, stalled?, createdAt, updatedAt, history, artifacts? }], nextPageToken, pageSize, totalSize }. nextPageToken is \"\" on the last page; pass it as pageToken to get the next one. Artifacts are left out unless includeArtifacts is true.",
     inputSchema: {
       type: "object",
       properties: {
@@ -362,7 +362,7 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
   },
   {
     name: "task_wait",
-    description: `Waits (up to ${MAX_WAIT_SECONDS} s) for news on tasks, polling the project's event log about once a second. Returns when a watched task changes, or (returnWhen "all") when every watched task is finished or needs input, or on timeout. Also returns early with \`attention\` when an assignee of a watched task needs someone (approval prompt, stalled, ...), since a stuck worker can't update its task. Watches by default every open task you sent or were assigned (orchestrator: every task in the project). Result: { changed: [{ id, from, to, state, stalled?, lastMessage, artifacts }], attention?, pending?, timedOut?, cursor }. Pass the cursor to the next call so nothing is missed. Use task_get for a task's full history.`,
+    description: `Waits (up to ${MAX_WAIT_SECONDS} s) for news on tasks, polling the project's event log about once a second. Returns when a watched task changes, or (returnWhen "all") when every watched task is finished or needs input, or on timeout. Also returns early with \`attention\` when an assignee of a watched task needs someone (approval prompt, stalled, ...), since a stuck worker can't update its task. Watches by default every open task you sent or were assigned (orchestrator: every task in the project). Result: { changed: [{ id, from, to, state, stalled?, lastMessage, artifacts }], attention?, pending?, timedOut?, truncated?, message?, cursor }. truncated means some events were no longer in the log; message says there were no open tasks to wait for. Pass the cursor to the next call so nothing is missed. Use task_get for a task's full history.`,
     inputSchema: {
       type: "object",
       properties: {
@@ -461,7 +461,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "send_to_sessions",
-        description: "Types a message into several iTerm sessions at once and presses Return in each. Messages to agents registered in a project start with a sender marker the server adds, e.g. \"[from orchestrator]\" (worked out from which pane you are, not chosen by you); text typed by the user has no marker. It presses Return (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. About a second later it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
+        description: "Types a message into several iTerm sessions at once and presses Return in each. Messages to agents registered in a project start with a sender marker the server adds, e.g. \"[from orchestrator]\" (worked out from which pane you are, not chosen by you); text typed by the user has no marker. It presses Return (as a separate keystroke, so Claude prompts submit reliably), without waiting for any of them to respond. A moment later (about 0.6 s) it flags any pane where the message may still be sitting unsent. Use it to ask or tell several Claude agent panes something in parallel, then call wait_for_sessions to collect their replies. Newlines are turned into spaces by default, because a newline would submit a Claude prompt early.",
         inputSchema: {
           type: "object",
           properties: {
@@ -683,7 +683,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "retask_agent",
-        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types \"New task: read <brief>\" into the worker (marked as from you). Update the project context first with set_project_context if the rules change for everyone.",
+        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types a short instruction into the worker (marked as from you) to read the new brief, that it replaces the old task, and to end with a new STATUS line. Update the project context first with set_project_context if the rules change for everyone.",
         inputSchema: {
           type: "object",
           properties: {
@@ -711,7 +711,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "launch_agent",
-        description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. Returns immediately; use read_terminal_output to watch it, and write_to_terminal to type into it.",
+        description: "Starts a new agent in an existing iTerm session: cds into workingDirectory and runs the same agent CLI you are running in (`claude` or `opencode`) with the given prompt as its starting context (saved to a brief file first, so long multi-line prompts are safe). Names the pane and, if projectId is given, registers it in the project. With opencode it returns once opencode has taken its brief (up to about 45 s); with Claude it returns at once and types the brief when the input box is ready. Use read_terminal_output to watch it, and write_to_terminal to type into it.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1163,13 +1163,15 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   }
 };
 
+/** Shared by every connection of this process: one monitor and one set of open streams. */
+const eventHub = new EventHub();
+
 /**
  * One server per connection. serveStdio picks the protocol era from the
  * client's opening: Claude Code opens with initialize (2025 era), opencode
- * with server/discover (2026-07-28), which it needs for MCP events.
+ * with server/discover (2026-07-28), which it needs for MCP events. All
+ * connections share the one eventHub.
  */
-const eventHub = new EventHub();
-
 function createServer(): Server {
   const server = new Server(
     { name: "iterm-mcp", version: "0.1.0" },
