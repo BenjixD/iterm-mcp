@@ -118,6 +118,53 @@ that forgot to call `a2a_update`. When a pane goes idle and its task is still
 `working`, the gateway nudges once (`You stopped without updating task T-7.`)
 and then marks the task stalled.
 
+## Visibility: what the user sees in the panes
+
+Today the full message is typed into the worker's pane, so the user reads it
+in one glance. With A2A, the full text lives in a tool result, which the CLI
+usually collapses or shortens. Without changes, the user would see:
+
+| Where | What shows | What's hidden |
+| --- | --- | --- |
+| Worker pane | the nudge line, the `a2a_get_task` call, the worker's own work, its `a2a_update` calls and their arguments | the task text (collapsed tool result) |
+| Orchestrator pane | its `a2a_send` / `a2a_wait` calls | workers' replies (collapsed tool result) |
+
+That loses the "watch the team talk" view this project is built around. Four
+ways to keep it, and which ones to build:
+
+1. **Summary in the nudge (build).** The nudge carries the sender, the task id
+   and the first line of the message, cut to about 120 characters:
+   `[from orchestrator] T-7: Add retry to the billing client… (a2a_get_task("T-7") for the full brief)`.
+   The text is still short and fixed in shape, so it avoids the paste and
+   submit hazards. Replies to `input-required` tasks get the same treatment,
+   for example `[from orchestrator] T-7 answer: use exponential backoff…`.
+2. **Team log pane (build).** The gateway appends every message, state change
+   and artifact to `~/.iterm-mcp/projects/<id>/a2a/log.md`, one readable entry
+   each:
+   ```
+   12:04:11  orchestrator → p1  T-7 submitted   Add retry to the billing client…
+   12:09:52  p1 → orchestrator  T-7 input-required   Backoff cap: 30s or 60s?
+   12:10:03  orchestrator → p1  T-7 reply   60s
+   12:21:40  p1                 T-7 completed   branch feat/retry, 14 tests pass
+   ```
+   `create_project` with `a2aLog: true` (or the fan-out skill when the user
+   asks for it) opens a shell pane in the worker group running
+   `tail -f` on that file. The user gets one feed of all A2A traffic across
+   workers, and the file doubles as the task history for status reports and
+   evals.
+3. **The worker restates the task (optional).** A rule in `TEAM.md` asks
+   workers to start with one sentence saying what they were asked to do. This
+   costs a few tokens per task. Turn it on only if 1 and 2 turn out not to be
+   enough.
+4. **MCP push instead of the nudge (later).** Where the CLI accepts messages
+   pushed from an MCP server into a running session, the message would
+   probably appear in the transcript as an incoming message. How each CLI
+   shows these still needs checking, and the summary rule from option 1 should
+   apply to them as well.
+
+The user typing into a pane directly is unchanged: those turns are visible as
+they are today and don't create tasks.
+
 ## Where the gateway lives
 
 - **In the orchestrator's iterm-mcp process (simplest):** the gateway dies when
@@ -174,11 +221,13 @@ moving to a daemon is cheap.
 ## Rollout
 
 1. **Gateway + task store + `a2a_update` / `a2a_get_task`,** with `STATUS:` kept
-   as a fallback. Turn it on with `ITERM_MCP_A2A=1`.
+   as a fallback, summary nudges, and the team log file. Turn it on with
+   `ITERM_MCP_A2A=1`.
 2. **Orchestrator tools** (`a2a_send` / `a2a_wait` / `a2a_reply`). Update the
    `iterm-fanout` and `iterm-project-status` skills to use them when A2A is on.
 3. **Eval:** compare guess-game with and without A2A, on orchestrator tokens,
-   seconds per round, and missed or stalled turns.
+   seconds per round, and missed or stalled turns. Check the panes and the log
+   pane by eye too: can someone follow the team without expanding tool results?
 4. **Default on** if it wins. Keep screen-based watching as the health check.
 5. **Later:** a per-project daemon, MCP push instead of the pane nudge where the
    CLI supports it, and external or headless A2A members.
