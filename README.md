@@ -122,6 +122,28 @@ Arguments: `projectId?` (default every project) and `labels?`. Each event's `dat
 
 In opencode: `tools.opencode.list_mcp_events({ server: "iterm-mcp" })`, then `tools.automation.create({ trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId } }, action: ... })`. The `iterm-project-status` skill has ready-made automations, including a 10-minute safety-net timer.
 
+## A2A tasks (opt-in)
+
+By default the orchestrator hands work to workers by typing into their panes and works out what happened by reading the screen. With `ITERM_MCP_A2A=1` (set it where the server starts; it is passed on to the workers it launches) they also exchange **tasks**: assignments, questions, answers, status and results as structured records instead of screen text. Panes, the user typing into them and screen watching stay: they remain the health check for what a worker can't report itself (permission prompts, crashes).
+
+Tasks are stored as [A2A v1.0.0](https://a2a-protocol.org/v1.0.0/specification) `Task` objects (task states, message history, artifacts, `Part`s) as files under `$ITERM_MCP_HOME/projects/<id>/tasks/`, shared by every server process, so they survive any agent restarting. The caller's label comes from its pane, never from tool arguments. A new task or a reply types one short line (`[from orchestrator] T-7: <summary>`) into the other agent's pane to wake it; the orchestrator's pane is never typed into.
+
+| Tool | A2A operation | What it does |
+| --- | --- | --- |
+| `task_send` | `SendMessage` | Sends a task to one or more members (`to`, `message`, `contextId?`); one task per recipient. |
+| `task_get` | `GetTask` | The whole task: state, history, artifacts. |
+| `task_list` | `ListTasks` | Lists tasks, newest update first, with filters (`contextId`, `state`, `from`, `to`, `statusTimestampAfter`) and paging (`pageSize`, `pageToken`). The orchestrator sees every task; others see the tasks they sent or were assigned. |
+| `task_update` | status and artifact updates | The assignee sets `working`, `input-required`, `auth-required`, `completed`, `failed` or `rejected`, with a message and artifacts. |
+| `task_reply` | `SendMessage` with a task id | The sender or orchestrator answers a question or adds to a task. |
+| `task_cancel` | `CancelTask` | Cancels a task. |
+| `task_wait` | `SubscribeToTask` / `ListTasks` | Waits (at most 60 s) for a watched task to change, and returns early when an assignee needs attention. |
+
+The tools are listed only when the flag is on. With it on, every change is also a `task.updated` event (see "Worker events"), the monitor flags a task whose worker went quiet without updating it (`stalled`, reported as a `worker.attention` event), the team file tells workers how to handle tasks, and the skills use the task tools. `projects/<id>/a2a-log.md` has one line per change: the `iterm-fanout` skill offers a pane that runs `tail -f` on it, so you can follow the team without expanding tool results.
+
+Phase 2 (not in this release) serves the same store over the A2A protocol binding, with an Agent Card per member, so remote or headless A2A agents can join a project next to pane workers. Design and conformance notes: [docs/a2a-design.md](docs/a2a-design.md).
+
+The tools are also a custom A2A protocol binding (`mcp-tasks`): `task_send` is `SendMessage`, `task_list` is `ListTasks`, `task_wait` stands in for `SubscribeToTask`, and streaming, push notifications and the extended card are declared unsupported. `task_send` gives a task the project's `contextId` unless you pass another. The binding's spec, with examples, is [docs/a2a-binding.md](docs/a2a-binding.md).
+
 ## Requirements
 
 * macOS with iTerm2 running
