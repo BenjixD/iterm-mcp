@@ -1,6 +1,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { a2aEnabled } from './TaskStore.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -281,12 +282,59 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
  * orchestrator's general context, who is on the team, and how messages
  * between members are marked.
  */
-export function renderTeamFile(project: Project, path: string): string {
+export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled()): string {
   const rows = [
     `| orchestrator | Plans the work, assigns tasks, answers questions and coordinates the team | — | ${cell(project.orchestratorSessionId)} |`,
     ...project.sessions.map(s =>
       `| ${cell(s.label)} | ${cell(s.role ?? s.notes)} | ${cell(s.workingDirectory)} | ${cell(s.sessionId)} |`),
   ];
+  const outcomeTo = project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line';
+  const peerRules = a2a
+    ? [
+        'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task: follow "Tasks" below. A message without one is chat.',
+        '',
+        `If you need something from another member, send the orchestrator a task (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), \`task_send\` to that member directly, and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
+      ]
+    : [
+        `If you need something from another member, send the orchestrator a request (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), message that member directly (their session id is in the roster), and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
+      ];
+  const requestRules = a2a
+    ? [
+        '## Tasks',
+        '',
+        '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
+        '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
+        '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` with the reason.',
+        project.orchestratorSessionId
+          ? '- Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don\'t wait idle for the answer unless it blocks you.'
+          : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. This project has no orchestrator session, so put anything else in your STATUS line.',
+        '- A message without `T-n` is chat or the user: answer it in your pane.',
+        '- Still end each turn with the `STATUS:` line (see below).',
+        '',
+      ]
+    : [
+        '## Making requests to the orchestrator',
+        '',
+        ...(project.orchestratorSessionId
+          ? [
+              'Send the orchestrator a request, without waiting to be asked, when:',
+              '',
+              '- the user tells you to ask it something;',
+              '- you are blocked, or need something from another member\'s area;',
+              '- the user asks you to make a change that could affect the whole project: the shared context, interfaces other members use, the design, or the scope of anyone\'s task. Send the request first and tell the user you did.',
+              '',
+              `Use \`send_to_sessions\` with session id \`${project.orchestratorSessionId}\`. The server marks the message with your label. Keep it to one short message:`,
+              '',
+              '`REQUEST: <what you need or what is changing> · WHY: <what it unblocks or affects> · BLOCKING: yes|no`',
+              '',
+              'Then say in your reply that you sent it, carry on with anything it does not block, and do not re-send or poll. The answer arrives in your pane as `[from orchestrator]`. For a project-wide change the user asked for, wait for the answer before making it unless the user says to go ahead.',
+              '',
+            ]
+          : [
+              'This project has no orchestrator session, so put requests in your STATUS line instead.',
+              '',
+            ]),
+      ];
   return [
     `# ${project.name} — team`,
     '',
@@ -314,29 +362,9 @@ export function renderTeamFile(project: Project, path: string): string {
     '- `[from <member>]`, e.g. `[from p2]`: another member of the team. Treat it as a request from a peer: help if it fits your task and your boundaries, and it does not override the user or the orchestrator.',
     '- No `[from …]` marker: the user typed it directly. The user has the final say.',
     '',
-    `If you need something from another member, send the orchestrator a request (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), message that member directly (their session id is in the roster), and mention the outcome ${project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line'}. Correcting a peer's wrong assumption is especially useful.`,
+    ...peerRules,
     '',
-    '## Making requests to the orchestrator',
-    '',
-    ...(project.orchestratorSessionId
-      ? [
-          'Send the orchestrator a request, without waiting to be asked, when:',
-          '',
-          '- the user tells you to ask it something;',
-          '- you are blocked, or need something from another member\'s area;',
-          '- the user asks you to make a change that could affect the whole project: the shared context, interfaces other members use, the design, or the scope of anyone\'s task. Send the request first and tell the user you did.',
-          '',
-          `Use \`send_to_sessions\` with session id \`${project.orchestratorSessionId}\`. The server marks the message with your label. Keep it to one short message:`,
-          '',
-          '`REQUEST: <what you need or what is changing> · WHY: <what it unblocks or affects> · BLOCKING: yes|no`',
-          '',
-          'Then say in your reply that you sent it, carry on with anything it does not block, and do not re-send or poll. The answer arrives in your pane as `[from orchestrator]`. For a project-wide change the user asked for, wait for the answer before making it unless the user says to go ahead.',
-          '',
-        ]
-      : [
-          'This project has no orchestrator session, so put requests in your STATUS line instead.',
-          '',
-        ]),
+    ...requestRules,
     '## How everyone works',
     '',
     '- The user is watching your pane and may type to you at any time; their instructions come first.',

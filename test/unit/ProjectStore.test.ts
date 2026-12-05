@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
+import { serverInstructions } from '../../src/instructions.js';
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
@@ -500,6 +501,68 @@ describe('team file requests to the orchestrator', () => {
     const text = renderTeamFile(base, '/t/TEAM.md');
     expect(text).toContain('no orchestrator session');
     expect(text).not.toContain('send_to_sessions');
+  });
+});
+
+describe('team file task rules (A2A)', () => {
+  const base = { id: 'p', name: 'P', sessions: [], createdAt: '', updatedAt: '' } as any;
+  const withOrch = { ...base, orchestratorSessionId: 'ORCH-1' };
+
+  test('follows the ITERM_MCP_A2A flag by default', () => {
+    const saved = process.env.ITERM_MCP_A2A;
+    try {
+      process.env.ITERM_MCP_A2A = '1';
+      expect(renderTeamFile(withOrch, '/t/TEAM.md')).toContain('## Tasks');
+      delete process.env.ITERM_MCP_A2A;
+      expect(renderTeamFile(withOrch, '/t/TEAM.md')).toContain('## Making requests to the orchestrator');
+    } finally {
+      if (saved === undefined) delete process.env.ITERM_MCP_A2A; else process.env.ITERM_MCP_A2A = saved;
+    }
+  });
+
+  test('with A2A on, replaces the request rules with the task rules', () => {
+    const text = renderTeamFile(withOrch, '/t/TEAM.md', true);
+    expect(text).not.toContain('## Making requests to the orchestrator');
+    expect(text).not.toContain('REQUEST: <what you need');
+    expect(text).not.toContain('send_to_sessions');
+    expect(text).toContain('## Tasks');
+    expect(text).toContain('task_get');
+    expect(text).toContain('task_update(state: "working")');
+    expect(text).toContain('state: "input-required"');
+    expect(text).toContain('state: "completed"');
+    expect(text).toContain('state: "failed"');
+    expect(text).toContain('`task_send`');
+    expect(text).toContain('A message without `T-n` is chat or the user');
+    expect(text).toContain('`STATUS: done | blocked | needs-input');
+  });
+
+  test('with A2A on, says a message with a task id is a task', () => {
+    const text = renderTeamFile(withOrch, '/t/TEAM.md', true);
+    const talking = text.slice(text.indexOf('## Who is talking to you'), text.indexOf('## Tasks'));
+    expect(talking).toContain('carries a task id (`T-n`)');
+    expect(talking).toContain('is a task');
+  });
+
+  test('with A2A on and no orchestrator, outside requests go in the STATUS line', () => {
+    const text = renderTeamFile(base, '/t/TEAM.md', true);
+    expect(text).toContain('no orchestrator session');
+    expect(text).toContain('## Tasks');
+  });
+
+  test('with A2A off, the file is the one without tasks', () => {
+    const text = renderTeamFile(withOrch, '/t/TEAM.md', false);
+    expect(text).toContain('## Making requests to the orchestrator');
+    expect(text).toContain('REQUEST: <what you need');
+    expect(text).not.toContain('## Tasks');
+    expect(text).not.toContain('task_');
+    expect(text).not.toContain('T-n');
+  });
+});
+
+describe('server instructions', () => {
+  test('mention the task tools only when A2A is on', () => {
+    expect(serverInstructions({})).not.toContain('task_send');
+    expect(serverInstructions({ ITERM_MCP_A2A: '1' })).toContain('task_send');
   });
 });
 
