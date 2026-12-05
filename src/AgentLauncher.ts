@@ -173,7 +173,7 @@ export function expandHome(path: string): string {
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
+export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
 
 /** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
 const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
