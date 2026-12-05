@@ -56,7 +56,8 @@ export function normalizeSessionId(value: unknown): string | undefined {
  * wrong pane, or failed with "Invalid index" (-1719). So windows are
  * addressed by their unique id (`window id N`), read once up front. Tabs and
  * panes are then addressed by position inside that window, which only changes
- * if that window's own tabs or panes change.
+ * if that window's own tabs or panes change. The pane ids of a tab are fetched
+ * as one list, since each Apple event costs about 16 ms per pane walked.
  *
  * Never use `contents of` inside `tell application "iTerm2"`: iTerm defines
  * its own `contents` property (a pane's text), which takes over the word, so
@@ -75,8 +76,9 @@ export function findSessionLines(sessionId: string, sessionVar = 'targetSession'
     `  try`,
     `    set w to window id wid`,
     `    repeat with ti from 1 to (count of tabs of w)`,
-    `      repeat with si from 1 to (count of sessions of tab ti of w)`,
-    `        if (id of session si of tab ti of w) is "${id}" then`,
+    `      set paneIds to (get id of sessions of tab ti of w)`,
+    `      repeat with si from 1 to (count of paneIds)`,
+    `        if (item si of paneIds) is "${id}" then`,
     `          set ${sessionVar} to session si of tab ti of w`,
     `          set ${windowVar} to w`,
     `          exit repeat`,
@@ -148,10 +150,14 @@ function submitDelayMs(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isFinite(value) && value >= 0 ? value : 300;
 }
 
-/** Errors that come from the window list shifting mid-script, worth a retry. */
+/**
+ * Errors that come from the window list shifting mid-script, worth a retry. A
+ * pane that is not found is not: if panes only moved, the lookup errors
+ * attached to the message include one of these codes.
+ */
 export function isTransientItermError(error: unknown): boolean {
   const message = String((error as Error)?.message ?? error);
-  return /-1719|-1728|Invalid index|iTerm session not found/i.test(message);
+  return /-1719|-1728|Invalid index/i.test(message);
 }
 
 /**
