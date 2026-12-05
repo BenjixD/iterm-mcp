@@ -29,7 +29,7 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift 2 ;;
     --repeat) repeat="$2"; shift 2 ;;
     --time-limit) time_limit="$2"; shift 2 ;;
-    -h|--help) sed -n '2,13p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done

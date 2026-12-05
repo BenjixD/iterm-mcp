@@ -7,7 +7,7 @@ import { grade, loadRun, renderReport } from './grade.js';
 // Writes report.md and report.json into the run folder; exits 1 on failure.
 const dir = process.argv[2];
 if (!dir) {
-  console.error('usage: node build/eval/cli.js <run folder>');
+  console.error('usage: node build/eval/cli.js <run folder> [--quiet]');
   process.exit(2);
 }
 

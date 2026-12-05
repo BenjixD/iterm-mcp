@@ -45,15 +45,13 @@ export interface AnswerLine {
 
 export interface ResultPlayer {
   label: string;
-  sessionId?: string;
   commitment?: string;
   number?: number;
-  questions?: number;
 }
 
 export interface RunData {
   dir: string;
-  meta: { players?: number; max?: number; model?: string; scenario?: string };
+  meta: { players?: number; max?: number; model?: string };
   trace: TraceEntry[];
   transcript: any[];
   result?: { projectId?: string; players?: ResultPlayer[]; notes?: string };
@@ -212,9 +210,9 @@ function assistantToolUses(transcript: any[]): Array<{ name: string; input: any 
 
 interface SentMessage { sessionId: string; text: string; entry: TraceEntry }
 
-function messagesSentBy(trace: TraceEntry[], sender: (e: TraceEntry) => boolean): SentMessage[] {
+function messagesSent(trace: TraceEntry[]): SentMessage[] {
   const out: SentMessage[] = [];
-  for (const entry of trace.filter(sender)) {
+  for (const entry of trace) {
     const args = (entry.args ?? {}) as any;
     if (entry.tool === 'send_to_sessions' && Array.isArray(args.messages)) {
       for (const m of args.messages) out.push({ sessionId: String(m?.sessionId ?? ''), text: String(m?.text ?? ''), entry });
@@ -290,7 +288,7 @@ export function grade(run: RunData): Report {
     badCommitments.length ? `commitment mismatch for ${badCommitments.join(', ')}` : 'every reported commitment matches the secret');
 
   // -- the rules
-  const sent = messagesSentBy(orchestratorCalls, () => true).filter(m => agentIds.has(m.sessionId));
+  const sent = messagesSent(orchestratorCalls).filter(m => agentIds.has(m.sessionId));
   const violations: string[] = [];
   const asked = new Map<string, string[]>();
   for (const m of sent) {
