@@ -26,7 +26,7 @@ import SessionManager from './SessionManager.js';
 const execFilePromise = promisify(execFile);
 
 /** Where opencode puts the session id in a tool call's _meta. */
-export const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
+const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
 
 export function opencodeSessionIdOf(meta: unknown): string | undefined {
   if (!meta || typeof meta !== 'object') return undefined;
@@ -62,6 +62,9 @@ export interface CallerDeps {
  */
 export type CallerSource = 'registry' | 'title' | 'focus' | 'none';
 
+/** The sources `guess` can return; a registry hit never reaches it. */
+type GuessedSource = Exclude<CallerSource, 'registry'>;
+
 export interface ResolvedCaller {
   pane: string | undefined;
   source: CallerSource;
@@ -72,8 +75,8 @@ export interface ResolvedCaller {
  * moves, and a later registry entry must win. Registry hits aren't cached;
  * reading the registry is cheap and always current.
  */
-const cache = new Map<string, ResolvedCaller & { at: number }>();
-const CACHE_TTL_MS: Record<CallerSource, number> = { registry: 0, title: 60_000, focus: 10_000, none: 10_000 };
+const cache = new Map<string, ResolvedCaller & { source: GuessedSource; at: number }>();
+const CACHE_TTL_MS: Record<GuessedSource, number> = { title: 60_000, focus: 10_000, none: 10_000 };
 
 export function clearCallerCache(): void {
   cache.clear();
@@ -93,7 +96,7 @@ function titlesMatch(paneTitle: string, sessionTitle: string): boolean {
 }
 
 /** The pane the registry has for this session id, if any. */
-export function registeredPane(agentSessionId: string, store: ProjectStore): string | undefined {
+function registeredPane(agentSessionId: string, store: ProjectStore): string | undefined {
   const agent = store.findAgent(agentSessionId);
   if (agent) return agent.sessionId;
   for (const project of store.list()) {
@@ -119,7 +122,7 @@ export async function resolveOpencodeCaller(
   return result;
 }
 
-async function guess(agentSessionId: string, deps: CallerDeps): Promise<ResolvedCaller> {
+async function guess(agentSessionId: string, deps: CallerDeps): Promise<ResolvedCaller & { source: GuessedSource }> {
   // Panes that belong to other known opencode sessions can't be this one.
   const claimed = new Set<string>(deps.store.agents().map(a => a.sessionId));
   for (const project of deps.store.list()) {
@@ -222,7 +225,7 @@ export async function switchOpencodeModel(agentSessionId: string, model: Opencod
 }
 
 /** Ids of the opencode sessions that are running a turn right now. */
-export async function activeOpencodeSessions(): Promise<Set<string>> {
+async function activeOpencodeSessions(): Promise<Set<string>> {
   const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', '/api/session/active'], { timeout: 10_000 });
   return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
 }
@@ -259,7 +262,7 @@ export async function deleteOpencodeSession(agentSessionId: string): Promise<voi
   await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
 }
 
-export async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
+async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
   const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);
   const title = parsed?.data?.title ?? parsed?.title;
@@ -275,7 +278,7 @@ export async function paneRunsAgent(sessionId: string): Promise<boolean | undefi
   return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));
 }
 
-export async function ttyRunsOpencode(tty: string): Promise<boolean> {
+async function ttyRunsOpencode(tty: string): Promise<boolean> {
   const name = basename(tty);
   if (!name) return false;
   const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'comm='], { timeout: 5_000 });

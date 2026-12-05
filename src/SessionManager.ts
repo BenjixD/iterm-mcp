@@ -65,6 +65,14 @@ export interface SessionInfo {
   isCurrent: boolean;
 }
 
+/** Worker panes from script output lines of the form "id|strip|index|columnsxrows". */
+function parseWorkerCells(cells: string[]): WorkerPanesResult['workers'] {
+  return cells.map(cell => {
+    const [sessionId, strip, index, size] = cell.split('|');
+    return { sessionId, strip: Number(strip), index: Number(index), size };
+  });
+}
+
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
     throw new Error(`${name} must be an integer between 1 and ${max} (got ${value})`);
@@ -272,13 +280,7 @@ end tell`;
       const plan = planLayout(workers, target.columns, target.rows, 'window');
       return this.createFromPlan(plan, target.sessionId, profile);
     }
-    const plan: LayoutPlan = {
-      layout: stack ? 'side' : 'bottom',
-      strips: Array(n).fill(1),
-      workerColumns: stack ? target.columns : Math.floor((target.columns - workers) / n),
-      workerRows: stack ? Math.floor((target.rows - workers) / n) : target.rows,
-      readable: true,
-    };
+    const layout: WorkerLayout = stack ? 'side' : 'bottom';
     const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
     const split = stack ? 'split horizontally' : 'split vertically';
     const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
@@ -289,11 +291,7 @@ end tell`;
     lines.push(`return ${out.join(' & linefeed & ')}`);
     const stdout = await this.run(`${LOOKUP_DETAIL_HANDLER}\ntell application "iTerm2"\n  ${lines.join('\n  ')}\nend tell`);
     const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const workersOut = cells.map(cell => {
-      const [sessionId, strip, index, size] = cell.split('|');
-      return { sessionId, strip: Number(strip), index: Number(index), size };
-    });
-    return { windowId: (header ?? '').split('|')[0], layout: plan.layout, workers: workersOut, readable: true, addedTo: target.sessionId };
+    return { windowId: (header ?? '').split('|')[0], layout, workers: parseWorkerCells(cells), readable: true, addedTo: target.sessionId };
   }
 
   /**
@@ -331,15 +329,11 @@ end tell`;
     if (!windowId || cells.length !== count) {
       throw new Error(`Unexpected response from iTerm2 while creating worker panes: ${stdout}`);
     }
-    const workers = cells.map(cell => {
-      const [sessionId, strip, index, size] = cell.split('|');
-      return { sessionId, strip: Number(strip), index: Number(index), size };
-    });
     return {
       windowId,
       layout: plan.layout,
       ...(plan.layout !== 'window' ? { orchestratorSessionId: orchestrator } : {}),
-      workers,
+      workers: parseWorkerCells(cells),
       readable: plan.readable,
     };
   }

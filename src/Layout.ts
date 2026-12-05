@@ -28,8 +28,8 @@ export interface LayoutPlan {
 export const MIN_WORKER_COLUMNS = 80;
 export const MIN_WORKER_ROWS = 12;
 /** The orchestrator's pane must stay at least this big beside or above its workers. */
-export const MIN_ORCHESTRATOR_COLUMNS = 80;
-export const MIN_ORCHESTRATOR_ROWS = 20;
+const MIN_ORCHESTRATOR_COLUMNS = 80;
+const MIN_ORCHESTRATOR_ROWS = 20;
 /** Panes per window, as iTerm stays usable. */
 export const MAX_WORKERS_PER_WINDOW = 12;
 const MAX_STRIPS = 4;
@@ -71,7 +71,7 @@ function candidate(layout: WorkerLayout, workers: number, strips: number, column
 const score = (p: LayoutPlan) => Math.min(p.workerColumns / MIN_WORKER_COLUMNS, p.workerRows / MIN_WORKER_ROWS);
 
 /** The best way to lay out one layout, or null if it can't hold that many workers. */
-export function bestFor(layout: WorkerLayout, workers: number, columns: number, rows: number): LayoutPlan | null {
+function bestFor(layout: WorkerLayout, workers: number, columns: number, rows: number): LayoutPlan | null {
   let best: LayoutPlan | null = null;
   for (let strips = 1; strips <= MAX_STRIPS; strips++) {
     const c = candidate(layout, workers, strips, columns, rows);

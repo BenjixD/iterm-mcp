@@ -18,7 +18,7 @@ export function agentKindOf(command: string): AgentKind | undefined {
 }
 
 /** The model workers get unless told otherwise. */
-export const DEFAULT_WORKER_MODEL = 'claude-sonnet-5-5';
+const DEFAULT_WORKER_MODEL = 'claude-sonnet-5-5';
 
 /**
  * The model a new agent should use: explicit, then $ITERM_MCP_WORKER_MODEL,

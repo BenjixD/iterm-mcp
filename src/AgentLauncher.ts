@@ -8,7 +8,7 @@ import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
-import { contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
+import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
 
 export interface LaunchAgentOptions {
   sessionId: string;
@@ -126,7 +126,7 @@ export interface RetaskAgentResult {
   message: string;
 }
 
-export const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
+const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
 
 /**
  * Fills {{label}}, {{role}}, {{sessionId}}, {{projectId}}, {{projectName}},
@@ -152,7 +152,7 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export function expandHome(path: string): string {
+function expandHome(path: string): string {
   if (path === '~') return homedir();
   if (path.startsWith('~/')) return join(homedir(), path.slice(2));
   return path;
@@ -166,17 +166,14 @@ export function expandHome(path: string): string {
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
-
-/** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
-const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
+const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
 
 /**
  * Is the pane at Claude Code's empty input box, ready to take a message? False
  * while a trust or permission dialog is up, or before Claude has started.
  */
 export function claudeReadyForInput(screen: string): boolean {
-  return !detectApprovalPrompt(screen) && CLAUDE_READY_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
+  return !detectApprovalPrompt(screen) && CLAUDE_UI_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
 }
 
 /** Message typed into a new agent to hand it its brief. */
