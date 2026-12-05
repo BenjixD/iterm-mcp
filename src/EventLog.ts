@@ -1,4 +1,5 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 
@@ -17,6 +18,85 @@ export interface LoggedEvent {
   timestamp: string;
   projectId: string;
   data: Record<string, unknown>;
+}
+
+export interface LockOptions {
+  /** A lock directory older than this is taken as left by a crashed process. Default 10 s. */
+  staleMs?: number;
+  /** How long to wait for the lock before throwing. Default 15 s (longer than staleMs, so a stale lock is recovered). */
+  timeoutMs?: number;
+}
+
+const LOCK_STALE_MS = 10_000;
+const LOCK_TIMEOUT_MS = 15_000;
+
+/** Locks this process holds, with how many times it has entered each (the lock is reentrant). */
+const held = new Map<string, number>();
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+/**
+ * Runs `fn` while holding the project lock, `projectDir/tasks.lock/`, created
+ * with mkdir so it is atomic across processes. The same process can take it
+ * again from inside `fn`. A lock directory older than `staleMs` is removed and
+ * taken over; waiting is bounded by `timeoutMs`, after which it throws.
+ */
+export function withProjectLock<T>(projectDir: string, fn: () => T, options: LockOptions = {}): T {
+  const lock = join(projectDir, 'tasks.lock');
+  const depth = held.get(lock);
+  if (depth !== undefined) {
+    held.set(lock, depth + 1);
+    try {
+      return fn();
+    } finally {
+      held.set(lock, (held.get(lock) ?? 1) - 1);
+    }
+  }
+  const staleMs = options.staleMs ?? LOCK_STALE_MS;
+  const deadline = Date.now() + (options.timeoutMs ?? LOCK_TIMEOUT_MS);
+  const token = `${process.pid}-${randomUUID()}`;
+  const owner = join(lock, 'owner');
+  mkdirSync(projectDir, { recursive: true });
+  for (let wait = 2; ; wait = Math.min(wait * 2, 40)) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e: any) {
+      if (e?.code !== 'EEXIST') throw e;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > staleMs) {
+        // Rename first: of several processes that find it stale, only one wins.
+        const dead = `${lock}.stale-${token}`;
+        renameSync(lock, dead);
+        rmSync(dead, { recursive: true, force: true });
+        continue;
+      }
+    } catch {
+      continue; // released or taken over while we looked
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for the project lock ${lock}`);
+    sleepSync(wait + Math.floor(Math.random() * wait));
+  }
+  try {
+    writeFileSync(owner, token);
+  } catch {
+    // The lock exists; the owner file only guards the release.
+  }
+  held.set(lock, 1);
+  try {
+    return fn();
+  } finally {
+    held.delete(lock);
+    try {
+      // Only if it is still ours: it may have been taken over as stale while fn ran.
+      if (!existsSync(owner) || readFileSync(owner, 'utf8') === token) rmSync(lock, { recursive: true, force: true });
+    } catch {
+      // Already gone.
+    }
+  }
 }
 
 /** Where a subscriber is: the last seq it has seen in each project. */
@@ -93,18 +173,20 @@ export default class EventLog {
 
   append(projectId: string, name: string, data: Record<string, unknown>, now = new Date()): LoggedEvent {
     const dir = join(this.home, 'projects', projectId);
-    mkdirSync(dir, { recursive: true });
-    const all = this.entries(projectId);
-    const seq = (all.length ? all[all.length - 1].seq : 0) + 1;
-    const entry: LoggedEvent = { seq, eventId: `${projectId}:${seq}`, name, timestamp: now.toISOString(), projectId, data };
-    appendFileSync(this.file(projectId), JSON.stringify(entry) + '\n');
-    if (all.length + 1 > this.maxEntries) {
-      const kept = [...all, entry].slice(-this.keepEntries);
-      const tmp = `${this.file(projectId)}.${process.pid}.tmp`;
-      writeFileSync(tmp, kept.map(e => JSON.stringify(e)).join('\n') + '\n');
-      renameSync(tmp, this.file(projectId));
-    }
-    return entry;
+    // Reading the last seq and appending must not interleave with another process.
+    return withProjectLock(dir, () => {
+      const all = this.entries(projectId);
+      const seq = (all.length ? all[all.length - 1].seq : 0) + 1;
+      const entry: LoggedEvent = { seq, eventId: `${projectId}:${seq}`, name, timestamp: now.toISOString(), projectId, data };
+      appendFileSync(this.file(projectId), JSON.stringify(entry) + '\n');
+      if (all.length + 1 > this.maxEntries) {
+        const kept = [...all, entry].slice(-this.keepEntries);
+        const tmp = `${this.file(projectId)}.${process.pid}.tmp`;
+        writeFileSync(tmp, kept.map(e => JSON.stringify(e)).join('\n') + '\n');
+        renameSync(tmp, this.file(projectId));
+      }
+      return entry;
+    });
   }
 
   /**
