@@ -41,13 +41,13 @@ class CommandExecutor {
     const escapedCommand = this.escapeForAppleScript(command);
     
     try {
-      // Multiline text is an AppleScript concatenation expression and needs
-      // parentheses; a single line is a plain quoted string. Either way the
+      // Text with newlines or control characters is an AppleScript
+      // concatenation expression, so both forms are parenthesised. The
       // text is typed first and Return is pressed separately (see
       // typeAndSubmitBody). An empty command just presses Return.
       const textExpr = command === ''
         ? undefined
-        : command.includes('\n') ? `(${escapedCommand})` : `"${escapedCommand}"`;
+        : command.includes('\n') ? `(${escapedCommand})` : `("${escapedCommand}")`;
       await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, typeAndSubmitBody(textExpr))}'`);
       
       // Wait until iTerm2 reports that command processing is complete
@@ -113,36 +113,23 @@ class CommandExecutor {
    * Escapes a string for use in an AppleScript command.
    * 
    * This method handles two scenarios:
-   * 1. For multiline text (containing newlines), it uses a special AppleScript
-   *    string concatenation approach to properly handle line breaks
-   * 2. For single-line text, it escapes special characters for AppleScript compatibility
+   * 1. For multiline text (containing newlines), it returns a complete
+   *    AppleScript expression: quoted lines joined with `& return &`
+   * 2. For single-line text, it returns the text escaped for use between
+   *    double quotes
+   * 
+   * Either way, control characters other than a tab (which becomes `\t`) are
+   * written as `" & (ASCII character N) & "` so the result stays valid
+   * AppleScript. A NUL character is dropped, because it cannot be typed.
    * 
    * @param str The string to escape
    * @returns A properly escaped string ready for AppleScript execution
    */
   escapeForAppleScript(str: string): string {
-    // Check if the string contains newlines
     if (str.includes('\n')) {
-      // For multiline text, we need to use a different AppleScript approach
-      // that properly handles newlines in AppleScript
       return this.prepareMultilineCommand(str);
     }
-    
-    // First, escape any backslashes
-    str = str.replace(/\\/g, '\\\\');
-    
-    // Escape double quotes
-    str = str.replace(/"/g, '\\"');
-    
-    // Handle single quotes by breaking out of the quote, escaping the quote, and going back in
-    str = str.replace(/'/g, "'\\''");
-    
-    // Handle control characters only - AppleScript handles Unicode characters natively
-    str = str.replace(/[\x00-\x1F\x7F]/g, (char) => {
-      return '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0');
-    });
-    
-    return str;
+    return this.escapeAppleScriptString(str);
   }
   
   /**
@@ -158,40 +145,33 @@ class CommandExecutor {
    * @returns An AppleScript-compatible string expression that preserves line breaks
    */
   private prepareMultilineCommand(str: string): string {
-    // Split the input by newlines and prepare each line separately
     const lines = str.split('\n');
     
-    // Create an AppleScript string that concatenates all lines with proper line breaks
-    let applescriptString = '"' + this.escapeAppleScriptString(lines[0]) + '"';
-    
-    for (let i = 1; i < lines.length; i++) {
-      // For each subsequent line, use AppleScript's string concatenation with line feed
-      // The 'return' keyword in AppleScript adds a newline character
-      applescriptString += ' & return & "' + this.escapeAppleScriptString(lines[i]) + '"'; 
-    }
-    
-    return applescriptString;
+    // The 'return' keyword in AppleScript adds a newline character
+    return lines.map(line => '"' + this.escapeAppleScriptString(line) + '"').join(' & return & ');
   }
   
   /**
-   * Escapes a single line of text for use in an AppleScript string.
+   * Escapes a single line of text for use between double quotes in AppleScript.
    * 
-   * Handles special characters that would otherwise cause syntax errors
-   * in AppleScript strings:
-   * - Backslashes are doubled to avoid escape sequence interpretation
-   * - Double quotes are escaped to avoid prematurely terminating the string
-   * - Tabs are replaced with their escape sequence
+   * - Backslashes are doubled and double quotes escaped
+   * - Single quotes end the shell's quoted osascript argument, so they are
+   *   closed and reopened around an escaped quote
+   * - Tabs become `\t`
+   * - Other control characters (including CR, ESC and DEL) become
+   *   `" & (ASCII character N) & "`; AppleScript has no `\u` escapes
    * 
    * @param str The string to escape (should not contain newlines)
    * @returns The escaped string
    */
   private escapeAppleScriptString(str: string): string {
-    // Escape quotes and backslashes for AppleScript string
     return str
-      .replace(/\\/g, '\\\\')  // Double backslashes
-      .replace(/"/g, '\\"')    // Escape double quotes
-      .replace(/\t/g, '\\t')  // Handle tabs
-      .replace(/'/g, "'\\''"); // Single quotes would end the shell's quoted osascript argument
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/'/g, "'\\''")
+      .replace(/\t/g, '\\t')
+      .replace(/\x00/g, '')
+      .replace(/[\x01-\x08\x0B-\x1F\x7F]/g, char => `" & (ASCII character ${char.charCodeAt(0)}) & "`);
   }
 
   /** Runs osascript, retrying when the window list shifted mid-script. */

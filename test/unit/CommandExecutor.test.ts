@@ -73,4 +73,31 @@ describe('CommandExecutor', () => {
     expect(escapedCommand).not.toContain('\t');
     expect(escapedCommand).not.toContain('\n');
   });
+
+  test('single-line control characters never become \\u escapes', () => {
+    expect(commandExecutor.escapeForAppleScript('a\tb')).toBe('a\\tb');
+    expect(commandExecutor.escapeForAppleScript('a\rb')).toBe('a" & (ASCII character 13) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x1bb')).toBe('a" & (ASCII character 27) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x7fb')).toBe('a" & (ASCII character 127) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x00b')).toBe('ab');
+    expect(commandExecutor.escapeForAppleScript('a\tb\rc\x1bd')).not.toMatch(/\\u/);
+  });
+
+  test('multiline control characters are escaped the same way', () => {
+    const escaped = commandExecutor.escapeForAppleScript('a\tb\rc\x1bd\ne\x00f');
+    expect(escaped).toBe('"a\\tb" & (ASCII character 13) & "c" & (ASCII character 27) & "d" & return & "ef"');
+    expect(escaped).not.toMatch(/[\x00-\x1F\x7F]/);
+  });
+
+  test('quotes, backslashes and single quotes are still escaped on both paths', () => {
+    expect(commandExecutor.escapeForAppleScript(`say "hi" \\ it's`)).toBe(`say \\"hi\\" \\\\ it'\\''s`);
+    expect(commandExecutor.escapeForAppleScript(`"x"\n'y'`)).toBe(`"\\"x\\"" & return & "'\\''y'\\''"`);
+  });
+
+  test('executeCommand sends control characters as a parenthesised expression', async () => {
+    await commandExecutor.executeCommand('a\tb\x1bc');
+    const script = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ("a'));
+    expect(script).toContain('write text ("a\\tb" & (ASCII character 27) & "c") newline NO');
+    expect(script).not.toMatch(/\\u00/);
+  });
 });
