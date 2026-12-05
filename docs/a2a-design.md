@@ -61,7 +61,7 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   remote agent's own id for a mirrored one. A task's `contextId` is the one
   passed to `task_send`, or a new UUID. Data only iterm-mcp needs (sender and
   assignee labels, pane id, stalled flags; on a message, who wrote it, or
-  `system` for the server's own notes) lives in `metadata["iterm-mcp"]`, which
+  `system` for the server's own notes) lives in `metadata[TEAM_EXTENSION_URI]`, which
   the spec allows. Roles: the sender side writes `ROLE_USER` messages, the
   assignee `ROLE_AGENT`. A message that comes with a state change is also the
   new `status.message`; `status.timestamp` changes only when the state does.
@@ -87,6 +87,50 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   except the monitor's stalled flags; the tools report that as
   `TaskNotCancelableError` for `task_cancel` and `UnsupportedOperationError`
   for the others.
+
+### The team in A2A form
+
+The team is described with A2A objects, always (not only with
+`ITERM_MCP_A2A=1`), and `TEAM.md` is rendered from them. Under
+`$ITERM_MCP_HOME/projects/<id>/`:
+
+- `agents/<label>/agent-card.json`: an A2A `AgentCard` (`src/A2ATypes.ts`) for
+  every member, the orchestrator included:
+  - `name`: the label; `description`: the role (the orchestrator's fixed role
+    text); `version`: iterm-mcp's package version;
+  - `supportedInterfaces`: `[{ url: memberInterfaceUrl(projectId, label),
+    protocolBinding: MCP_TASKS_BINDING_URI, protocolVersion: "1.0" }]`;
+  - `capabilities`: `{ streaming: false, pushNotifications: false,
+    extendedAgentCard: false, extensions: [{ uri: TEAM_EXTENSION_URI,
+    description, required: false, params: { projectId, member: "orchestrator" |
+    "worker" } }] }`;
+  - `defaultInputModes` / `defaultOutputModes`: `["text/plain",
+    "application/json"]`;
+  - `skills`: from the optional `skills` given at launch
+    (`launch_agent(s)` / `relaunch_agent`: `[{ id?, name, description, tags?,
+    examples? }]`), else one skill `{ id: label, name: label, description: role,
+    tags: [projectId, "worker"] }` (orchestrator: tags `[projectId,
+    "orchestrator"]`). `tags` is never empty.
+  - No pane ids, paths or other local data: those stay in `projects.json`.
+- `context.json`: the shared context as an A2A `Message`: a new UUID
+  `messageId` whenever it changes, `contextId` = the project's `contextId`,
+  `role: ROLE_USER`, `extensions: [TEAM_EXTENSION_URI]`, and `parts`:
+  1. `{ text: <context markdown>, mediaType: "text/markdown" }` (omitted when
+     there is no context yet: then the data part is the only part);
+  2. `{ data: { project: { id, name, description?, designDoc? }, members:
+     [{ label, role, card: "agents/<label>/agent-card.json" }] }, mediaType:
+     "application/json" }`.
+- Every project has a `contextId` (UUID, set at `create_project`, backfilled for
+  older projects). `task_send` uses it as the default `contextId`.
+- Cards and `context.json` are rewritten (atomically) whenever the team file is,
+  and a removed member's card folder is deleted.
+- `TEAM.md` is rendered from the cards and `context.json` plus the local data
+  (pane, working directory). Its roster table adds a Skills column, and a short
+  "A2A" section gives the paths of `context.json` and the cards and says they
+  are the machine-readable source.
+
+Every `Message` iterm-mcp writes lists `TEAM_EXTENSION_URI` in `extensions`, and
+iterm-mcp's own fields are under `metadata[TEAM_EXTENSION_URI]`.
 
 **Phase 2: A2A binding (next project, after v1):**
 
@@ -165,7 +209,7 @@ environment forwarded to workers (`FORWARDED_ENV`).
   while it has a task in `submitted` or `working` that was not updated since
   the pane went idle gets one nudge (`stallNudged: true`). If it is still idle
   and the task still not updated 2 minutes after the nudge, the task gets
-  `stalled: true` (in `metadata["iterm-mcp"]`; not an A2A state) and the
+  `stalled: true` (in `metadata[TEAM_EXTENSION_URI]`; not an A2A state) and the
   monitor emits `worker.attention` with the new kind `stalled` (reason: the
   task id). Any task update clears both flags.
 - The `STATUS:` line stays in the team-file rules as a fallback for v1 and the

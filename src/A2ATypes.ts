@@ -104,8 +104,86 @@ export interface TaskArtifactUpdateEvent {
   metadata?: Record<string, unknown>;
 }
 
-/** Key under Task/Message metadata for iterm-mcp's own fields. */
-export const ITERM_META = 'iterm-mcp';
+/**
+ * The iterm-mcp team extension (A2A 4.6): declared in every member's Agent
+ * Card, listed in `extensions` on every Message we write, and the key under
+ * Task/Message metadata for iterm-mcp's own fields.
+ */
+export const TEAM_EXTENSION_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/extensions/team/v1';
+
+/**
+ * The custom protocol binding (A2A 5.8, 12): the task_* MCP tools over the
+ * project's shared files. Specified in docs/a2a-binding.md.
+ */
+export const MCP_TASKS_BINDING_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/bindings/mcp-tasks/v1';
+
+/** A member's interface URL under the mcp-tasks binding. */
+export function memberInterfaceUrl(projectId: string, label: string): string {
+  return `iterm-mcp://${encodeURIComponent(projectId)}/agents/${encodeURIComponent(label)}`;
+}
+
+/** A2A 4.4.6 */
+export interface AgentInterface {
+  url: string;
+  protocolBinding: string;
+  protocolVersion: string;
+  tenant?: string;
+}
+
+/** A2A 4.4.4 */
+export interface AgentExtension {
+  uri?: string;
+  description?: string;
+  required?: boolean;
+  params?: Record<string, unknown>;
+}
+
+/** A2A 4.4.3 */
+export interface AgentCapabilities {
+  streaming?: boolean;
+  pushNotifications?: boolean;
+  extensions?: AgentExtension[];
+  extendedAgentCard?: boolean;
+}
+
+/** A2A 4.4.5. `tags` must have at least one entry. */
+export interface AgentSkill {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
+  examples?: string[];
+  inputModes?: string[];
+  outputModes?: string[];
+}
+
+/** A2A 4.4.2 */
+export interface AgentProvider {
+  url: string;
+  organization: string;
+}
+
+/**
+ * A2A 4.4.1. Required arrays (supportedInterfaces, defaultInputModes,
+ * defaultOutputModes, skills) must have at least one entry. Security fields
+ * are left out until a network binding exists (phase 2).
+ */
+export interface AgentCard {
+  name: string;
+  description: string;
+  supportedInterfaces: AgentInterface[];
+  provider?: AgentProvider;
+  version: string;
+  documentationUrl?: string;
+  capabilities: AgentCapabilities;
+  defaultInputModes: string[];
+  defaultOutputModes: string[];
+  skills: AgentSkill[];
+  iconUrl?: string;
+}
+
+/** Key under Task/Message metadata for iterm-mcp's own fields: the team extension's URI. */
+export const ITERM_META = TEAM_EXTENSION_URI;
 
 /** What iterm-mcp keeps in `task.metadata[ITERM_META]`. */
 export interface ItermTaskMeta {

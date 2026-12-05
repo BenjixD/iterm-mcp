@@ -42,6 +42,8 @@ export interface Project {
   orchestratorSessionId?: string;
   /** The orchestrator's opencode session id, when it runs in opencode. */
   orchestratorAgentSessionId?: string;
+  /** A2A contextId shared by the project's context message and, by default, its tasks. A UUID; projects saved before it existed get one on load. */
+  contextId?: string;
   createdAt: string;
   sessions: ProjectSession[];
 }
