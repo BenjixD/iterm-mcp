@@ -12,6 +12,8 @@ const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 
 // The launcher otherwise follows whichever agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
+// Tests that need A2A turn it on themselves.
+delete process.env.ITERM_MCP_A2A;
 
 let home;
 let store;
