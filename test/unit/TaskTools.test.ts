@@ -530,6 +530,36 @@ describe('task_wait', () => {
     expect(full.changed.map(t => [t.id, t.state])).toEqual([['T-2', 'input-required']]);
   });
 
+  test('returnWhen all still notices tasks finishing during the wait', async () => {
+    let polls = 0;
+    tools = new TaskTools({
+      store, projects, events: log, self: () => pane, send: async () => [], now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        if (++polls === 5) {
+          const p = pane;
+          as(API); await call('task_update', { taskId: 'T-1', state: 'completed', message: 'a' });
+          as(WEB); await call('task_update', { taskId: 'T-2', state: 'completed', message: 'b' });
+          as(p);
+        }
+      },
+    });
+    const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 30 });
+    expect(r.timedOut).toBeUndefined();
+    expect(r.changed.map(t => [t.id, t.state])).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
+    expect(polls).toBe(5);
+  });
+
+  test('returnWhen all does not re-read the tasks on polls without news', async () => {
+    let reads = 0;
+    const realGet = store.get.bind(store);
+    store.get = (...a) => { reads++; return realGet(...a); };
+    const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 10 });
+    expect(r.timedOut).toBe(true);
+    // 10 polls: 2 reads up front (watched list + first pass), 2 for the timeout result and pending.
+    expect(reads).toBeLessThanOrEqual(8);
+  });
+
   test('returnWhen all with nothing open returns at once', async () => {
     as(API);
     await call('task_update', { taskId: 'T-1', state: 'failed', message: 'x' });

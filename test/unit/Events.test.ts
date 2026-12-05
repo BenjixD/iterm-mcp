@@ -74,6 +74,81 @@ describe('EventLog', () => {
   });
 });
 
+describe('EventLog incremental reads', () => {
+  test('after() returns only what was appended since, however often it is called', () => {
+    expect(log.after('team', 0)).toEqual([]);
+    log.append('team', 'worker.status', { n: 1 });
+    expect(log.after('team', 0).map(e => e.seq)).toEqual([1]);
+    expect(log.after('team', 1)).toEqual([]);
+    expect(log.after('team', 1)).toEqual([]);
+    log.append('team', 'worker.status', { n: 2 });
+    log.append('team', 'worker.status', { n: 3 });
+    expect(log.after('team', 1).map(e => e.seq)).toEqual([2, 3]);
+    // A reader that is behind the others still gets everything it has not seen.
+    expect(log.after('team', 0).map(e => e.seq)).toEqual([1, 2, 3]);
+    expect(log.after('team', 3)).toEqual([]);
+  });
+
+  test('another process appending is seen, and its seq numbers continue', () => {
+    const other = new EventLog(home);
+    log.append('team', 'worker.status', { by: 'a' });
+    expect(log.after('team', 0)).toHaveLength(1);
+    other.append('team', 'worker.status', { by: 'b' });
+    log.append('team', 'worker.status', { by: 'a' });
+    other.append('team', 'worker.status', { by: 'b' });
+    expect(log.lastSeq('team')).toBe(4);
+    expect(log.after('team', 1).map(e => [e.seq, e.data.by])).toEqual([[2, 'b'], [3, 'a'], [4, 'b']]);
+    expect(other.after('team', 3).map(e => e.seq)).toEqual([4]);
+  });
+
+  test('a trim by another process does not lose or repeat events for a reader', () => {
+    const reader = new EventLog(home);
+    const writer = new EventLog(home, { max: 5, keep: 3 });
+    for (let i = 0; i < 5; i++) writer.append('team', 'worker.status', { i });
+    expect(reader.after('team', 0).map(e => e.seq)).toEqual([1, 2, 3, 4, 5]);
+    writer.append('team', 'worker.status', { i: 5 }); // trims to seq 4..6
+    expect(writer.firstSeq('team')).toBe(4);
+    expect(reader.after('team', 5).map(e => e.seq)).toEqual([6]);
+    expect(reader.lastSeq('team')).toBe(6);
+    writer.append('team', 'worker.status', { i: 6 });
+    expect(reader.after('team', 6).map(e => e.seq)).toEqual([7]);
+    expect(reader.after('team', 0).map(e => e.seq)).toEqual([4, 5, 6, 7]);
+  });
+
+  test('the writer\'s own trim keeps counting right', () => {
+    const small = new EventLog(home, { max: 5, keep: 3 });
+    for (let i = 0; i < 12; i++) small.append('team', 'worker.status', { i });
+    const seqs = small.entries('team').map(e => e.seq);
+    expect(seqs[seqs.length - 1]).toBe(12);
+    expect(seqs.length).toBeLessThanOrEqual(5);
+    expect(small.lastSeq('team')).toBe(12);
+    expect(new EventLog(home).lastSeq('team')).toBe(12);
+  });
+
+  test('a log that was deleted starts over', () => {
+    log.append('team', 'worker.status', {});
+    log.append('team', 'worker.status', {});
+    expect(log.lastSeq('team')).toBe(2);
+    rmSync(log.file('team'));
+    expect(log.after('team', 0)).toEqual([]);
+    expect(log.lastSeq('team')).toBe(0);
+    expect(log.append('team', 'worker.status', {}).seq).toBe(1);
+    expect(log.after('team', 0).map(e => e.seq)).toEqual([1]);
+  });
+
+  test('a torn line is skipped, and a half-written last line waits for its newline', () => {
+    log.append('team', 'worker.status', {});
+    fs.appendFileSync(log.file('team'), '{"seq":2,"eventId":"team:2",\n');
+    log.append('team', 'worker.status', {});
+    expect(log.after('team', 0).map(e => e.seq)).toEqual([1, 2]);
+    const entry = JSON.stringify({ seq: 3, eventId: 'team:3', name: 'worker.status', timestamp: 't', projectId: 'team', data: {} });
+    fs.appendFileSync(log.file('team'), entry.slice(0, 20));
+    expect(log.after('team', 2)).toEqual([]);
+    fs.appendFileSync(log.file('team'), entry.slice(20) + '\n');
+    expect(log.after('team', 2).map(e => e.seq)).toEqual([3]);
+  });
+});
+
 describe('WorkerMonitor', () => {
   test('a STATUS line becomes worker.status + worker.done once it is confirmed, and only once', async () => {
     const m = monitor();

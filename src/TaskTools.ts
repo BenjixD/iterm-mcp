@@ -543,6 +543,7 @@ export default class TaskTools {
       : [];
 
     const changedIds: string[] = snapshot.map(t => t.id);
+    let current: Task[] | undefined;
     for (;;) {
       const fresh = this.events.after(project.id, seen);
       const cursor = () => encodeCursor({ ...base, [project.id]: fresh.length ? fresh[fresh.length - 1].seq : seen });
@@ -557,7 +558,8 @@ export default class TaskTools {
 
       let ready = false;
       if (returnWhen === 'all') {
-        const current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
+        // Every task change appends a task.updated event, so the files are read again only when one arrived.
+        if (!current || fresh.some(e => e.name === 'task.updated')) current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
         ready = current.every(t => settled(t.status.state));
         if (ready) return { changed: current.map(compactTask), ...(attention.length ? { attention } : {}), cursor: cursor(), ...extra };
       }
