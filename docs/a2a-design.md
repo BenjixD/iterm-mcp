@@ -135,7 +135,7 @@ The team is described with A2A objects, always (not only with
 - `TEAM.md` is rendered from the cards and `context.json` plus the local data
   (pane, working directory). Its roster table adds a Skills column, and a short
   "A2A" section gives the paths of `context.json` and the cards and says they
-  are the machine-readable source.
+  are the machine-readable form.
 
 Every `Message` iterm-mcp writes lists `TEAM_EXTENSION_URI` in `extensions`, and
 iterm-mcp's own fields are under `metadata[TEAM_EXTENSION_URI]`.
