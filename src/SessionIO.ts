@@ -1,4 +1,4 @@
-import { RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { PaneRead, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
 import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput, withoutRetiredStatus } from './PaneState.js';
 
 export interface OutgoingMessage {
@@ -263,6 +263,12 @@ export function settleKey(screen: string): string {
 const SEND_GRACE_MS = 3_000;
 /** Agent states that end a returnOn "status" wait at once. */
 const ATTENTION_STATES = new Set<PaneState>(['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'unsent']);
+/**
+ * Lines of each pane that wait() reads per round, at least. A pane's text
+ * includes its scrollback (hundreds of lines); the screen, its input box and the
+ * latest reply are all near the bottom.
+ */
+const WAIT_TAIL_LINES = 400;
 /** Lines returned for a pane that is still working when another pane ends an "any" wait. */
 const PEEK_LINES = 5;
 
@@ -365,16 +371,19 @@ export default class SessionIO {
     await retryTransient(() => this.run(withSession(id, body)));
   }
 
-  async readContents(sessionId: string): Promise<string> {
+  /** A pane's text, scrollback included, or only its last `tailLines` lines. */
+  async readContents(sessionId: string, tailLines?: number): Promise<string> {
     const id = validateSessionId(sessionId);
-    return retryTransient(() => this.run(withSession(id, 'return contents')));
+    return retryTransient(() => this.run(readContentsScript(id, tailLines)));
   }
 
   /**
-   * Watches every pane concurrently. A pane settles when it stops changing
-   * for `settleMs`, or, for a recognised agent pane, once it has not been
-   * working for `idleMs`. Returns when every pane has settled ("all"), when
-   * the first one settles with something new ("any"), or at `timeoutMs`.
+   * Watches every pane. Each round reads all panes still being watched with
+   * one AppleScript (see readPanes), then moves each pane's state along. A
+   * pane settles when it stops changing for `settleMs`, or, for a recognised
+   * agent pane, once it has not been working for `idleMs`. Returns when every
+   * pane has settled ("all"), when the first one settles with something new
+   * ("any"), or at `timeoutMs`.
    */
   async wait(options: WaitOptions): Promise<WaitResult[]> {
     const ids = options.sessionIds;
@@ -392,6 +401,7 @@ export default class SessionIO {
     const newOnly = options.newOnly !== false;
     const statusOnly = options.returnOn === 'status';
     const stoppedMs = options.stoppedMs ?? 60_000;
+    const tailLines = Math.max(WAIT_TAIL_LINES, outputLines * 3);
     const start = this.now();
     let stopAll = false;
     // "any" mode: panes that are quiet with nothing new, and how many panes are still being watched.
@@ -433,14 +443,11 @@ export default class SessionIO {
       };
     };
 
-    return Promise.all(ids.map(async (rawId): Promise<WaitResult> => {
-      let id: string;
-      try {
-        id = validateSessionId(String(rawId ?? ''));
-      } catch (error) {
-        return finish({ sessionId: String(rawId), settled: false, waitedMs: 0, error: conciseError(error) });
-      }
-
+    /**
+     * One pane's state between rounds: `step` takes the pane's latest read
+     * and returns its result once that is final.
+     */
+    const watch = (id: string) => {
       let previous: string | undefined;
       let stableSince = this.now();
       let idleSince: number | undefined;
@@ -449,13 +456,13 @@ export default class SessionIO {
       let reading: PaneReading = { content: [] };
       let sawApproval = false;
       let approvalSince: number | undefined;
-      while (true) {
-        try {
-          latest = await this.readContents(id);
-        } catch (error) {
+
+      const step = (read: PaneRead): WaitResult | undefined => {
+        if ('error' in read) {
           if (any) stopAll = true;
-          return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: conciseError(error) });
+          return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: conciseError(read.error) });
         }
+        latest = read.contents;
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
         reading = withoutRetiredStatus(readPane(latest, approval !== null), options.retiredStatus?.get(id));
@@ -525,8 +532,45 @@ export default class SessionIO {
         if (stopAll) {
           return finish(result(id, latest, reading, { interrupted: true }, false));
         }
-        await sleep(pollMs);
+        return undefined;
+      };
+
+      return { id, step };
+    };
+
+    const results: WaitResult[] = new Array(ids.length);
+    const watching = new Map<number, ReturnType<typeof watch>>();
+    ids.forEach((rawId, index) => {
+      try {
+        watching.set(index, watch(validateSessionId(String(rawId ?? ''))));
+      } catch (error) {
+        results[index] = finish({ sessionId: String(rawId), settled: false, waitedMs: 0, error: conciseError(error) });
       }
-    }));
+    });
+
+    while (watching.size > 0) {
+      const paneIds = [...new Set([...watching.values()].map(w => w.id))];
+      let reads: Map<string, PaneRead>;
+      try {
+        reads = await readPanes(this.run, paneIds, tailLines);
+      } catch (error) {
+        // The script itself failed (iTerm not running, say): every pane gets the error.
+        reads = new Map(paneIds.map(id => [id, { error: conciseError(error) }]));
+      }
+      const advance = () => {
+        for (const [index, pane] of [...watching]) {
+          const done = pane.step(reads.get(pane.id) ?? { error: `iTerm session not found: ${pane.id}` });
+          if (done) {
+            results[index] = done;
+            watching.delete(index);
+          }
+        }
+      };
+      advance();
+      // Once the wait is ending, panes handled earlier in this round are told, from the same read.
+      if (stopAll) advance();
+      if (watching.size > 0) await sleep(pollMs);
+    }
+    return results;
   }
 }

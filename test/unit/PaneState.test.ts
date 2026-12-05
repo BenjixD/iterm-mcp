@@ -2,6 +2,7 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import { compactOutput, contentLines, detectUi, isBusy, lastStatus, linesAfter, readPane } from '../../src/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
+import { paneRunner } from './paneRunner.js';
 
 const SIDEBAR = ' '.repeat(120);
 /** An opencode screen shaped like a real capture: conversation, sidebar, padding, input box, footer. */
@@ -97,15 +98,13 @@ describe('linesAfter', () => {
   });
 });
 
-const idIn = (script) => script.match(/\) is "([^"]+)" then/)?.[1];
-
 describe('SessionIO.wait on agent panes', () => {
   beforeEach(() => { resetWaitMemory(); delete process.env.ITERM_SESSION_ID; });
 
   test('an idle agent pane settles after idleMs, not settleMs, and reports its state', async () => {
     let n = 0;
     // The sidebar counter keeps changing, which would never settle by "no change".
-    const runner = jest.fn(async () => opencode(['ready', 'STATUS: done — ready']).replace('$0.07', `$0.0${n++ % 10}`));
+    const runner = jest.fn(paneRunner(() => opencode(['ready', 'STATUS: done — ready']).replace('$0.07', `$0.0${n++ % 10}`)));
     const started = Date.now();
     const [r] = await new SessionIO(runner).wait({ sessionIds: ['A'], settleMs: 10_000, idleMs: 30, pollMs: 10, timeoutMs: 5_000 });
     expect(Date.now() - started).toBeLessThan(1_000);
@@ -116,9 +115,9 @@ describe('SessionIO.wait on agent panes', () => {
 
   test('returnWhen any returns on the first pane with news; working panes get a short peek', async () => {
     const long = Array.from({ length: 30 }, (_, i) => `step ${i}`);
-    const runner = jest.fn(async (script) => idIn(script) === 'FAST'
+    const runner = jest.fn(paneRunner(id => id === 'FAST'
       ? claude(['⏺ STATUS: needs-input — which port?'])
-      : claude([...long, `tick ${Math.random()}`], true));
+      : claude([...long, `tick ${Math.random()}`], true)));
     const started = Date.now();
     const results = await new SessionIO(runner).wait({ sessionIds: ['FAST', 'SLOW'], returnWhen: 'any', idleMs: 20, pollMs: 10, timeoutMs: 5_000 });
     expect(Date.now() - started).toBeLessThan(1_000);
@@ -130,7 +129,7 @@ describe('SessionIO.wait on agent panes', () => {
 
   test('the next wait returns only new lines, and quiet panes do not end an "any" wait', async () => {
     let screen = claude(['⏺ one', '⏺ two', '⏺ three']);
-    const runner = jest.fn(async () => screen);
+    const runner = jest.fn(paneRunner(() => screen));
     const io = new SessionIO(runner);
     const opts = { sessionIds: ['A'], idleMs: 10, pollMs: 10, timeoutMs: 2_000 };
     const first = (await io.wait(opts))[0];
@@ -150,12 +149,12 @@ describe('SessionIO.wait on agent panes', () => {
   });
 
   test('a quiet pane does not end an "any" wait while another is still working', async () => {
-    const io = new SessionIO(async () => claude(['⏺ old reply']));
+    const io = new SessionIO(paneRunner(() => claude(['⏺ old reply'])));
     await io.wait({ sessionIds: ['Q'], idleMs: 10, pollMs: 10 });
     let n = 0;
-    const runner = jest.fn(async (script) => idIn(script) === 'Q'
+    const runner = jest.fn(paneRunner(id => id === 'Q'
       ? claude(['⏺ old reply'])
-      : (++n < 10 ? claude([`working ${n}`], true) : claude(['⏺ STATUS: done — finished'])));
+      : (++n < 10 ? claude([`working ${n}`], true) : claude(['⏺ STATUS: done — finished']))));
     const results = await new SessionIO(runner).wait({ sessionIds: ['Q', 'W'], returnWhen: 'any', idleMs: 10, pollMs: 10, timeoutMs: 5_000 });
     expect(results[1]).toMatchObject({ settled: true, state: 'done' });
     expect(results[0]).toMatchObject({ settled: true, unchanged: true });
@@ -166,12 +165,12 @@ describe('SessionIO.wait on agent panes', () => {
     const io = new SessionIO(jest.fn().mockResolvedValue(''));
     await io.send([{ sessionId: 'S', text: 'hello there' }], { verify: false });
     const idle = claude(['⏺ previous answer']);
-    const waiting = await new SessionIO(async () => idle).wait({ sessionIds: ['S'], idleMs: 10, pollMs: 10, timeoutMs: 300 });
+    const waiting = await new SessionIO(paneRunner(() => idle)).wait({ sessionIds: ['S'], idleMs: 10, pollMs: 10, timeoutMs: 300 });
     expect(waiting[0].settled).toBe(false);
 
     await io.send([{ sessionId: 'S', text: 'hello again' }], { verify: false });
     let n = 0;
-    const replied = await new SessionIO(async () => (++n < 3 ? claude(['⏺ thinking'], true) : claude(['⏺ the reply'])))
+    const replied = await new SessionIO(paneRunner(() => (++n < 3 ? claude(['⏺ thinking'], true) : claude(['⏺ the reply']))))
       .wait({ sessionIds: ['S'], idleMs: 10, pollMs: 10, timeoutMs: 2_000 });
     expect(replied[0]).toMatchObject({ settled: true, state: 'idle' });
     expect(replied[0].output).toContain('the reply');
@@ -265,7 +264,7 @@ describe('unsent and starting', () => {
   });
 
   test('wait holds a starting pane for startingMs, and reports the reason', async () => {
-    const runner = jest.fn(async () => box([]));
+    const runner = jest.fn(paneRunner(() => box([])));
     const started = Date.now();
     const [r] = await new SessionIO(runner).wait({ sessionIds: ['A'], idleMs: 10, settleMs: 20, startingMs: 200, pollMs: 10, timeoutMs: 2_000 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(190);
@@ -278,10 +277,10 @@ describe('returnOn status', () => {
   test('a pause between steps does not end the wait; a STATUS line does', async () => {
     let n = 0;
     let screenA = claude(['⏺ step 1']);
-    const runner = jest.fn(async (script) => {
-      if (idIn(script) === 'B') return claude([`⏺ thinking ${n++}`], true);
+    const runner = jest.fn(paneRunner(id => {
+      if (id === 'B') return claude([`⏺ thinking ${n++}`], true);
       return screenA;
-    });
+    }));
     const io = new SessionIO(runner);
     setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands']); }, 60);
     setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands', '⏺ STATUS: done — finished']); }, 250);
@@ -293,7 +292,7 @@ describe('returnOn status', () => {
   });
 
   test('an agent stopped for stoppedMs without a STATUS line counts', async () => {
-    const io = new SessionIO(async () => claude(['⏺ I stopped without a status line']));
+    const io = new SessionIO(paneRunner(() => claude(['⏺ I stopped without a status line'])));
     const [a] = await io.wait({ sessionIds: ['A'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 150, timeoutMs: 3_000 });
     expect(a).toMatchObject({ settled: true, state: 'idle' });
     expect(a.waitedMs).toBeGreaterThanOrEqual(140);
@@ -348,7 +347,7 @@ describe('wrapped STATUS lines', () => {
 describe('approval waits are capped', () => {
   test('with waitThroughApprovals, a prompt unanswered for maxApprovalWaitMs ends the wait', async () => {
     const prompt = ['⏺ Bash(git push)', '', ' Do you want to proceed?', ' ❯ 1. Yes', '   2. No'].join('\n');
-    const io = new SessionIO(async () => prompt);
+    const io = new SessionIO(paneRunner(() => prompt));
     const started = Date.now();
     const [r] = await io.wait({ sessionIds: ['A'], waitThroughApprovals: true, maxApprovalWaitMs: 150, pollMs: 10, timeoutMs: 5_000 });
     expect(Date.now() - started).toBeLessThan(2_000);
