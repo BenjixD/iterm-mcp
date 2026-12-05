@@ -5,6 +5,7 @@ import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { EventHub, registerEvents } from "./Events.js";
 import CommandExecutor from "./CommandExecutor.js";
 import TtyOutputReader from "./TtyOutputReader.js";
+import { writeToTerminalReply } from "./WriteResult.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
 import { MAX_WORKERS_PER_WINDOW, WorkerLayout } from "./Layout.js";
@@ -380,7 +381,7 @@ const listTools = async (): Promise<ListToolsResult> => {
     tools: [
       {
         name: "write_to_terminal",
-        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal. It waits until the pane goes quiet, so for a pane running a Claude agent it waits for the whole reply. To message several panes at once, use send_to_sessions and then wait_for_sessions.",
+        description: "Writes text to the active iTerm terminal - often used to run a command in the terminal. It waits until the pane goes quiet, so for a pane running a Claude agent it waits for the whole reply. If the command is still running after about two minutes it stops waiting and says so; the command may still be running then, so read the pane. To message several panes at once, use send_to_sessions and then wait_for_sessions.",
         inputSchema: {
           type: "object",
           properties: {
@@ -395,13 +396,13 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "read_terminal_output",
-        description: "Reads the output from the active iTerm terminal",
+        description: "Reads the last N+1 lines of the terminal (the extra line is deliberate, so the final line isn't cut off), with blank runs collapsed.",
         inputSchema: {
           type: "object",
           properties: {
             linesOfOutput: {
               type: "integer",
-              description: "The number of lines of output to read."
+              description: "Number of lines to read; N+1 are returned."
             },
             sessionId: sessionIdProperty,
           },
@@ -739,20 +740,12 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         sessionId ? senderMarkFor(sessionId) : null
       );
       const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
-      const beforeCommandBufferLines = beforeCommandBuffer.split("\n").length;
-      
-      await executor.executeCommand(command, sessionId);
-      
-      const afterCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
-      const afterCommandBufferLines = afterCommandBuffer.split("\n").length;
-      const outputLines = afterCommandBufferLines - beforeCommandBufferLines
+      const afterCommandBuffer = await executor.executeCommand(command, sessionId);
 
       return {
         content: [{
           type: "text",
-          text: outputLines > 0
-            ? `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
-            : `No new lines were detected after sending the text. That is normal for an interactive app (such as a Claude agent) that redraws its screen, so this count tells you nothing there. Read the terminal output to check what happened. Never assume that the command was executed or that it was successful.`
+          text: writeToTerminalReply(beforeCommandBuffer, afterCommandBuffer)
         }]
       };
     }
