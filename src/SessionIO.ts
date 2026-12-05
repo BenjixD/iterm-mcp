@@ -1,18 +1,5 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { callerAgentSessionId, conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
 import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput, withoutRetiredStatus } from './PaneState.js';
-
-const execFilePromise = promisify(execFile);
-
-type RunAppleScript = (script: string) => Promise<string>;
-
-const defaultRunner: RunAppleScript = async (script: string) => {
-  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
-  return stdout;
-};
-
-const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 export interface OutgoingMessage {
   sessionId: string;
@@ -53,7 +40,7 @@ const KEYS: Record<string, string> = {
   pagedown: '((ASCII character 27) & "[6~")',
 };
 
-export const KEY_NAMES = ['Enter', 'Escape', 'Tab', 'ShiftTab', 'Backspace', 'Space', 'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PageUp', 'PageDown'];
+const KEY_NAMES = ['Enter', 'Escape', 'Tab', 'ShiftTab', 'Backspace', 'Space', 'Up', 'Down', 'Left', 'Right', 'Home', 'End', 'PageUp', 'PageDown'];
 
 export function keyExpression(key: string): string {
   const named = KEYS[key.toLowerCase().replace(/[\s_-]/g, '')];

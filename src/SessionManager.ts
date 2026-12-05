@@ -1,10 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { LOOKUP_DETAIL_HANDLER, conciseError, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
+import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, sleep, validateSessionId, withSession } from './ItermScript.js';
 
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
-
-const execFilePromise = promisify(execFile);
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
@@ -68,13 +64,6 @@ export interface SessionInfo {
   tty: string;
   isCurrent: boolean;
 }
-
-type RunAppleScript = (script: string) => Promise<string>;
-
-const defaultRunner: RunAppleScript = async (script: string) => {
-  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
-  return stdout;
-};
 
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
@@ -316,7 +305,7 @@ end tell`;
     const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${withProfile})\n  return id of current session of w\nend tell`)).trim();
     let last = await this.paneSize(sessionId);
     for (let i = 0; i < 8; i++) {
-      await new Promise(resolve => setTimeout(resolve, this.settlePollMs));
+      await sleep(this.settlePollMs);
       const now = await this.paneSize(sessionId);
       if (now.columns === last.columns && now.rows === last.rows && i > 0) return now;
       last = now;

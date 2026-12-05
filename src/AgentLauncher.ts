@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
@@ -11,15 +9,6 @@ import {
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
 import { contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
-
-const execFilePromise = promisify(execFile);
-
-type RunAppleScript = (script: string) => Promise<string>;
-
-const defaultRunner: RunAppleScript = async (script: string) => {
-  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
-  return stdout;
-};
 
 export interface LaunchAgentOptions {
   sessionId: string;
@@ -251,7 +240,6 @@ export default class AgentLauncher {
     const timeoutMs = Math.min(this.delivery.submitTimeoutMs ?? 45_000, this.delivery.timeoutMs ?? Infinity);
     const pollMs = this.delivery.pollMs ?? 500;
     const unsentMs = this.delivery.unsentMs ?? 8_000;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     const start = Date.now();
     let unsentSince: number | undefined;
     let last: ReturnType<typeof readPane> | undefined;
@@ -289,7 +277,6 @@ export default class AgentLauncher {
     const timeoutMs = this.delivery.timeoutMs ?? 15 * 60_000;
     const pollMs = this.delivery.pollMs ?? 1_000;
     const stableMs = this.delivery.stableMs ?? 2_000;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     const start = Date.now();
     let readySince: number | undefined;
     while (Date.now() - start < timeoutMs) {
@@ -386,7 +373,6 @@ export default class AgentLauncher {
     const attempts = opts.attempts ?? 4;
     const waitMs = opts.waitMs ?? 2_500;
     const pollMs = opts.pollMs ?? 250;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     for (let i = 0; i <= attempts; i++) {
       const start = Date.now();
       do {

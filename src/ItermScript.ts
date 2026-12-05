@@ -8,7 +8,21 @@
  * preserves the original behaviour of this MCP server.
  */
 
+import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { promisify } from 'node:util';
+
+const execFilePromise = promisify(execFile);
+
+/** Runs an AppleScript and returns what it printed. Replaceable in tests. */
+export type RunAppleScript = (script: string) => Promise<string>;
+
+export const defaultRunner: RunAppleScript = async (script: string) => {
+  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
+  return stdout;
+};
+
+export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const SESSION_ID_PATTERN = /^[A-Za-z0-9:\-]+$/;
 
@@ -129,7 +143,7 @@ export function typeAndSubmitBody(textExpr: string | undefined, delayMs = submit
     ${enter}`;
 }
 
-export function submitDelayMs(env: NodeJS.ProcessEnv = process.env): number {
+function submitDelayMs(env: NodeJS.ProcessEnv = process.env): number {
   const value = Number(env.ITERM_MCP_SUBMIT_DELAY_MS);
   return Number.isFinite(value) && value >= 0 ? value : 300;
 }
@@ -163,7 +177,7 @@ export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3, dela
     } catch (error) {
       lastError = error;
       if (!isTransientItermError(error) || i === attempts - 1) throw error;
-      await new Promise(resolve => setTimeout(resolve, delayMs * (i + 1)));
+      await sleep(delayMs * (i + 1));
     }
   }
   throw lastError;
