@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
-import ProjectStore, { ProjectSession, slugify } from './ProjectStore.js';
+import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
@@ -35,6 +35,8 @@ export interface LaunchAgentOptions {
   label?: string;
   /** What this agent is responsible for; listed in the project's team file. */
   role?: string;
+  /** What this agent can do, for its Agent Card; saved on the project member. */
+  skills?: ProjectSkill[];
   projectId?: string;
   /** Extra CLI flags, e.g. "--permission-mode acceptEdits". */
   extraArgs?: string;
@@ -101,6 +103,8 @@ export interface RelaunchAgentOptions {
   promptFile?: string;
   label?: string;
   role?: string;
+  /** Only to change the skills. */
+  skills?: ProjectSkill[];
 }
 
 export interface RelaunchAgentResult extends LaunchAgentResult {
@@ -447,6 +451,7 @@ export default class AgentLauncher {
       ...(promptFile ? { promptFile } : {}),
       label: options.label ?? entry?.label,
       role: options.role ?? entry?.role,
+      skills: options.skills ?? entry?.skills,
       projectId: project?.id,
       extraArgs: options.extraArgs,
       model: options.model,
@@ -624,6 +629,7 @@ export default class AgentLauncher {
         workingDirectory,
         briefPath,
         role: options.role?.trim() || undefined,
+        skills: options.skills,
         agentSessionId,
       });
     }

@@ -399,7 +399,7 @@ describe('concurrent processes', () => {
   beforeAll(() => {
     // The children run plain node, so compile the few source files they need.
     build = mkdtempSync(join(tmpdir(), 'task-store-build-'));
-    for (const file of ['TaskStore', 'EventLog', 'ProjectStore', 'A2ATypes']) {
+    for (const file of ['TaskStore', 'EventLog', 'ProjectStore', 'AgentCard', 'A2ATypes']) {
       const src = readFileSync(join(process.cwd(), 'src', `${file}.ts`), 'utf8');
       const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
       writeFileSync(join(build, `${file}.js`), out.outputText);
