@@ -1,107 +1,68 @@
 import { defaultHome } from './ProjectStore.js';
+import type { Artifact, Part, Task, TaskState } from './A2ATypes.js';
 
 /**
  * Tasks between members of a project (the "data plane" in
- * docs/a2a-design.md), shaped like A2A tasks so an HTTP A2A endpoint can
- * serve them later without changing the model.
+ * docs/a2a-design.md), stored as A2A v1.0 Task objects (src/A2ATypes.ts) so
+ * an A2A protocol binding can serve them as they are.
  *
  * Every iterm-mcp process on the machine (one per Claude Code pane, one
  * shared by all opencode sessions) reads and writes the same files under
  * $ITERM_MCP_HOME/projects/<projectId>/:
  *
- * - tasks/<taskId>.json   one file per task, replaced atomically (tmp + rename)
- * - tasks.lock/           a mkdir lock around id allocation, task writes and
- *                         event-log appends, so concurrent processes never
- *                         collide on a task id or an event seq
+ * - tasks/<taskId>.json   one A2A Task per file, replaced atomically (tmp + rename)
+ * - tasks.lock/           a mkdir lock (stale after ~10 s) around id allocation,
+ *                         task writes and event-log appends, so concurrent
+ *                         processes never collide on a task id or an event seq
  * - a2a-log.md            the human-readable team log (one line per change),
  *                         for a `tail -f` pane
  * - events.jsonl          the existing EventLog: every change appends a
- *                         `task.updated` event (see TaskEventData)
+ *                         `task.updated` event (TaskEventData)
  *
- * The store does not decide who may do what; the tools do (see
- * docs/a2a-design.md, "Permissions"). It does reject illegal state changes
- * (anything out of a terminal state).
+ * Ids: tasks created here get 'T-<n>' (n counts up per project). Ids are
+ * opaque strings everywhere else: a task mirrored from a remote A2A agent
+ * keeps that agent's id. Message and artifact ids are UUIDs
+ * (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'.
+ *
+ * The store does not decide who may do what; the tools do (docs/a2a-design.md,
+ * "Tools"). It does reject changes to a task in a terminal state, except the
+ * monitor's stalled flags.
  *
  * CONTRACT: the exported types and the method signatures below are shared by
  * the task-store, task-tools, task-monitor and task-docs workers. Change them
  * only through the orchestrator.
  */
 
-/** A2A task states. `rejected` and `unknown` are not used. */
-export type TaskState =
-  | 'submitted'
-  | 'working'
-  | 'input-required'
-  | 'auth-required'
-  | 'completed'
-  | 'failed'
-  | 'canceled';
+/** Content for a new message: plain text, or A2A parts. */
+export type MessageContent = string | Part[];
 
-export const TERMINAL_STATES: readonly TaskState[] = ['completed', 'failed', 'canceled'];
-
-/** One entry in a task's history (A2A Message, text parts only). */
-export interface TaskMessage {
-  /** A2A role: 'user' for the task's sender side, 'agent' for the assignee. */
-  role: 'user' | 'agent';
-  /** Member label of who wrote it: 'orchestrator', 'p1', … or 'system' for the server's own notes. */
-  from: string;
-  text: string;
-  /** ISO 8601. */
-  at: string;
-}
-
-/** A result attached to a task (A2A Artifact, flattened). Give at least one of text, data or uri. */
-export interface TaskArtifact {
-  /** e.g. 'branch', 'test-summary', 'report'. */
-  name: string;
-  text?: string;
-  data?: unknown;
-  /** A file path or URL. */
-  uri?: string;
-}
-
-export interface Task {
-  /** 'T-1', 'T-2', … unique within the project. */
-  id: string;
-  projectId: string;
-  /** Groups related tasks (A2A contextId). Defaults to the task id. */
-  contextId: string;
-  /** Sender's member label. */
-  from: string;
-  /** Assignee's member label. */
-  to: string;
-  /** Assignee's iTerm pane, for nudges and the monitor. */
-  toSessionId: string;
-  state: TaskState;
-  /** Oldest first. history[0] is the brief. */
-  history: TaskMessage[];
-  artifacts: TaskArtifact[];
-  /** Set by the monitor when the assignee's pane went idle without updating the task; cleared by any update. */
-  stalled?: boolean;
-  /** The monitor already nudged the assignee about this task going quiet. Cleared by any update. */
-  stallNudged?: boolean;
-  createdAt: string;
-  updatedAt: string;
-}
+/** An artifact to attach. artifactId is generated if missing. */
+export type ArtifactInput = Omit<Artifact, 'artifactId'> & { artifactId?: string };
 
 export interface CreateTaskInput {
   from: string;
   to: string;
-  toSessionId: string;
-  /** The brief. Becomes history[0] with role 'user'. */
-  message: string;
+  /** Absent for a remote (non-pane) member. */
+  toSessionId?: string;
+  /** The brief. Becomes history[0], role ROLE_USER. */
+  message: MessageContent;
+  /** Defaults to a new UUID. */
   contextId?: string;
+  referenceTaskIds?: string[];
 }
 
 export interface UpdateTaskInput {
-  /** Who is making the change (member label, or 'system'). */
+  /** Who makes the change: a member label, or 'system'. */
   by: string;
   state?: TaskState;
-  /** Appended to history. Role is 'agent' if `by` is the assignee, else 'user'. */
-  message?: string;
-  /** Appended to artifacts. */
-  artifacts?: TaskArtifact[];
-  /** Monitor only. */
+  /**
+   * Appended to history. Role is ROLE_AGENT if `by` is the assignee, else
+   * ROLE_USER. If `state` changes too, the same message is also the new
+   * status.message.
+   */
+  message?: MessageContent;
+  artifacts?: ArtifactInput[];
+  /** Monitor only. Any other update clears both flags. */
   stalled?: boolean;
   stallNudged?: boolean;
 }
@@ -111,21 +72,26 @@ export interface TaskFilter {
   to?: string;
   states?: TaskState[];
   ids?: string[];
+  contextId?: string;
+  /** Only tasks whose status.timestamp is at or after this (A2A ListTasks statusTimestampAfter). */
+  statusTimestampAfter?: string;
 }
 
 /** Data of the `task.updated` event written to the project's EventLog on every create and update. */
 export interface TaskEventData {
   projectId: string;
   taskId: string;
+  contextId: string;
+  /** The task's status after the change (A2A TaskStatusUpdateEvent.status). */
+  status: { state: TaskState; timestamp: string };
   from: string;
   to: string;
-  state: TaskState;
   /** Who made this change. */
   by: string;
-  /** First line of the new message, cut to ~120 chars, if the change added one. */
+  /** First line of the message this change added, cut to ~120 chars. */
   summary?: string;
-  /** Names of artifacts added by this change. */
-  artifacts?: string[];
+  /** artifactIds and names added by this change. */
+  artifacts?: Array<{ artifactId: string; name?: string }>;
   stalled?: boolean;
 }
 
@@ -149,7 +115,7 @@ export default class TaskStore {
     throw new Error('not implemented');
   }
 
-  /** Creates a task in state 'submitted' with the next free id. Writes the log line and a task.updated event. */
+  /** Creates a task in TASK_STATE_SUBMITTED with the next free 'T-<n>' id. Writes the log line and a task.updated event. */
   create(projectId: string, input: CreateTaskInput): Task {
     throw new Error('not implemented');
   }
@@ -158,16 +124,16 @@ export default class TaskStore {
     throw new Error('not implemented');
   }
 
-  /** Oldest first. */
+  /** Most recently updated first (A2A ListTasks order). */
   list(projectId: string, filter?: TaskFilter): Task[] {
     throw new Error('not implemented');
   }
 
   /**
-   * Applies the change under the project lock, sets updatedAt, clears
-   * stalled/stallNudged unless the input sets them, writes the log line and a
-   * task.updated event. Throws if the task doesn't exist or is in a terminal
-   * state (except a no-op of stalled flags).
+   * Applies the change under the project lock, sets status.timestamp when the
+   * state changes, clears stalled/stallNudged unless the input sets them,
+   * writes the log line and a task.updated event. Throws if the task doesn't
+   * exist, or is terminal and the change is more than the stalled flags.
    */
   update(projectId: string, taskId: string, input: UpdateTaskInput): Task {
     throw new Error('not implemented');

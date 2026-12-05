@@ -30,8 +30,8 @@ Every iterm-mcp process on the machine (one per Claude Code pane, one shared
 by all opencode sessions) already shares `$ITERM_MCP_HOME/projects/<id>/` and
 already works out who is calling from the project registry (`Sender.ts`,
 `OpencodeCaller.ts` via `ownSessionId()` inside `asCaller`). So the task store
-is files in the project folder (see `src/TaskStore.ts` for the exact layout and
-types):
+is files in the project folder (see `src/TaskStore.ts` for the layout and
+`src/A2ATypes.ts` for the types):
 
 - no port, no tokens, no new dependency, nothing to keep alive;
 - tasks survive any agent restarting, including the orchestrator;
@@ -40,8 +40,64 @@ types):
 - a process-safe lock (`tasks.lock/`, created with `mkdir`) serialises id
   allocation, task writes and event-log appends.
 
-A later phase can serve the same store over A2A JSON-RPC/HTTP for external or
-headless agents; the data model is already A2A's.
+A later phase serves the same store over an A2A protocol binding for remote
+agents (see "Conformance and remote agents"); the stored data is already A2A.
+
+## Conformance and remote agents
+
+Goal: iterm-mcp projects become standard A2A agents, so remote or headless A2A
+agents can join a project next to pane workers. v1 doesn't open a network
+endpoint yet, but everything below it already follows **A2A v1.0.0**:
+
+- **Data model** (`src/A2ATypes.ts`): tasks are stored as A2A `Task` objects:
+  `status { state, message, timestamp }`, `history: Message[]`,
+  `artifacts: Artifact[]`, content in `Part`s (`text` / `url` / `data` /
+  `raw`), camelCase, `TASK_STATE_*` / `ROLE_*` enum strings, ISO 8601 UTC
+  timestamps, message and artifact ids as UUIDs, no `kind` fields. Data only
+  iterm-mcp needs (sender and assignee labels, pane id, stalled flags) lives in
+  `metadata["iterm-mcp"]`, which the spec allows. Roles: the sender side writes
+  `ROLE_USER` messages, the assignee `ROLE_AGENT`.
+- **Operations:** each tool is one A2A operation (or the agent side of one),
+  with the same rules:
+
+  | Tool | A2A operation | Notes |
+  | --- | --- | --- |
+  | `task_send` | `SendMessage` without `taskId` (creates a Task) | |
+  | `task_reply` | `SendMessage` with `taskId` (multi-turn) | rejected on terminal tasks (`UnsupportedOperationError`) |
+  | `task_get` | `GetTask` (`historyLength` supported) | |
+  | `task_cancel` | `CancelTask` | |
+  | `task_wait` | `SubscribeToTask` / `ListTasks` with `statusTimestampAfter` | events come from the EventLog, so a stream can replay them |
+  | `task_update` | the agent producing `TaskStatusUpdateEvent` / `TaskArtifactUpdateEvent` | |
+
+  States: the tools accept short names (`working`, `input-required`, …), and
+  `toTaskState` / `toShortState` convert. `rejected` is available to the
+  assignee for work it won't do.
+- **Errors:** store and tool errors use A2A's names (`TaskNotFoundError`,
+  `TaskNotCancelableError`, `UnsupportedOperationError`) in their messages, so
+  the binding can map them to JSON-RPC codes.
+
+**Phase 2: A2A binding (next project, after v1):**
+
+1. A per-project daemon (started by `create_project` when A2A is on, state in
+   the project folder) serves the JSON-RPC binding over HTTP, with SSE for
+   `SendStreamingMessage` / `SubscribeToTask`: one endpoint per member,
+   `/p/<projectId>/agents/<label>/`, and an Agent Card per member at
+   `.well-known/agent-card.json` built from the roster (label, role, skills),
+   with `supportedInterfaces` and a bearer security scheme. Loopback by default;
+   binding to other interfaces needs explicit configuration and TLS in front.
+2. **Remote members as assignees:** `add_session_to_project` (or a new
+   `add_remote_agent`) registers a remote member by Agent Card URL and
+   credentials. `task_send` to it runs `SendMessage` as an A2A client, mirrors
+   the returned Task into the store under its remote id, and follows it
+   (stream, push notifications, or polling) to append `task.updated` events, so
+   `task_wait` and the events behave the same as for panes. No nudge.
+3. **Remote agents as senders:** a remote client authenticated with a project
+   token can `SendMessage` to a pane member's endpoint; the daemon creates the
+   task (sender label from the token, never from the request) and nudges the
+   pane as usual.
+4. Conformance tests against the official JSON schema / a reference SDK
+   client (`@a2a-js/sdk` in dev dependencies only, pinned to a version
+   released at least 3 days before install).
 
 ## Waking a CLI agent: the nudge
 
@@ -74,7 +130,7 @@ the caller's pane: `orchestrator` or a member label.
 | --- | --- | --- | --- |
 | `task_send` | `to: string \| string[]` (labels, may include `orchestrator`), `message`, `contextId?` | any member | One task per recipient (state `submitted`), nudges each recipient except the orchestrator. Returns `[{ taskId, to, nudged, error? }]`. Recipients must be agent members of the project; not yourself. |
 | `task_get` | `taskId` | sender, assignee, orchestrator | The whole task: state, history, artifacts. |
-| `task_update` | `taskId`, `state?` (`working`, `input-required`, `auth-required`, `completed`, `failed`), `message?`, `artifacts?` | assignee only | Updates the task. `input-required`, `completed` and `failed` need a `message` (the question, the one-sentence result, the reason). Nudges the sender if it is a worker. |
+| `task_update` | `taskId`, `state?` (`working`, `input-required`, `auth-required`, `completed`, `failed`, `rejected`), `message?`, `artifacts?` (each `{ name, description?, text? \| url? \| data? }`, turned into an A2A Artifact with one Part) | assignee only | Updates the task. `input-required`, `completed`, `failed` and `rejected` need a `message` (the question, the one-sentence result, the reason). Nudges the sender if it is a worker. |
 | `task_reply` | `taskId`, `message` | sender, orchestrator | Adds the message; if the task was `input-required` or `auth-required` it goes back to `working`. Nudges the assignee. |
 | `task_cancel` | `taskId`, `reason?` | sender, orchestrator | State `canceled`, nudges the assignee. |
 | `task_wait` | `taskIds?`, `returnWhen: 'any' \| 'all'` (default `any`), `timeoutSeconds` (default 50, max 60), `cursor?` | any member | Returns when a watched task changes state (or, for `all`, when every watched task is terminal or needs input), or on timeout. Watches by default every open task the caller sent or is assigned (orchestrator: every task in the project). Also returns early with `attention` when an assignee of a watched task has a `worker.attention` event (approval prompt, stalled, …), since a worker stuck at a prompt can't update its task. Result is compact: per changed task `{ id, from, to, state, stalled?, lastMessage, artifacts }` (no full history), plus `cursor` (an EventLog cursor) to pass to the next call. |
@@ -97,7 +153,7 @@ environment forwarded to workers (`FORWARDED_ENV`).
   while it has a task in `submitted` or `working` that was not updated since
   the pane went idle gets one nudge (`stallNudged: true`). If it is still idle
   and the task still not updated 2 minutes after the nudge, the task gets
-  `stalled: true` and the monitor emits `worker.attention` with the new kind
+  `stalled: true` (in `metadata["iterm-mcp"]`; not an A2A state) and the monitor emits `worker.attention` with the new kind
   `stalled` (reason: the task id). Any task update clears both flags.
 - The `STATUS:` line stays in the team-file rules as a fallback for v1 and the
   existing `worker.status` / `worker.done` events keep working.
@@ -150,9 +206,9 @@ Replaces "Making requests to the orchestrator" in `TEAM.md`:
    round, missed or stalled turns, and whether someone can follow the team from
    the panes and the log without expanding tool results.
 3. **Default on** if it wins; screen watching stays as the health check.
-4. **Later:** an A2A JSON-RPC/HTTP endpoint over the same store for external or
-   headless agents; MCP push into the session instead of the nudge where a CLI
-   supports it.
+4. **Phase 2:** the A2A binding and remote members ("Conformance and remote
+   agents"). **Later:** MCP push into the session instead of the nudge where a
+   CLI supports it.
 
 ## What changed from the first sketch
 
@@ -162,5 +218,6 @@ Replaces "Making requests to the orchestrator" in `TEAM.md`:
   Shared files plus the existing caller identity do the same job.
 - `a2a_wait` and the team log reuse the EventLog and MCP events from PR #14
   instead of a separate long-poll store.
-- Tool names are `task_*` (the wire protocol isn't A2A yet; the data model is).
+- Tool names are `task_*`; each maps to an A2A operation, and the stored data
+  is A2A v1.0, so the HTTP binding in phase 2 is a thin layer.
 - The orchestrator is never nudged; workers that send tasks to peers are.
