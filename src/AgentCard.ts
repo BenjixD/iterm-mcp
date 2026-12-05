@@ -139,8 +139,8 @@ export function buildAgentCards(project: Project): Array<{ label: string; card: 
   ];
 }
 
-/** The shared context as an A2A Message: the context markdown, then the project and its members as data. */
-export function buildContextMessage(project: Project): Message {
+/** The shared context as an A2A Message: the context markdown, then the project and its members as data. Pass `cards` if you have built them already. */
+export function buildContextMessage(project: Project, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): Message {
   const context = project.context?.trim();
   return {
     messageId: randomUUID(),
@@ -157,7 +157,7 @@ export function buildContextMessage(project: Project): Message {
             ...(project.description ? { description: project.description } : {}),
             ...(project.designDoc ? { designDoc: project.designDoc } : {}),
           },
-          members: buildAgentCards(project).map(({ label, card }) => ({
+          members: cards.map(({ label, card }) => ({
             label,
             role: card.description,
             card: cardRelativePath(label),
@@ -180,9 +180,9 @@ function writeAtomic(file: string, content: string): void {
  * Writes context.json and every member's agent-card.json under `dir` (the
  * project folder), atomically, and deletes the card folders of members that
  * are gone. context.json keeps its messageId until its content changes.
+ * Pass `cards` if you have built them already.
  */
-export function writeTeamArtifacts(dir: string, project: Project): void {
-  const cards = buildAgentCards(project);
+export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): void {
   for (const { label, card } of cards) {
     const file = join(dir, cardRelativePath(label));
     const text = JSON.stringify(card, null, 2) + '\n';
@@ -200,7 +200,7 @@ export function writeTeamArtifacts(dir: string, project: Project): void {
   }
 
   const contextFile = join(dir, 'context.json');
-  const message = buildContextMessage(project);
+  const message = buildContextMessage(project, cards);
   try {
     const { messageId: _old, ...before } = JSON.parse(readFileSync(contextFile, 'utf8'));
     const { messageId: _new, ...after } = message;

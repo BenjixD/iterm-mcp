@@ -1,6 +1,5 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
-import { openSync, closeSync } from 'node:fs';
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
 import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
@@ -17,11 +16,27 @@ import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js
 const execPromise = promisify(exec);
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
+/** How long executeCommand waits for a command to finish by default. */
+export const DEFAULT_TIMEOUT_MS = 120_000;
+
+/** The note appended to the output when executeCommand gave up waiting starts with this. */
+export const TIMEOUT_NOTE_PREFIX = '[iterm-mcp: ';
+
+export interface ExecuteOptions {
+  /** Longest wait for the command to finish, in milliseconds. */
+  timeoutMs?: number;
+}
+
+const timeoutNote = (timeoutMs: number) =>
+  `${TIMEOUT_NOTE_PREFIX}stopped waiting after ${Math.round(timeoutMs / 1000)}s; the command may still be running. Read the terminal output to check.]`;
+
 class CommandExecutor {
   private _execPromise: typeof execPromise;
+  private tracker: ProcessTracker;
 
-  constructor(execPromiseOverride?: typeof execPromise) {
+  constructor(execPromiseOverride?: typeof execPromise, tracker?: ProcessTracker) {
     this._execPromise = execPromiseOverride || execPromise;
+    this.tracker = tracker ?? new ProcessTracker();
   }
 
   /**
@@ -30,35 +45,47 @@ class CommandExecutor {
    * This method handles both single-line and multiline commands by:
    * 1. Properly escaping the command string for AppleScript
    * 2. Using different AppleScript approaches based on whether the command contains newlines
-   * 3. Waiting for the command to complete execution
+   * 3. Waiting for the command to finish: iTerm2 stops processing and the
+   *    foreground processes stay below 1% CPU for a second
    * 4. Retrieving the terminal output after command execution
+   * 
+   * If that takes longer than the timeout, it stops waiting and returns the
+   * output so far with a note at the end (starting with TIMEOUT_NOTE_PREFIX)
+   * that the command may still be running.
    * 
    * @param command The command to execute (can contain newlines)
    * @param sessionId Optional iTerm session id; defaults to the current session
+   * @param options `timeoutMs` caps the whole wait (default DEFAULT_TIMEOUT_MS)
    * @returns A promise that resolves to the terminal output after command execution
    */
-  async executeCommand(command: string, sessionId?: string): Promise<string> {
+  async executeCommand(command: string, sessionId?: string, options: ExecuteOptions = {}): Promise<string> {
     const escapedCommand = this.escapeForAppleScript(command);
+    const deadline = Date.now() + (options.timeoutMs ?? DEFAULT_TIMEOUT_MS);
     
     try {
-      // Multiline text is an AppleScript concatenation expression and needs
-      // parentheses; a single line is a plain quoted string. Either way the
+      // Text with newlines or control characters is an AppleScript
+      // concatenation expression, so both forms are parenthesised. The
       // text is typed first and Return is pressed separately (see
       // typeAndSubmitBody). An empty command just presses Return.
       const textExpr = command === ''
         ? undefined
-        : command.includes('\n') ? `(${escapedCommand})` : `"${escapedCommand}"`;
+        : command.includes('\n') ? `(${escapedCommand})` : `("${escapedCommand}")`;
       await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, typeAndSubmitBody(textExpr))}'`);
       
       // Wait until iTerm2 reports that command processing is complete
+      let timedOut = false;
       while (await this.isProcessing(sessionId)) {
+        if (Date.now() >= deadline) {
+          timedOut = true;
+          break;
+        }
         await sleep(100);
       }
       
-      // Get the TTY path and check if it's waiting for user input
-      const ttyPath = await this.retrieveTtyPath(sessionId);
-      while (await this.isWaitingForUserInput(ttyPath) === false) {
-        await sleep(100);
+      // Get the TTY path and wait for the foreground processes to go quiet
+      if (!timedOut) {
+        const ttyPath = await this.retrieveTtyPath(sessionId);
+        timedOut = !(await this.isWaitingForUserInput(ttyPath, deadline));
       }
 
       // Give a small delay for output to settle
@@ -66,46 +93,34 @@ class CommandExecutor {
       
       // Retrieve the terminal output after command execution
       const afterCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId)
-      return afterCommandBuffer
+      return timedOut ? `${afterCommandBuffer}\n\n${timeoutNote(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)}` : afterCommandBuffer;
     } catch (error: unknown) {
       throw new Error(`Failed to execute command: ${(error as Error).message}`);
     }
   }
 
-  async isWaitingForUserInput(ttyPath: string): Promise<boolean> {
-    let fd;
-    try {
-      // Open the TTY file descriptor in non-blocking mode
-      fd = openSync(ttyPath, 'r');
-      const tracker = new ProcessTracker();
-      let belowThresholdTime = 0;
-      
-      while (true) {
-        try {
-          const activeProcess = await tracker.getActiveProcess(ttyPath);
-          
-          if (!activeProcess) return true;
+  /**
+   * Waits until the foreground processes on the tty have stayed under 1% CPU
+   * for a second, or there are none (or `ps` fails). Returns false if the
+   * deadline (a Date.now() value) passes first.
+   */
+  async isWaitingForUserInput(ttyPath: string, deadline = Infinity): Promise<boolean> {
+    let quietSince: number | undefined;
 
-          if (activeProcess.metrics.totalCPUPercent < 1) {
-            belowThresholdTime += 350;
-            if (belowThresholdTime >= 1000) return true;
-          } else {
-            belowThresholdTime = 0;
-          }
+    while (true) {
+      const cpu = await this.tracker.getForegroundCpuPercent(ttyPath);
+      if (cpu === null) return true;
 
-        } catch {
-          return true;
-        }
-
-        await sleep(350);
+      const now = Date.now();
+      if (cpu < 1) {
+        quietSince ??= now;
+        if (now - quietSince >= 1000) return true;
+      } else {
+        quietSince = undefined;
       }
-    } catch (error: unknown) {
-      return true;
-    } finally {
-      if (fd !== undefined) {
-        closeSync(fd);
-      }
-      return true;
+      if (now >= deadline) return false;
+
+      await sleep(350);
     }
   }
 
@@ -113,36 +128,23 @@ class CommandExecutor {
    * Escapes a string for use in an AppleScript command.
    * 
    * This method handles two scenarios:
-   * 1. For multiline text (containing newlines), it uses a special AppleScript
-   *    string concatenation approach to properly handle line breaks
-   * 2. For single-line text, it escapes special characters for AppleScript compatibility
+   * 1. For multiline text (containing newlines), it returns a complete
+   *    AppleScript expression: quoted lines joined with `& return &`
+   * 2. For single-line text, it returns the text escaped for use between
+   *    double quotes
+   * 
+   * Either way, control characters other than a tab (which becomes `\t`) are
+   * written as `" & (ASCII character N) & "` so the result stays valid
+   * AppleScript. A NUL character is dropped, because it cannot be typed.
    * 
    * @param str The string to escape
    * @returns A properly escaped string ready for AppleScript execution
    */
   escapeForAppleScript(str: string): string {
-    // Check if the string contains newlines
     if (str.includes('\n')) {
-      // For multiline text, we need to use a different AppleScript approach
-      // that properly handles newlines in AppleScript
       return this.prepareMultilineCommand(str);
     }
-    
-    // First, escape any backslashes
-    str = str.replace(/\\/g, '\\\\');
-    
-    // Escape double quotes
-    str = str.replace(/"/g, '\\"');
-    
-    // Handle single quotes by breaking out of the quote, escaping the quote, and going back in
-    str = str.replace(/'/g, "'\\''");
-    
-    // Handle control characters only - AppleScript handles Unicode characters natively
-    str = str.replace(/[\x00-\x1F\x7F]/g, (char) => {
-      return '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0');
-    });
-    
-    return str;
+    return this.escapeAppleScriptString(str);
   }
   
   /**
@@ -158,40 +160,33 @@ class CommandExecutor {
    * @returns An AppleScript-compatible string expression that preserves line breaks
    */
   private prepareMultilineCommand(str: string): string {
-    // Split the input by newlines and prepare each line separately
     const lines = str.split('\n');
     
-    // Create an AppleScript string that concatenates all lines with proper line breaks
-    let applescriptString = '"' + this.escapeAppleScriptString(lines[0]) + '"';
-    
-    for (let i = 1; i < lines.length; i++) {
-      // For each subsequent line, use AppleScript's string concatenation with line feed
-      // The 'return' keyword in AppleScript adds a newline character
-      applescriptString += ' & return & "' + this.escapeAppleScriptString(lines[i]) + '"'; 
-    }
-    
-    return applescriptString;
+    // The 'return' keyword in AppleScript adds a newline character
+    return lines.map(line => '"' + this.escapeAppleScriptString(line) + '"').join(' & return & ');
   }
   
   /**
-   * Escapes a single line of text for use in an AppleScript string.
+   * Escapes a single line of text for use between double quotes in AppleScript.
    * 
-   * Handles special characters that would otherwise cause syntax errors
-   * in AppleScript strings:
-   * - Backslashes are doubled to avoid escape sequence interpretation
-   * - Double quotes are escaped to avoid prematurely terminating the string
-   * - Tabs are replaced with their escape sequence
+   * - Backslashes are doubled and double quotes escaped
+   * - Single quotes end the shell's quoted osascript argument, so they are
+   *   closed and reopened around an escaped quote
+   * - Tabs become `\t`
+   * - Other control characters (including CR, ESC and DEL) become
+   *   `" & (ASCII character N) & "`; AppleScript has no `\u` escapes
    * 
    * @param str The string to escape (should not contain newlines)
    * @returns The escaped string
    */
   private escapeAppleScriptString(str: string): string {
-    // Escape quotes and backslashes for AppleScript string
     return str
-      .replace(/\\/g, '\\\\')  // Double backslashes
-      .replace(/"/g, '\\"')    // Escape double quotes
-      .replace(/\t/g, '\\t')  // Handle tabs
-      .replace(/'/g, "'\\''"); // Single quotes would end the shell's quoted osascript argument
+      .replace(/\\/g, '\\\\')
+      .replace(/"/g, '\\"')
+      .replace(/'/g, "'\\''")
+      .replace(/\t/g, '\\t')
+      .replace(/\x00/g, '')
+      .replace(/[\x01-\x08\x0B-\x1F\x7F]/g, char => `" & (ASCII character ${char.charCodeAt(0)}) & "`);
   }
 
   /** Runs osascript, retrying when the window list shifted mid-script. */

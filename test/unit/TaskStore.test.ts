@@ -265,6 +265,16 @@ describe('list', () => {
     expect(store.list(P, { statusTimestampAfter: '2999-01-01T00:00:00Z' })).toEqual([]);
   });
 
+  test('unordered returns the same tasks as the ordered list, in any order', async () => {
+    store.create(P, brief());
+    store.create(P, { from: 'orchestrator', to: 'p2', message: 'two' });
+    store.create(P, { from: 'p1', to: 'orchestrator', message: 'three' });
+    const sorted = (list) => list.map(t => t.id).sort();
+    expect(sorted(store.list(P, { unordered: true }))).toEqual(['T-1', 'T-2', 'T-3']);
+    expect(sorted(store.list(P, { unordered: true, to: 'p2' }))).toEqual(['T-2']);
+    expect(sorted(store.list(P, { unordered: true, states: ['TASK_STATE_WORKING'] }))).toEqual([]);
+  });
+
   test('ignores stray files in tasks/', () => {
     store.create(P, brief());
     writeFileSync(join(home, 'projects', P, 'tasks', 'T-2.json.123.abc.tmp'), '{');

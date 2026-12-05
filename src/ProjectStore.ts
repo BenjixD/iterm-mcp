@@ -133,7 +133,7 @@ export default class ProjectStore {
     const name = input.name?.trim();
     if (!name) throw new Error('Project name is required');
 
-    return this.mutate(data => {
+    return this.mutate((data, touch) => {
       const base = slugify(name);
       let id = base;
       for (let n = 2; data.projects.some(p => p.id === id); n++) {
@@ -152,6 +152,7 @@ export default class ProjectStore {
         sessions: [],
       };
       data.projects.push(project);
+      touch(id);
       return project;
     });
   }
@@ -163,14 +164,17 @@ export default class ProjectStore {
   ): ProjectSession {
     if (!session.label?.trim()) throw new Error('label is required');
 
-    return this.mutate(data => {
+    return this.mutate((data, touch) => {
       const project = data.projects.find(p => p.id === projectId);
       if (!project) throw new Error(`Unknown project: ${projectId}`);
+      touch(project.id);
 
       // A pane belongs to at most one project.
       for (const other of data.projects) {
         if (other !== project) {
-          other.sessions = other.sessions.filter(s => s.sessionId !== session.sessionId);
+          const kept = other.sessions.filter(s => s.sessionId !== session.sessionId);
+          if (kept.length !== other.sessions.length) touch(other.id);
+          other.sessions = kept;
         }
       }
 
@@ -194,10 +198,11 @@ export default class ProjectStore {
 
   /** Replaces the project's general context, shown at the top of the team file. */
   setContext(projectId: string, context: string): Project {
-    return this.mutate(data => {
+    return this.mutate((data, touch) => {
       const project = data.projects.find(p => p.id === projectId);
       if (!project) throw new Error(`Unknown project: ${projectId}`);
       project.context = context.trim() || undefined;
+      touch(project.id);
       return project;
     });
   }
@@ -208,12 +213,14 @@ export default class ProjectStore {
   }
 
   removeSession(projectId: string, sessionId: string): boolean {
-    return this.mutate(data => {
+    return this.mutate((data, touch) => {
       const project = data.projects.find(p => p.id === projectId);
       if (!project) throw new Error(`Unknown project: ${projectId}`);
       const before = project.sessions.length;
       project.sessions = project.sessions.filter(s => s.sessionId !== sessionId);
-      return project.sessions.length !== before;
+      const removed = project.sessions.length !== before;
+      if (removed) touch(project.id);
+      return removed;
     });
   }
 
@@ -271,7 +278,7 @@ export default class ProjectStore {
     if (missing.length) {
       for (const project of missing) project.contextId = randomUUID();
       try {
-        this.persist(data);
+        this.persist(data, missing.map(p => p.id));
       } catch {
         // Read-only registry: the ids are made again on the next load.
       }
@@ -279,30 +286,40 @@ export default class ProjectStore {
     return data;
   }
 
-  private mutate<T>(fn: (data: StoreFile) => T): T {
+  /**
+   * Runs `fn` on the registry and saves it. `fn` calls `touch(projectId)` for
+   * each project whose team file or cards change; a change that touches none
+   * (agent records) saves the registry only.
+   */
+  private mutate<T>(fn: (data: StoreFile, touch: (projectId: string) => void) => T): T {
     const data = this.read();
-    const result = fn(data);
-    this.persist(data);
+    const touched = new Set<string>();
+    const result = fn(data, id => touched.add(id));
+    this.persist(data, touched);
     return result;
   }
 
-  /** Saves the registry, then rewrites every project's team file, context.json and Agent Cards to match. */
-  private persist(data: StoreFile): void {
+  /** Saves the registry, then brings the team file, context.json and Agent Cards of the `touched` projects in step with it. */
+  private persist(data: StoreFile, touched: Iterable<string>): void {
     mkdirSync(this.home, { recursive: true });
     const tmp = `${this.file}.${process.pid}.tmp`;
     writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
     renameSync(tmp, this.file);
-    // Keep every project's team file and its A2A form in step with the registry.
+    const ids = new Set(touched);
     for (const project of data.projects) {
+      if (!ids.has(project.id)) continue;
+      const dir = join(this.home, 'projects', project.id);
+      const cards = buildAgentCards(project);
       try {
-        const dir = join(this.home, 'projects', project.id);
         mkdirSync(dir, { recursive: true });
-        writeTeamArtifacts(dir, project);
+        writeTeamArtifacts(dir, project, cards);
       } catch {
         // The cards are derived data; a failed write is not fatal.
       }
       try {
-        writeFileSync(this.teamFilePath(project.id), renderTeamFile(project, this.teamFilePath(project.id)));
+        const file = this.teamFilePath(project.id);
+        const text = renderTeamFile(project, file, a2aEnabled(), cards);
+        if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
       } catch {
         // The registry is the source of truth; a failed team-file write is not fatal.
       }
@@ -321,9 +338,8 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
  * orchestrator's general context, who is on the team, and how messages
  * between members are marked.
  */
-export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled()): string {
-  const cards = buildAgentCards(project);
-  const context = messageText(buildContextMessage(project));
+export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled(), cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): string {
+  const context = messageText(buildContextMessage(project, cards));
   const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
   const rows = cards.map(({ card }, i) => {
     const session = project.sessions[i - 1];
@@ -400,7 +416,7 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '',
     '## A2A',
     '',
-    'The team is also written as A2A objects, and this file is rendered from them. They are the machine-readable source:',
+    'The team is also written as A2A objects, and this file is rendered from them. They are the machine-readable form:',
     '',
     `- Shared context (an A2A message): ${join(teamDir, 'context.json')}`,
     `- Agent Cards, one folder per member: ${join(teamDir, 'agents')}/<label>/agent-card.json`,

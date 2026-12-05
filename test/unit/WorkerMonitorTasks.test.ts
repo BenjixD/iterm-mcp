@@ -92,6 +92,53 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
+describe('cost of a poll', () => {
+  test('lists the project\'s tasks once per poll, however many agents are idle', async () => {
+    tasks.add('T-1', 'api');
+    tasks.add('T-2', 'web');
+    const m = monitor();
+    await m.poll();
+    expect(tasks.listCalls).toBe(0); // nothing confirmed yet
+    await m.poll();
+    expect(tasks.listCalls).toBe(1);
+    await m.poll();
+    expect(tasks.listCalls).toBe(2);
+  });
+
+  test('each agent only gets its own tasks', async () => {
+    tasks.add('T-1', 'api');
+    tasks.add('T-2', 'web');
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 60_000);
+    expect(sent.map(s => [s.sessionId, s.text])).toEqual([
+      ['W1', stallNudgeText('T-1')],
+      ['W2', stallNudgeText('T-2')],
+    ]);
+  });
+
+  test('does not list tasks when no agent is confirmed idle', async () => {
+    tasks.add('T-1', 'api');
+    screens.W1 = box(['Working'], { busy: true });
+    screens.W2 = box(['Working'], { busy: true });
+    await poll(monitor(), 0);
+    expect(tasks.listCalls).toBe(0);
+  });
+
+  test('asks which panes are live only when a project has an agent session', async () => {
+    let asked = 0;
+    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreen: async id => screens[id], now: () => t, tasks }, {});
+    store.removeSession('team', 'W1');
+    store.removeSession('team', 'W2');
+    store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
+    await m.poll();
+    expect(asked).toBe(0);
+    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+    await m.poll();
+    expect(asked).toBe(1);
+  });
+});
+
 describe('stalled tasks', () => {
   test('nothing happens when ITERM_MCP_A2A is off', async () => {
     delete process.env.ITERM_MCP_A2A;

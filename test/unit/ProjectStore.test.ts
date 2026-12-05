@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
@@ -450,6 +450,69 @@ describe('team file', () => {
   });
 });
 
+describe('derived files are regenerated only where needed', () => {
+  const dirOf = id => join(home, 'projects', id);
+  const OLD = new Date('2020-01-01T00:00:00Z');
+
+  test('a change to one project leaves the other projects\' files alone', () => {
+    const a = store.create({ name: 'A' });
+    const b = store.create({ name: 'B' });
+    rmSync(store.teamFilePath(b.id));
+    rmSync(join(dirOf(b.id), 'context.json'));
+    store.addSession(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    store.setContext(a.id, 'ctx');
+    expect(existsSync(store.teamFilePath(b.id))).toBe(false);
+    expect(existsSync(join(dirOf(b.id), 'context.json'))).toBe(false);
+    expect(readFileSync(store.teamFilePath(a.id), 'utf8')).toContain('| api |');
+  });
+
+  test('moving a session regenerates both projects, deleting a project touches no other', () => {
+    const a = store.create({ name: 'A' });
+    const b = store.create({ name: 'B' });
+    store.addSession(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    expect(readFileSync(store.teamFilePath(a.id), 'utf8')).toContain('| api |');
+    store.addSession(b.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    expect(readFileSync(store.teamFilePath(a.id), 'utf8')).not.toContain('| api |');
+    expect(readFileSync(store.teamFilePath(b.id), 'utf8')).toContain('| api |');
+    rmSync(store.teamFilePath(b.id));
+    store.delete(a.id);
+    expect(existsSync(store.teamFilePath(b.id))).toBe(false);
+  });
+
+  test('agent records change the registry only', () => {
+    const p = store.create({ name: 'P' });
+    rmSync(store.teamFilePath(p.id));
+    rmSync(join(dirOf(p.id), 'context.json'));
+    store.recordAgent({ agentSessionId: 'ses_1', sessionId: 'S1', projectId: p.id });
+    expect(store.findAgent('ses_1')?.sessionId).toBe('S1');
+    store.forgetAgentPanes(['S1']);
+    expect(store.agents()).toEqual([]);
+    expect(existsSync(store.teamFilePath(p.id))).toBe(false);
+    expect(existsSync(join(dirOf(p.id), 'context.json'))).toBe(false);
+  });
+
+  test('TEAM.md is written only when its content changed', () => {
+    const p = store.create({ name: 'P', context: 'same' });
+    const file = store.teamFilePath(p.id);
+    utimesSync(file, OLD, OLD);
+    store.setContext(p.id, 'same');
+    expect(statSync(file).mtimeMs).toBe(OLD.getTime());
+    store.setContext(p.id, 'different');
+    expect(statSync(file).mtimeMs).toBeGreaterThan(OLD.getTime());
+    expect(readFileSync(file, 'utf8')).toContain('different');
+  });
+
+  test('a project loaded without a contextId gets its files written', () => {
+    const p = store.create({ name: 'P' });
+    const data = JSON.parse(readFileSync(join(home, 'projects.json'), 'utf8'));
+    delete data.projects[0].contextId;
+    writeFileSync(join(home, 'projects.json'), JSON.stringify(data));
+    rmSync(join(dirOf(p.id), 'context.json'));
+    const loaded = new ProjectStore(home).get(p.id);
+    expect(JSON.parse(readFileSync(join(dirOf(p.id), 'context.json'), 'utf8')).contextId).toBe(loaded.contextId);
+  });
+});
+
 describe('project contextId', () => {
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -496,13 +559,13 @@ describe('team file in A2A form', () => {
     expect(team).toContain('| docs | Writes docs | docs | /r/docs | W-2 |');
   });
 
-  test('an A2A section points at context.json and the cards as the machine-readable source', () => {
+  test('an A2A section points at context.json and the cards as the machine-readable form', () => {
     const project = store.create({ name: 'Billing' });
     const team = readFileSync(store.teamFilePath(project.id), 'utf8');
     const section = team.slice(team.indexOf('## A2A'), team.indexOf('## Who is talking to you'));
     expect(section).toContain(join(dirOf(project.id), 'context.json'));
     expect(section).toContain(join(dirOf(project.id), 'agents') + '/<label>/agent-card.json');
-    expect(section).toMatch(/machine-readable source/);
+    expect(section).toMatch(/machine-readable form/);
   });
 
   test('the context section is the context message text', () => {
