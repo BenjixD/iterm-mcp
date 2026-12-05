@@ -1,5 +1,6 @@
 // @ts-nocheck
 const mockExecPromiseFn = jest.fn();
+const mockCpu = jest.fn();
 
 jest.mock('node:util', () => ({
   promisify: jest.fn().mockReturnValue(mockExecPromiseFn)
@@ -12,11 +13,6 @@ jest.mock('../../src/TtyOutputReader.js', () => ({
   default: {
     retrieveBuffer: jest.fn().mockResolvedValue('Mocked terminal output')
   }
-}));
-jest.mock('node:fs', () => ({
-  openSync: jest.fn().mockReturnValue(1),
-  closeSync: jest.fn(),
-  existsSync: jest.fn().mockReturnValue(true)
 }));
 
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
@@ -44,7 +40,8 @@ describe('CommandExecutor', () => {
       }
     });
     // Inject the mockExecPromiseFn into CommandExecutor
-    commandExecutor = new CommandExecutor(mockExecPromiseFn);
+    mockCpu.mockReset().mockResolvedValue(null);
+    commandExecutor = new CommandExecutor(mockExecPromiseFn, { getForegroundCpuPercent: mockCpu });
   });
 
   test('executeCommand passes the command to execPromise', async () => {
@@ -72,5 +69,79 @@ describe('CommandExecutor', () => {
     expect(escapedCommand).toContain('return');
     expect(escapedCommand).not.toContain('\t');
     expect(escapedCommand).not.toContain('\n');
+  });
+
+  test('single-line control characters never become \\u escapes', () => {
+    expect(commandExecutor.escapeForAppleScript('a\tb')).toBe('a\\tb');
+    expect(commandExecutor.escapeForAppleScript('a\rb')).toBe('a" & (ASCII character 13) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x1bb')).toBe('a" & (ASCII character 27) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x7fb')).toBe('a" & (ASCII character 127) & "b');
+    expect(commandExecutor.escapeForAppleScript('a\x00b')).toBe('ab');
+    expect(commandExecutor.escapeForAppleScript('a\tb\rc\x1bd')).not.toMatch(/\\u/);
+  });
+
+  test('multiline control characters are escaped the same way', () => {
+    const escaped = commandExecutor.escapeForAppleScript('a\tb\rc\x1bd\ne\x00f');
+    expect(escaped).toBe('"a\\tb" & (ASCII character 13) & "c" & (ASCII character 27) & "d" & return & "ef"');
+    expect(escaped).not.toMatch(/[\x00-\x1F\x7F]/);
+  });
+
+  test('quotes, backslashes and single quotes are still escaped on both paths', () => {
+    expect(commandExecutor.escapeForAppleScript(`say "hi" \\ it's`)).toBe(`say \\"hi\\" \\\\ it'\\''s`);
+    expect(commandExecutor.escapeForAppleScript(`"x"\n'y'`)).toBe(`"\\"x\\"" & return & "'\\''y'\\''"`);
+  });
+
+  test('executeCommand sends control characters as a parenthesised expression', async () => {
+    await commandExecutor.executeCommand('a\tb\x1bc');
+    const script = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ("a'));
+    expect(script).toContain('write text ("a\\tb" & (ASCII character 27) & "c") newline NO');
+    expect(script).not.toMatch(/\\u00/);
+  });
+
+  describe('waiting for the command', () => {
+    const withPs = (cpu, processing = 'false\n') => {
+      mockCpu.mockResolvedValue(cpu);
+      mockExecPromiseFn.mockImplementation((command) => {
+        if (command.includes('get tty')) return Promise.resolve({ stdout: '/dev/ttys000\n' });
+        if (command.includes('get is processing')) return Promise.resolve({ stdout: processing });
+        return Promise.resolve({ stdout: '' });
+      });
+    };
+    const busyPs = 95;
+    const quietPs = 0;
+
+    test('returns the buffer unchanged when the command finishes', async () => {
+      withPs(quietPs);
+      const started = Date.now();
+      const out = await commandExecutor.executeCommand('ls', undefined, { timeoutMs: 10_000 });
+      expect(out).toBe('Mocked terminal output');
+      expect(Date.now() - started).toBeLessThan(5000);
+    });
+
+    test('a command that keeps the CPU busy returns after the timeout with a note', async () => {
+      withPs(busyPs);
+      const started = Date.now();
+      const out = await commandExecutor.executeCommand('make', undefined, { timeoutMs: 600 });
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(out.startsWith('Mocked terminal output\n\n[iterm-mcp: ')).toBe(true);
+      expect(out).toContain('may still be running');
+    });
+
+    test('iTerm reporting "is processing" forever also hits the timeout', async () => {
+      withPs(quietPs, 'true\n');
+      const out = await commandExecutor.executeCommand('sleep 999', undefined, { timeoutMs: 400 });
+      expect(out).toContain('may still be running');
+      expect(mockCpu).not.toHaveBeenCalled();
+    });
+
+    test('isWaitingForUserInput returns real values', async () => {
+      withPs(busyPs);
+      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 400)).toBe(false);
+      withPs(quietPs);
+      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 10_000)).toBe(true);
+      withPs(null);
+      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000')).toBe(true);
+      expect(mockCpu).toHaveBeenLastCalledWith('/dev/ttys000');
+    });
   });
 });
