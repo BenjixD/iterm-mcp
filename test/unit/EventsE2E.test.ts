@@ -77,7 +77,7 @@ describe('events end to end', () => {
     const discover = await server.request('server/discover', {});
     expect(discover.result.capabilities.extensions).toHaveProperty(['io.modelcontextprotocol/events']);
     const list = await server.request('events/list', {});
-    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'worker.done', 'worker.status']);
+    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'worker.done', 'worker.status', 'task.updated']);
 
     const sub = server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
     await server.waitFor(m => m.method === 'notifications/events/active' && m.params._meta['io.modelcontextprotocol/subscriptionId'] === sub);

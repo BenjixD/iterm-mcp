@@ -7,6 +7,7 @@ import ProjectStore from './ProjectStore.js';
 import SessionIO from './SessionIO.js';
 import SessionManager from './SessionManager.js';
 import WorkerMonitor, { MonitorLock, WORKER_EVENTS, WorkerEventName } from './WorkerMonitor.js';
+import type { TaskState } from './A2ATypes.js';
 
 /**
  * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
@@ -26,19 +27,54 @@ export const SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId';
 const NOT_FOUND = -32023;
 const INVALID_PARAMS = -32602;
 
-const payloadSchema = {
+const workerPayloadSchema = {
   type: 'object',
   properties: {
     projectId: { type: 'string' },
     label: { type: 'string', description: 'The worker\'s label in the project.' },
     sessionId: { type: 'string', description: 'The worker\'s iTerm pane.' },
-    kind: { type: 'string', enum: ['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'stopped'] },
+    kind: { type: 'string', enum: ['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'stopped', 'stalled'] },
     state: { type: 'string', description: 'The pane state when it was seen.' },
     status: { type: 'string', description: 'The worker\'s STATUS line, if any.' },
     reason: { type: 'string', description: 'Why it needs attention, or the prompt it shows.' },
     confidence: { type: 'string', enum: ['confirmed'] },
   },
   required: ['projectId', 'label', 'sessionId', 'kind', 'state', 'confidence'],
+};
+
+const TASK_STATES: TaskState[] = [
+  'TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED',
+  'TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED',
+];
+
+/** Matches TaskEventData (src/TaskStore.ts). */
+const taskPayloadSchema = {
+  type: 'object',
+  properties: {
+    projectId: { type: 'string' },
+    taskId: { type: 'string' },
+    contextId: { type: 'string' },
+    status: {
+      type: 'object',
+      description: 'The task\'s status after the change.',
+      properties: {
+        state: { type: 'string', enum: TASK_STATES },
+        timestamp: { type: 'string', description: 'ISO 8601 UTC.' },
+      },
+      required: ['state', 'timestamp'],
+    },
+    from: { type: 'string', description: 'The sender\'s label.' },
+    to: { type: 'string', description: 'The assignee\'s label.' },
+    by: { type: 'string', description: 'Who made this change: a label, or "system".' },
+    summary: { type: 'string', description: 'First line of the message this change added.' },
+    artifacts: {
+      type: 'array',
+      description: 'Artifacts added by this change.',
+      items: { type: 'object', properties: { artifactId: { type: 'string' }, name: { type: 'string' } }, required: ['artifactId'] },
+    },
+    stalled: { type: 'boolean', description: 'The monitor flagged the task as stalled.' },
+  },
+  required: ['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by'],
 };
 
 const inputSchema = {
@@ -49,10 +85,21 @@ const inputSchema = {
   },
 };
 
-export const EVENT_TYPES: Array<{ name: WorkerEventName; description: string }> = [
-  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, wrote STATUS: needs-input or blocked, can\'t use its model, or stopped for 10 minutes without a STATUS line.' },
-  { name: 'worker.done', description: 'A worker wrote STATUS: done.' },
-  { name: 'worker.status', description: 'A worker wrote a new STATUS line (done, blocked or needs-input).' },
+const taskInputSchema = {
+  type: 'object',
+  properties: {
+    projectId: { type: 'string', description: 'Only this project\'s tasks. Omit for every project.' },
+    labels: { type: 'array', items: { type: 'string' }, description: 'Only tasks sent by or assigned to these members (by label).' },
+  },
+};
+
+export type EventName = WorkerEventName | 'task.updated';
+
+export const EVENT_TYPES: Array<{ name: EventName; description: string; inputSchema: object; payloadSchema: object }> = [
+  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, wrote STATUS: needs-input or blocked, can\'t use its model, stopped for 10 minutes without a STATUS line, or went quiet on a task without updating it (stalled, with ITERM_MCP_A2A=1).', inputSchema, payloadSchema: workerPayloadSchema },
+  { name: 'worker.done', description: 'A worker wrote STATUS: done.', inputSchema, payloadSchema: workerPayloadSchema },
+  { name: 'worker.status', description: 'A worker wrote a new STATUS line (done, blocked or needs-input).', inputSchema, payloadSchema: workerPayloadSchema },
+  { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled. Written by the task tools (ITERM_MCP_A2A=1).', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
 ];
 
 export interface HubOptions {
@@ -180,7 +227,11 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   };
   await send('notifications/events/active', { cursor: encodeCursor(positions), truncated, heartbeatMs });
 
-  const matches = (e: LoggedEvent) => e.name === params.name && (!labels || labels.includes(String(e.data.label)));
+  // Worker events match by the worker's label, task events by the sender's or the assignee's.
+  const matchesLabels = (e: LoggedEvent) => !labels || (e.name === 'task.updated'
+    ? labels.includes(String(e.data.from)) || labels.includes(String(e.data.to))
+    : labels.includes(String(e.data.label)));
+  const matches = (e: LoggedEvent) => e.name === params.name && matchesLabels(e);
   const sizes = new Map<string, number>();
   const drain = async () => {
     for (const id of projectIds()) {
@@ -220,7 +271,7 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
 }
 
 export function eventTypeList() {
-  return EVENT_TYPES.map(t => ({ name: t.name, description: t.description, delivery: ['push'], inputSchema, payloadSchema }));
+  return EVENT_TYPES.map(t => ({ name: t.name, description: t.description, delivery: ['push'], inputSchema: t.inputSchema, payloadSchema: t.payloadSchema }));
 }
 
 /** Adds events/list and events/stream to a server, and advertises the extension. */
