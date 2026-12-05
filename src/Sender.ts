@@ -5,8 +5,10 @@ import { ownSessionId } from './ItermScript.js';
  * Works out who is sending a message, so the receiving agent can tell the
  * orchestrator, another team member, and the user apart.
  *
- * Every Claude session runs its own copy of this server, and each copy knows
- * which pane it runs in (ITERM_SESSION_ID). The sender is looked up from the
+ * The server works out the caller's pane for each call: from ITERM_SESSION_ID
+ * when the session runs its own copy of the server (Claude Code), or from the
+ * session id opencode sends when one copy serves several sessions (see
+ * ownSessionId and OpencodeCaller). The sender is looked up from the
  * project registry rather than taken from the caller, so a model can't
  * label its message as coming from someone else. The user types into panes
  * directly, so their messages carry no marker.

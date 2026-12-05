@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
+import { paneRunner } from './paneRunner.js';
 import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../src/SessionIO.js';
 
 const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
@@ -98,12 +99,11 @@ describe('SessionIO.wait', () => {
   test('waits on panes concurrently and reports each as it settles', async () => {
     // A changes for 3 polls then stops; B never stops changing.
     const reads = { A: 0, B: 0 };
-    const runner = jest.fn(async (script) => {
-      const id = idIn(script);
+    const runner = jest.fn(paneRunner(id => {
       reads[id]++;
       if (id === 'A') return reads.A <= 3 ? `working ${reads.A}` : 'line1\nSTATUS: done — ok\n';
       return `spinner ${reads.B}`;
-    });
+    }));
 
     const started = Date.now();
     const results = await new SessionIO(runner).wait({
@@ -115,6 +115,32 @@ describe('SessionIO.wait', () => {
     expect(results[1]).toMatchObject({ sessionId: 'B', settled: false });
     // Concurrent: total time is about the timeout, not timeout + A's time.
     expect(elapsed).toBeLessThan(600);
+  });
+
+  test('reads every watched pane with one script per round, tail only', async () => {
+    const runner = jest.fn(paneRunner(id => `${id} screen`));
+    await new SessionIO(runner).wait({ sessionIds: ['A', 'B', 'C'], pollMs: 5, settleMs: 10, timeoutMs: 100 });
+    const reads = runner.mock.calls.map(c => c[0]);
+    expect(reads.every(script => script.includes('set wanted to {"A", "B", "C"}'))).toBe(true);
+    expect(reads[0]).toMatch(/tailText\(paneText, \d+\)/);
+  });
+
+  test('a pane that is missing or unreadable does not fail the others', async () => {
+    const runner = jest.fn(paneRunner(id => {
+      if (id === 'GONE') return undefined;
+      if (id === 'BAD') throw new Error('Can\'t get contents (-1728)');
+      return 'all good\n';
+    }));
+    const results = await new SessionIO(runner).wait({ sessionIds: ['A', 'GONE', 'BAD'], pollMs: 5, settleMs: 10, timeoutMs: 200 });
+    expect(results[0]).toMatchObject({ sessionId: 'A', settled: true });
+    expect(results[1]).toMatchObject({ sessionId: 'GONE', settled: false, error: 'iTerm session not found: GONE' });
+    expect(results[2]).toMatchObject({ sessionId: 'BAD', settled: false, error: expect.stringContaining('-1728') });
+  });
+
+  test('a pane that is gone is not retried', async () => {
+    const runner = jest.fn(async () => { throw new Error('execution error: iTerm session not found: X (-2700)'); });
+    await new SessionIO(runner).wait({ sessionIds: ['X'], pollMs: 5, timeoutMs: 50 });
+    expect(runner).toHaveBeenCalledTimes(1);
   });
 
   test('returns an error entry for a pane that disappears', async () => {
@@ -165,7 +191,7 @@ describe('looksScrolled', () => {
   });
 
   test('wait_for_sessions flags a scrolled pane', async () => {
-    const runner = jest.fn().mockResolvedValue('3:19 old reply\n  Jump to bottom (click)\n');
+    const runner = jest.fn(paneRunner(() => '3:19 old reply\n  Jump to bottom (click)\n'));
     const [result] = await new SessionIO(runner).wait({ sessionIds: ['A'], pollMs: 5, settleMs: 10, timeoutMs: 100 });
     expect(result).toMatchObject({ settled: true, looksScrolled: true });
   });
@@ -256,11 +282,10 @@ describe('detectApprovalPrompt', () => {
 
 describe('SessionIO.wait with approvals', () => {
   test('returns as soon as one pane needs approval, interrupting the others', async () => {
-    const runner = jest.fn(async (script) => {
-      const id = idIn(script);
+    const runner = jest.fn(paneRunner(id => {
       if (id === 'P2') return PERMISSION;
       return `working ${Math.random()}`; // never settles
-    });
+    }));
     const started = Date.now();
     const results = await new SessionIO(runner).wait({
       sessionIds: ['P1', 'P2', 'P3'], pollMs: 5, settleMs: 50, timeoutMs: 5000,
@@ -274,7 +299,7 @@ describe('SessionIO.wait with approvals', () => {
 
   test('with returnOnApproval false, other panes keep being watched', async () => {
     let n = 0;
-    const runner = jest.fn(async (script) => (idIn(script) === 'P2' ? PERMISSION : (++n < 4 ? `w${n}` : 'done')));
+    const runner = jest.fn(paneRunner(id => (id === 'P2' ? PERMISSION : (++n < 4 ? `w${n}` : 'done'))));
     const results = await new SessionIO(runner).wait({
       sessionIds: ['P1', 'P2'], pollMs: 5, settleMs: 20, timeoutMs: 2000, returnOnApproval: false,
     });
@@ -284,12 +309,12 @@ describe('SessionIO.wait with approvals', () => {
 
   test('waitThroughApprovals keeps watching until the prompt is answered', async () => {
     let reads = 0;
-    const runner = jest.fn(async () => {
+    const runner = jest.fn(paneRunner(() => {
       reads++;
       if (reads <= 5) return PERMISSION;          // user hasn't answered yet
       if (reads <= 8) return `running ${reads}`;   // answered; agent working
       return '[q1] ready\n\n> \n';                // settled
-    });
+    }));
     const [result] = await new SessionIO(runner).wait({
       sessionIds: ['P2'], pollMs: 5, settleMs: 20, timeoutMs: 3000, waitThroughApprovals: true,
     });
@@ -298,7 +323,7 @@ describe('SessionIO.wait with approvals', () => {
   });
 
   test('waitThroughApprovals reports a prompt still unanswered at the timeout', async () => {
-    const runner = jest.fn().mockResolvedValue(TRUST);
+    const runner = jest.fn(paneRunner(() => TRUST));
     const [result] = await new SessionIO(runner).wait({
       sessionIds: ['P1'], pollMs: 5, settleMs: 10, timeoutMs: 60, waitThroughApprovals: true,
     });

@@ -5,9 +5,9 @@ import { ownSessionId } from './ItermScript.js';
  * Opt-in tool-call trace, used by the eval suite.
  *
  * When ITERM_MCP_TRACE is set to a file path, every tool call is appended to
- * it as one JSON line. Every Claude session runs its own copy of this server,
- * so the orchestrator and each worker write to the same file; `self` (the
- * pane the server runs in) tells them apart.
+ * it as one JSON line. The orchestrator and every worker write to the same
+ * file, whether each runs its own copy of this server (Claude Code) or they
+ * share one (opencode); `self` (the pane the call came from) tells them apart.
  */
 
 export interface TraceEntry {
