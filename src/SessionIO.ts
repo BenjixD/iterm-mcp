@@ -1,4 +1,4 @@
-import { PaneRead, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { PaneRead, PaneReadBatcher, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
 import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
 import AgentPanes, { exitedError } from './AgentPanes.js';
 
@@ -284,6 +284,7 @@ export function tailLines(text: string, n: number): string {
 }
 
 let sharedPanes: AgentPanes | undefined;
+let sharedReads: PaneReadBatcher | undefined;
 
 /**
  * Talks to several iTerm sessions at once: send to many panes without
@@ -292,11 +293,13 @@ let sharedPanes: AgentPanes | undefined;
 export default class SessionIO {
   private run: RunAppleScript;
   private now: () => number;
+  private reads: PaneReadBatcher;
   private panes: Pick<AgentPanes, 'exited'> & Partial<Pick<AgentPanes, 'exitedMany'>>;
 
   constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: SessionIO['panes']) {
     this.run = runner || defaultRunner;
     this.now = now;
+    this.reads = runner ? new PaneReadBatcher(this.run) : (sharedReads ??= new PaneReadBatcher(this.run));
     // Every tool call makes a SessionIO; the default one shares its pane ttys, which never change.
     this.panes = panes ?? (runner ? new AgentPanes(this.run) : (sharedPanes ??= new AgentPanes()));
   }
@@ -371,8 +374,7 @@ export default class SessionIO {
 
   /** A pane's text, scrollback included, or only its last `tailLines` lines. */
   async readContents(sessionId: string, tailLines?: number): Promise<string> {
-    const id = validateSessionId(sessionId);
-    return retryTransient(() => this.run(readContentsScript(id, tailLines)));
+    return this.reads.read(sessionId, tailLines);
   }
 
   /** Which of these registered agent panes show a shell because their agent quit. */
