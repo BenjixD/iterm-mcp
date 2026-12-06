@@ -1,12 +1,17 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { issueRemoteToken } from '../../../src/a2a/tokens.js';
 import { join } from 'node:path';
 import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
+import type { UpdateTaskInput } from '../../../src/TaskStore.js';
 import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
 
-let world, port, c;
+/** JSON-RPC bodies and results: the shape is what each test checks. */
+type Json = Record<string, any>;
+
+let world: ReturnType<typeof makeWorld>;
+let port: number;
+let c: ReturnType<typeof client>;
 
 beforeEach(async () => {
   world = makeWorld();
@@ -18,9 +23,9 @@ afterEach(async () => {
   rmSync(world.home, { recursive: true, force: true });
 });
 
-const send = async (text = 'Add retry to the client', params = {}, options = {}) =>
+const send = async (text = 'Add retry to the client', params: Json = {}, options: Parameters<typeof c.call>[2] = {}) =>
   (await c.call('SendMessage', { message: userMessage(text), configuration: { returnImmediately: true }, ...params }, options)).body;
-const worker = (taskId, input) => world.store.update('team', taskId, { by: 'api', ...input });
+const worker = (taskId: string, input: Omit<UpdateTaskInput, 'by'>) => world.store.update('team', taskId, { by: 'api', ...input });
 
 describe('the Agent Card', () => {
   test('is public, lists only JSON-RPC, with streaming and the bearer scheme', async () => {
@@ -143,9 +148,9 @@ describe('auth and headers', () => {
 
 describe('malformed requests', () => {
   test('JSON-RPC error codes', async () => {
-    expect((await c.call(null, null, { raw: '{nope' })).body.error.code).toBe(-32700);
-    expect((await c.call(null, null, { raw: JSON.stringify({ id: 1, method: 'GetTask' }) })).body.error.code).toBe(-32600);
-    expect((await c.call(null, null, { raw: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'GetTask' }]) })).body.error.code).toBe(-32600);
+    expect((await c.call('', undefined, { raw: '{nope' })).body.error.code).toBe(-32700);
+    expect((await c.call('', undefined, { raw: JSON.stringify({ id: 1, method: 'GetTask' }) })).body.error.code).toBe(-32600);
+    expect((await c.call('', undefined, { raw: JSON.stringify([{ jsonrpc: '2.0', id: 1, method: 'GetTask' }]) })).body.error.code).toBe(-32600);
     expect((await c.call('NoSuchMethod')).body.error.code).toBe(-32601);
     expect((await c.call('SendMessage', {})).body.error.code).toBe(-32602);
     expect((await c.call('GetTask', {})).body.error.code).toBe(-32602);
@@ -155,7 +160,7 @@ describe('malformed requests', () => {
   });
 
   test('the response echoes the request id', async () => {
-    const r = await c.call(null, null, { raw: JSON.stringify({ jsonrpc: '2.0', id: 'abc', method: 'Nope' }) });
+    const r = await c.call('', undefined, { raw: JSON.stringify({ jsonrpc: '2.0', id: 'abc', method: 'Nope' }) });
     expect(r.body).toMatchObject({ jsonrpc: '2.0', id: 'abc', error: { code: -32601 } });
   });
 
@@ -195,7 +200,7 @@ describe('SendMessage', () => {
     expect(task.history[0]).toMatchObject({ role: 'ROLE_USER', parts: [{ text: 'Add retry to the client' }] });
     expect(task.metadata[ITERM_META]).toEqual({ from: 'guest', to: 'api' });
     const stored = world.store.get('team', 'T-1');
-    expect(stored.metadata[ITERM_META]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
+    expect(stored!.metadata![ITERM_META]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
     expect(world.sent).toHaveLength(1);
     expect(world.sent[0].sessionId).toBe(API);
     expect(world.sent[0].text).toMatch(/^\[from guest\] T-1: Add retry to the client \(task_get T-1\)$/);
@@ -203,7 +208,7 @@ describe('SendMessage', () => {
 
   test('uses the project context id unless the message has one; ignores a claimed taskId on a new message', async () => {
     const project = world.projects.get('team');
-    expect((await send('one')).result.task.contextId).toBe(project.contextId);
+    expect((await send('one')).result.task.contextId).toBe(project!.contextId);
     expect((await send('two', { message: userMessage('two', { contextId: 'ctx-7' }) })).result.task.contextId).toBe('ctx-7');
   });
 
@@ -265,9 +270,9 @@ describe('SendMessage', () => {
     worker('T-1', { state: 'TASK_STATE_INPUT_REQUIRED', message: '30s or 60s?' });
     const { result } = await send('30s', { message: userMessage('30s', { taskId: 'T-1' }) });
     expect(result.task.status.state).toBe('TASK_STATE_WORKING');
-    expect(result.task.history.map(m => m.parts[0].text)).toEqual(['Do it', '30s or 60s?', '30s']);
+    expect(result.task.history.map((m: Json) => m.parts[0].text)).toEqual(['Do it', '30s or 60s?', '30s']);
     expect(result.task.history[2].metadata[ITERM_META]).toEqual({ from: 'guest' });
-    expect(world.sent.at(-1).text).toMatch(/^\[from guest\] T-1 reply: 30s /);
+    expect(world.sent.at(-1)!.text).toMatch(/^\[from guest\] T-1 reply: 30s /);
   });
 
   test('a reply to an unknown task, or one between others, is TaskNotFoundError', async () => {
@@ -339,7 +344,7 @@ describe('GetTask', () => {
     worker('T-1', { message: 'two' });
     worker('T-1', { message: 'three' });
     expect((await c.call('GetTask', { id: 'T-1' })).body.result.history).toHaveLength(3);
-    expect((await c.call('GetTask', { id: 'T-1', historyLength: 2 })).body.result.history.map(m => m.parts[0].text)).toEqual(['two', 'three']);
+    expect((await c.call('GetTask', { id: 'T-1', historyLength: 2 })).body.result.history.map((m: Json) => m.parts[0].text)).toEqual(['two', 'three']);
     expect((await c.call('GetTask', { id: 'T-1', historyLength: 0 })).body.result.history).toEqual([]);
     expect((await c.call('GetTask', { id: 'T-1', historyLength: -1 })).body.error.code).toBe(-32602);
   });
@@ -357,12 +362,12 @@ describe('ListTasks', () => {
     world.store.create('team', { from: 'api', to: 'web', message: 'not mine' });
     worker('T-1', { state: 'TASK_STATE_WORKING' });
     const all = (await c.call('ListTasks', {})).body.result;
-    expect(all.tasks.map(t => t.id)).toEqual(['T-1', 'T-3', 'T-2']);
+    expect(all.tasks.map((t: Json) => t.id)).toEqual(['T-1', 'T-3', 'T-2']);
     expect(all).toMatchObject({ nextPageToken: '', pageSize: 50, totalSize: 3 });
     expect(all.tasks[0].artifacts).toBeUndefined();
     const working = (await c.call('ListTasks', { status: 'TASK_STATE_WORKING' })).body.result;
-    expect(working.tasks.map(t => t.id)).toEqual(['T-1']);
-    const ctx = (await c.call('ListTasks', { contextId: world.projects.get('team').contextId })).body.result;
+    expect(working.tasks.map((t: Json) => t.id)).toEqual(['T-1']);
+    const ctx = (await c.call('ListTasks', { contextId: world.projects.get('team')!.contextId })).body.result;
     expect(ctx.totalSize).toBe(3);
     expect((await c.call('ListTasks', { status: 'NOPE' })).body.error.code).toBe(-32602);
   });
@@ -389,7 +394,7 @@ describe('CancelTask', () => {
     await send('Do it');
     const { body } = await c.call('CancelTask', { id: 'T-1' });
     expect(body.result.status.state).toBe('TASK_STATE_CANCELED');
-    expect(world.sent.at(-1).text).toMatch(/^\[from guest\] T-1 canceled: no reason given/);
+    expect(world.sent.at(-1)!.text).toMatch(/^\[from guest\] T-1 canceled: no reason given/);
     const again = await c.call('CancelTask', { id: 'T-1' });
     expect(again.body.error.code).toBe(A2A_ERROR_CODES.TaskNotCancelableError);
   });
@@ -476,7 +481,7 @@ describe('streaming', () => {
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${world.guest}` },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SubscribeToTask', params: { id: 'T-1' } }),
     });
-    const reader = res.body.getReader();
+    const reader = res.body!.getReader();
     let text = '';
     for (let i = 0; i < 20 && !text.includes('keep-alive'); i++) text += new TextDecoder().decode((await reader.read()).value);
     expect(text).toContain(': keep-alive');
@@ -486,17 +491,17 @@ describe('streaming', () => {
 
 describe('live access ends with the token', () => {
   const tokensFile = () => join(world.home, 'projects', 'team', 'a2a', 'tokens.json');
-  const edit = (change) => {
+  const edit = (change: (tokens: Json[]) => void) => {
     const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
     change(data.tokens);
     writeFileSync(tokensFile(), JSON.stringify(data));
   };
   const past = () => new Date(Date.now() - 1000).toISOString();
-  const later = (ms) => new Promise(resolve => setTimeout(resolve, ms));
-  const within = async (promise, ms) => {
-    let timer;
+  const later = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+  const within = async <T,>(promise: Promise<T>, ms: number) => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
     try {
-      return await Promise.race([promise, new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), ms); })]);
+      return await Promise.race([promise, new Promise<never>((_, reject) => { timer = setTimeout(() => reject(new Error(`timed out after ${ms} ms`)), ms); })]);
     } finally {
       clearTimeout(timer);
     }
@@ -522,7 +527,7 @@ describe('live access ends with the token', () => {
     world.tokens.lookup = () => { throw new Error('tokens.json is being replaced'); };
     await later(60);
     world.tokens.lookup = real;
-    world.store.update('team', 'T-1', { by: 'api', state: 'completed', message: 'done' });
+    world.store.update('team', 'T-1', { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'done' });
     const res = await within(held, 3000);
     expect(res.status).toBe(200);
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
@@ -531,7 +536,7 @@ describe('live access ends with the token', () => {
   test('a held SendMessage ends with the expired 401 when its token expires', async () => {
     const held = c.call('SendMessage', { message: userMessage('Wait for me') });
     await later(80);
-    edit(tokens => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
+    edit((tokens) => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
     const res = await within(held, 3000);
     expect(res.status).toBe(401);
     expect(res.headers.get('www-authenticate')).toBe('Bearer error="invalid_token", error_description="expired"');
@@ -550,7 +555,7 @@ describe('live access ends with the token', () => {
     await send('Do it');
     const s = await c.stream('SubscribeToTask', { id: 'T-1' });
     expect((await s.next()).result.task.id).toBe('T-1');
-    edit(tokens => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
+    edit((tokens) => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
     expect(await within(s.next(), 3000)).toBeUndefined();
     worker('T-1', { state: 'TASK_STATE_WORKING' });
     await later(50);
@@ -566,7 +571,7 @@ describe('live access ends with the token', () => {
     await fresh.next();
     await later(100);
     expect(world.server.busy()).toBe(2);
-    edit(tokens => { for (const t of tokens) if (t.graceUntil) t.graceUntil = past(); });
+    edit((tokens) => { for (const t of tokens) if (t.graceUntil) t.graceUntil = past(); });
     expect(await within(old.next(), 3000)).toBeUndefined();
     worker('T-1', { state: 'TASK_STATE_WORKING' });
     expect((await within(fresh.next(), 3000)).result.statusUpdate.status.state).toBe('TASK_STATE_WORKING');
@@ -598,14 +603,14 @@ describe('live access ends with the token', () => {
 });
 
 describe('admin endpoints', () => {
-  const admin = (path, body, token = 'admin-secret') => fetch(`${c.base}${path}`, {
+  const admin = (path: string, body?: unknown, token = 'admin-secret') => fetch(`${c.base}${path}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     body: JSON.stringify(body),
   });
 
   test('need the admin token', async () => {
-    expect((await admin('/_admin/ping', {}, null)).status).toBe(401);
+    expect((await admin('/_admin/ping', {}, '')).status).toBe(401);
     expect((await admin('/_admin/ping', {}, world.guest)).status).toBe(401);
     const ok = await admin('/_admin/ping', {});
     expect(await ok.json()).toEqual({ ok: true, pid: process.pid });
@@ -649,7 +654,7 @@ describe('open request limit', () => {
     const refused = await c.call('GetTask', { id: 'T-1' });
     expect(refused.status).toBe(503);
     expect(refused.headers.get('retry-after')).toBe('5');
-    world.store.update('team', 'T-1', { by: 'api', state: 'completed', message: 'done' });
+    world.store.update('team', 'T-1', { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'done' });
     expect((await held).status).toBe(200);
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
   });

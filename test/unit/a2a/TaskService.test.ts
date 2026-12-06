@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,18 +6,32 @@ import ProjectStore from '../../../src/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../../src/EventLog.js';
 import TaskStore, { summarize } from '../../../src/TaskStore.js';
 import TaskService, { toArtifactInput } from '../../../src/a2a/TaskService.js';
+import type { RemoteGateway } from '../../../src/a2a/contracts.js';
+import type { OutgoingMessage } from '../../../src/SessionIO.js';
 import { ITERM_META, TEAM_EXTENSION_URI, toShortState } from '../../../src/A2ATypes.js';
 
-let home, projects, log, store, service, sent, label, sendOutcome, clock;
+/** A tool result: JSON of whatever shape the tool returns. */
+type Result = any;
+type Args = Record<string, any>;
+
+let home: string;
+let projects: ProjectStore;
+let log: EventLog;
+let store: TaskStore;
+let service: TaskService;
+let sent: OutgoingMessage[];
+let label: string;
+let sendOutcome: (m: OutgoingMessage) => { ok: boolean; error?: string };
+let clock: number;
 
 const ORCH = 'ORCH-PANE';
 const API = 'API-PANE';
 const WEB = 'WEB-PANE';
 const SHELL = 'SHELL-PANE';
 
-const as = (who) => { label = who; };
+const as = (who: string) => { label = who; };
 /** The task_* tool results, built from the service the way the daemon's callers do. */
-const run = async (svc, name, args = {}) => {
+const run = async (svc: TaskService, name: string, args: Args = {}): Promise<Result> => {
   const caller = svc.caller(args.projectId ?? 'team', label);
   switch (name) {
     case 'task_send': return svc.sendMany(caller, args);
@@ -36,16 +49,19 @@ const run = async (svc, name, args = {}) => {
     }
   }
 };
-const call = (name, args = {}) => run(service, name, args);
+const call = (name: string, args: Args = {}) => run(service, name, args);
 const CONTEXT = '6f1c1d0e-7d0c-4a52-9a54-0e4f7d1a2b11';
 /** Gives a project a contextId, as create_project does. */
-const setContextId = (id, contextId) => {
+const setContextId = (id: string, contextId: string | undefined) => {
   const file = join(home, 'projects.json');
   const data = JSON.parse(readFileSync(file, 'utf8'));
-  data.projects.find(p => p.id === id).contextId = contextId;
+  data.projects.find((p: { id: string }) => p.id === id).contextId = contextId;
   writeFileSync(file, JSON.stringify(data));
 };
-const errorOf = async (promise) => { try { await promise; } catch (e) { return e.message; } throw new Error('expected an error'); };
+/** The stored task, and its iterm-mcp metadata. */
+const stored = (id: string) => store.get('team', id)!;
+const meta = (t: { metadata?: Record<string, unknown> }) => t.metadata![ITERM_META] as Record<string, unknown>;
+const errorOf = async (promise: Promise<unknown>) => { try { await promise; } catch (e) { return (e as Error).message; } throw new Error('expected an error'); };
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-tt-'));
@@ -63,9 +79,9 @@ beforeEach(() => {
   as('orchestrator');
   service = new TaskService({
     store, projects, events: log,
-    send: async (messages) => messages.map(m => { sent.push(m); return { sessionId: m.sessionId, ...sendOutcome(m) }; }),
+    send: async (messages: OutgoingMessage[]) => messages.map((m: Result) => { sent.push(m); return { sessionId: m.sessionId, ...sendOutcome(m) }; }),
     now: () => clock,
-    sleep: async (ms) => { clock += ms; },
+    sleep: async (ms: number) => { clock += ms; },
   });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -74,10 +90,10 @@ describe('caller identity', () => {
   test('is the label given, and a label in the arguments is ignored', async () => {
     as('api');
     const [r] = await call('task_send', { to: 'orchestrator', message: 'hi', from: 'orchestrator', label: 'web' });
-    expect(store.get('team', r.taskId).metadata[ITERM_META].from).toBe('api');
+    expect(meta(stored(r.taskId)).from).toBe('api');
     as('orchestrator');
     const [r2] = await call('task_send', { to: 'api', message: 'hi' });
-    expect(store.get('team', r2.taskId).metadata[ITERM_META].from).toBe('orchestrator');
+    expect(meta(stored(r2.taskId)).from).toBe('orchestrator');
   });
 
   test('only members of the project can be callers', () => {
@@ -92,7 +108,7 @@ describe('caller identity', () => {
     expect(r.error).toMatch(/yourself/);
     const [ok] = await call('task_send', { to: 'api', message: 'x' });
     expect(ok.taskId).toBe('T-1');
-    expect(store.get('team', 'T-1').metadata[ITERM_META].from).toBe('orchestrator');
+    expect(meta(stored('T-1')).from).toBe('orchestrator');
     expect(service.caller('team', 'orchestrator')).toMatchObject({ label: 'orchestrator', project: { id: 'team' } });
   });
 });
@@ -101,9 +117,9 @@ describe('task_send', () => {
   test('creates a submitted task and nudges the assignee with the design text, marked with the sender', async () => {
     const [r] = await call('task_send', { to: 'api', message: 'Add retry to the billing client\nwith backoff' });
     expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: true });
-    expect(store.get('team', 'T-1').status.state).toBe('TASK_STATE_SUBMITTED');
+    expect(stored('T-1').status.state).toBe('TASK_STATE_SUBMITTED');
     expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get T-1)' }]);
-    expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBe(API);
+    expect(meta(stored('T-1')).toSessionId).toBe(API);
   });
 
   test('cuts the summary to 120 characters', async () => {
@@ -119,15 +135,15 @@ describe('task_send', () => {
       { taskId: 'T-1', to: 'orchestrator', nudged: false },
       { taskId: 'T-2', to: 'web', nudged: true },
     ]);
-    expect(sent.map(m => m.sessionId)).toEqual([WEB]);
+    expect(sent.map((m: Result) => m.sessionId)).toEqual([WEB]);
     expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get T-2)');
-    expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBeUndefined();
+    expect(meta(stored('T-1')).toSessionId).toBeUndefined();
   });
 
   test('refuses yourself, non-members and shell panes, per recipient', async () => {
     as('api');
     const out = await call('task_send', { to: ['api', 'ghost', 'logs', 'web'], message: 'x' });
-    expect(out.map(r => [r.to, r.taskId, Boolean(r.error)])).toEqual([['api', undefined, true], ['ghost', undefined, true], ['logs', undefined, true], ['web', 'T-1', false]]);
+    expect(out.map((r: Result) => [r.to, r.taskId, Boolean(r.error)])).toEqual([['api', undefined, true], ['ghost', undefined, true], ['logs', undefined, true], ['web', 'T-1', false]]);
     expect(out[0].error).toMatch(/yourself/);
     expect(out[1].error).toMatch(/not a member/);
     expect(out[2].error).toMatch(/shell/);
@@ -159,17 +175,17 @@ describe('task_send', () => {
 describe('contextId and extensions', () => {
   test('task_send defaults contextId to the project contextId, and an explicit one wins', async () => {
     const out = await call('task_send', { to: ['api', 'web'], message: 'x' });
-    expect(out.map(r => store.get('team', r.taskId).contextId)).toEqual([CONTEXT, CONTEXT]);
-    expect(store.get('team', 'T-1').history[0].contextId).toBe(CONTEXT);
+    expect(out.map((r: Result) => stored(r.taskId).contextId)).toEqual([CONTEXT, CONTEXT]);
+    expect(stored('T-1').history![0].contextId).toBe(CONTEXT);
     const [r] = await call('task_send', { to: 'api', message: 'y', contextId: 'mine' });
-    expect(store.get('team', r.taskId).contextId).toBe('mine');
+    expect(stored(r.taskId).contextId).toBe('mine');
   });
 
   test('a project saved without a contextId gets one on load, and its tasks share it', async () => {
     setContextId('team', undefined);
     const [a] = await call('task_send', { to: 'api', message: 'x' });
     const [b] = await call('task_send', { to: 'api', message: 'y' });
-    const ids = [a, b].map(r => store.get('team', r.taskId).contextId);
+    const ids = [a, b].map((r: Result) => stored(r.taskId).contextId);
     expect(ids[0]).toMatch(/^[0-9a-f-]{36}$/);
     expect(ids[1]).toBe(ids[0]);
   });
@@ -182,13 +198,13 @@ describe('contextId and extensions', () => {
     await call('task_reply', { taskId: 'T-1', message: 'this one' });
     as('api');
     await call('task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
-    const task = store.get('team', 'T-1');
-    expect(task.history).toHaveLength(4);
-    for (const m of [...task.history, task.status.message]) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
+    const t = stored('T-1');
+    expect(t.history).toHaveLength(4);
+    for (const m of [...t.history!, t.status.message!]) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
     as('orchestrator');
     await call('task_send', { to: 'web', message: 'second' });
     await call('task_cancel', { taskId: 'T-2', reason: 'no longer needed' });
-    for (const m of store.get('team', 'T-2').history) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
+    for (const m of stored('T-2').history!) expect(m.extensions).toEqual([TEAM_EXTENSION_URI]);
   });
 });
 
@@ -206,12 +222,12 @@ describe('task_get', () => {
       as(p);
       const t = await call('task_get', { taskId: 'T-1' });
       expect(t).toMatchObject({ id: 'T-1', from: 'orchestrator', to: 'api', state: 'input-required' });
-      expect(t.history.map(m => [m.from, m.text])).toEqual([['orchestrator', 'first'], ['api', 'on it'], ['api', 'which one?']]);
+      expect(t.history.map((m: Result) => [m.from, m.text])).toEqual([['orchestrator', 'first'], ['api', 'on it'], ['api', 'which one?']]);
     }
   });
 
   test('historyLength limits to the latest messages', async () => {
-    expect((await call('task_get', { taskId: 'T-1', historyLength: 1 })).history.map(m => m.text)).toEqual(['which one?']);
+    expect((await call('task_get', { taskId: 'T-1', historyLength: 1 })).history.map((m: Result) => m.text)).toEqual(['which one?']);
     expect((await call('task_get', { taskId: 'T-1', historyLength: 0 })).history).toEqual([]);
     expect(await errorOf(call('task_get', { taskId: 'T-1', historyLength: -1 }))).toMatch(/historyLength/);
   });
@@ -293,13 +309,13 @@ describe('task_update', () => {
         { name: 'stats', data: { passed: 14 } },
       ],
     });
-    const { artifacts } = store.get('team', 'T-1');
-    expect(artifacts.map(a => [a.name, a.parts])).toEqual([
+    const { artifacts } = stored('T-1');
+    expect(artifacts!.map((a: Result) => [a.name, a.parts])).toEqual([
       ['branch', [{ text: 'feat/retry' }]],
       ['report', [{ url: 'https://ci.example/1' }]],
       ['stats', [{ data: { passed: 14 } }]],
     ]);
-    expect(artifacts[1].description).toBe('CI');
+    expect(artifacts![1].description).toBe('CI');
     const view = (await call('task_get', { taskId: 'T-1' })).artifacts;
     expect(view[0]).toEqual({ name: 'branch', text: 'feat/retry' });
     expect(view[1]).toEqual({ name: 'report', description: 'CI', parts: [{ url: 'https://ci.example/1' }] });
@@ -331,7 +347,7 @@ describe('task_reply', () => {
     const r = await call('task_reply', { taskId: 'T-1', message: '60s\nplease' });
     expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: true });
     expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get T-1)' }]);
-    expect(store.get('team', 'T-1').history.at(-1).parts[0].text).toBe('60s\nplease');
+    expect((stored('T-1').history!.at(-1)!.parts[0] as { text: string }).text).toBe('60s\nplease');
   });
 
   test('keeps a working task working', async () => {
@@ -424,7 +440,7 @@ describe('task_wait', () => {
     expect(r.timedOut).toBeUndefined();
     expect(r.changed).toEqual([{ id: 'T-1', from: 'orchestrator', to: 'api', state: 'completed', lastMessage: 'all done', artifacts: [{ name: 'branch', value: 'feat/x' }] }]);
     expect(r.changed[0].history).toBeUndefined();
-    expect(decodeCursor(r.cursor).team).toBe(log.lastSeq('team'));
+    expect(decodeCursor(r.cursor)!.team).toBe(log.lastSeq('team'));
     const again = await call('task_wait', { cursor: r.cursor, timeoutSeconds: 0 });
     expect(again.changed).toEqual([]);
   });
@@ -439,7 +455,7 @@ describe('task_wait', () => {
       },
     });
     const r = await call('task_wait', { timeoutSeconds: 30 });
-    expect(r.changed.map(t => [t.id, t.state])).toEqual([['T-2', 'working']]);
+    expect(r.changed.map((t: Result) => [t.id, t.state])).toEqual([['T-2', 'working']]);
     expect(clock).toBeLessThan(5000);
   });
 
@@ -469,7 +485,7 @@ describe('task_wait', () => {
     await call('task_update', { taskId: 'T-1', state: 'completed', message: 'quick' });
     as('orchestrator');
     const r = await call('task_wait', { timeoutSeconds: 0 });
-    expect(r.changed.map(t => t.id)).toEqual(['T-1']);
+    expect(r.changed.map((t: Result) => t.id)).toEqual(['T-1']);
     const after = await call('task_wait', { cursor: r.cursor, timeoutSeconds: 0 });
     expect(after.changed).toEqual([]);
   });
@@ -484,7 +500,7 @@ describe('task_wait', () => {
     as('orchestrator');
     await call('task_reply', { taskId: 'T-1', message: 'psst' });
     as('api');
-    expect((await call('task_wait', { cursor: mine.cursor, timeoutSeconds: 0 })).changed.map(t => t.id)).toEqual(['T-1']);
+    expect((await call('task_wait', { cursor: mine.cursor, timeoutSeconds: 0 })).changed.map((t: Result) => t.id)).toEqual(['T-1']);
   });
 
   test('an orchestrator wakes for a new task sent to it', async () => {
@@ -505,7 +521,7 @@ describe('task_wait', () => {
     const w = await call('task_wait', { taskIds: ['T-2'], timeoutSeconds: 0, cursor: await call('task_wait', { timeoutSeconds: 0 }).then(x => x.cursor) });
     expect(w.changed).toEqual([]);
     const done = await call('task_wait', { taskIds: ['T-1'], timeoutSeconds: 0 });
-    expect(done.changed.map(t => [t.id, t.state])).toEqual([['T-1', 'completed']]);
+    expect(done.changed.map((t: Result) => [t.id, t.state])).toEqual([['T-1', 'completed']]);
     const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
     const both = await call('task_wait', { taskIds: ['T-1', 'T-2'], timeoutSeconds: 0, cursor });
     expect(both.changed).toEqual([]);
@@ -521,13 +537,13 @@ describe('task_wait', () => {
     const partial = await call('task_wait', { returnWhen: 'all', cursor: w.cursor, timeoutSeconds: 3 });
     expect(partial.timedOut).toBe(true);
     expect(partial.pending).toEqual(['T-2']);
-    expect(partial.changed.map(t => t.id)).toEqual(['T-1']);
+    expect(partial.changed.map((t: Result) => t.id)).toEqual(['T-1']);
     as('web');
     await call('task_update', { taskId: 'T-2', state: 'input-required', message: 'q?' });
     as('orchestrator');
     const full = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 3 });
     expect(full.timedOut).toBeUndefined();
-    expect(full.changed.map(t => [t.id, t.state])).toEqual([['T-2', 'input-required']]);
+    expect(full.changed.map((t: Result) => [t.id, t.state])).toEqual([['T-2', 'input-required']]);
   });
 
   test('returnWhen all still notices tasks finishing during the wait', async () => {
@@ -546,7 +562,7 @@ describe('task_wait', () => {
     });
     const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 30 });
     expect(r.timedOut).toBeUndefined();
-    expect(r.changed.map(t => [t.id, t.state]).sort()).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
+    expect(r.changed.map((t: Result) => [t.id, t.state]).sort()).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
     expect(polls).toBe(5);
   });
 
@@ -621,7 +637,7 @@ describe('task_wait', () => {
 
 
 describe('task_list', () => {
-  const ids = (r) => r.tasks.map(t => t.id);
+  const ids = (r: Result) => r.tasks.map((t: Result) => t.id);
 
   /** T-1 orchestrator→api (working), T-2 orchestrator→web, T-3 api→web, T-4 web→orchestrator (completed); updated in that order. */
   beforeEach(async () => {
@@ -638,11 +654,11 @@ describe('task_list', () => {
     sent.length = 0;
   });
 
-  const touch = (taskId, mtimeSeconds) => {
+  const touch = (taskId: string, mtimeSeconds: number) => {
     const file = join(home, 'projects', 'team', 'tasks', `${taskId}.json`);
     utimesSync(file, mtimeSeconds, mtimeSeconds);
   };
-  const order = (...taskIds) => taskIds.forEach((id, i) => touch(id, 1_700_000_000 + i * 10));
+  const order = (...taskIds: string[]) => taskIds.forEach((id, i) => touch(id, 1_700_000_000 + i * 10));
 
   test('lists the whole project for the orchestrator, newest update first, with the A2A result fields', async () => {
     order('T-3', 'T-1', 'T-4', 'T-2');
@@ -686,7 +702,7 @@ describe('task_list', () => {
     expect(ids(await call('task_list', { from: 'orchestrator', to: 'web', state: 'working' }))).toEqual(['T-2']);
     expect(ids(await call('task_list', { statusTimestampAfter: '2000-01-01T00:00:00Z' }))).toHaveLength(4);
     expect(ids(await call('task_list', { statusTimestampAfter: '2999-01-01T00:00:00Z' }))).toEqual([]);
-    const stamp = store.get('team', 'T-2').status.timestamp;
+    const stamp = stored('T-2').status.timestamp;
     expect(ids(await call('task_list', { statusTimestampAfter: stamp }))).toContain('T-2');
     expect((await call('task_list', { state: 'working' })).totalSize).toBe(2);
   });
@@ -748,11 +764,11 @@ describe('task_list', () => {
     const withIt = await call('task_list', { to: 'api', includeArtifacts: true });
     expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', text: 'feat/x' }]);
     const noArtifacts = await call('task_list', { to: 'web', includeArtifacts: true });
-    expect(noArtifacts.tasks.every(t => Array.isArray(t.artifacts))).toBe(true);
+    expect(noArtifacts.tasks.every((t: Result) => Array.isArray(t.artifacts))).toBe(true);
   });
 
   test('historyLength limits the messages of each task, 0 for none, default all', async () => {
-    const byId = async (args) => Object.fromEntries((await call('task_list', args)).tasks.map(t => [t.id, t.history.map(m => m.text)]));
+    const byId = async (args: Args) => Object.fromEntries((await call('task_list', args)).tasks.map((t: Result) => [t.id, t.history.map((m: Result) => m.text)]));
     expect((await byId({ to: 'api' }))['T-1']).toEqual(['one', 'on it']);
     expect((await byId({ to: 'api', historyLength: 1 }))['T-1']).toEqual(['on it']);
     expect((await byId({ to: 'api', historyLength: 0 }))['T-1']).toEqual([]);
@@ -761,7 +777,10 @@ describe('task_list', () => {
 });
 
 describe('remote members', () => {
-  let calls, reply, gateway, nudges;
+  let calls: Array<[string, unknown]>;
+  let reply: { send: (body: Result) => unknown; reply: (body: Result) => unknown; cancel: (body: Result) => unknown };
+  let gateway: RemoteGateway;
+  let nudges: OutgoingMessage[];
   const card = { name: 'Remote Researcher', description: 'Looks things up', supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], version: '1.0.0', capabilities: {}, defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [{ id: 'r', name: 'R', description: 'R', tags: ['r'] }] };
 
   beforeEach(() => {
@@ -769,19 +788,20 @@ describe('remote members', () => {
     calls = [];
     nudges = [];
     reply = {
-      send: (body) => {
+      send: (body: Result) => {
         const task = store.create('team', { from: body.from, to: body.to, message: body.message, idPrefix: 'R', contextId: body.contextId, remote: { label: body.to, taskId: 'rt-1', cardUrl: 'http://x' } });
         return { taskId: task.id, remoteTaskId: 'rt-1' };
       },
       reply: () => undefined,
       cancel: () => undefined,
     };
+    // A test double: only send, reply and cancel are used here.
     gateway = {
-      send: async (body) => { calls.push(['send', body]); return reply.send(body); },
-      reply: async (body) => { calls.push(['reply', body]); return reply.reply(body); },
-      cancel: async (body) => { calls.push(['cancel', body]); return reply.cancel(body); },
-    };
-    service = new TaskService({ store, projects, events: log, gateway, send: async (messages) => { nudges.push(...messages); return messages.map(m => ({ sessionId: m.sessionId, ok: true })); } });
+      send: async (body: Result) => { calls.push(['send', body]); return reply.send(body); },
+      reply: async (body: Result) => { calls.push(['reply', body]); return reply.reply(body); },
+      cancel: async (body: Result) => { calls.push(['cancel', body]); return reply.cancel(body); },
+    } as unknown as RemoteGateway;
+    service = new TaskService({ store, projects, events: log, gateway, send: async (messages: OutgoingMessage[]) => { nudges.push(...messages); return messages.map((m: Result) => ({ sessionId: m.sessionId, ok: true })); } });
   });
 
   test('task_send goes to the gateway, creates R-1 and never nudges', async () => {
@@ -793,8 +813,8 @@ describe('remote members', () => {
 
   test('task_send to a pane and a remote member in one call', async () => {
     const result = await call('task_send', { to: ['api', 'helper'], message: 'both' });
-    expect(result.map(r => [r.to, r.taskId])).toEqual([['api', 'T-1'], ['helper', 'R-1']]);
-    expect(nudges.map(n => n.sessionId)).toEqual([API]);
+    expect(result.map((r: Result) => [r.to, r.taskId])).toEqual([['api', 'T-1'], ['helper', 'R-1']]);
+    expect(nudges.map((n) => n.sessionId)).toEqual([API]);
   });
 
   test("an error from the gateway is that recipient's error", async () => {
@@ -845,8 +865,8 @@ describe('remote members', () => {
     expect(waited.changed).toEqual([expect.objectContaining({ id: 'R-1', to: 'helper', state: 'completed', lastMessage: 'Paris' })]);
     const got = await call('task_get', { taskId: 'R-1' });
     expect(got).toMatchObject({ id: 'R-1', from: 'orchestrator', to: 'helper', state: 'completed' });
-    expect(got.history.map(h => [h.from, h.text])).toEqual([['orchestrator', 'Find it'], ['helper', 'Paris']]);
-    expect((await call('task_list', { to: 'helper' })).tasks.map(t => t.id)).toEqual(['R-1']);
+    expect(got.history.map((h: Result) => [h.from, h.text])).toEqual([['orchestrator', 'Find it'], ['helper', 'Paris']]);
+    expect((await call('task_list', { to: 'helper' })).tasks.map((t: Result) => t.id)).toEqual(['R-1']);
   });
 
   test('a stalled remote task shows in task_wait attention', async () => {

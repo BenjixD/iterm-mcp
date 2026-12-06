@@ -1,4 +1,3 @@
-// @ts-nocheck
 import * as fs from 'node:fs';
 import { describe, expect, test, beforeEach, afterEach, jest } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -6,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
-import WorkerMonitor, { MONITOR_TAIL_LINES } from '../../src/WorkerMonitor.js';
+import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../src/WorkerMonitor.js';
+import type { PaneRead } from '../../src/ItermScript.js';
 import { ITERM_META } from '../../src/A2ATypes.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
@@ -29,9 +29,16 @@ const approvalScreen = [
   '  …/repo  ctrl+p commands',
 ].join('\n');
 
-let home, store, log, screens, live;
-const fakeReads = async ids => new Map(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
-const monitor = (opts = {}) => new WorkerMonitor({
+/** Event and JSON-RPC payloads: the shape is what each test checks. */
+type Json = Record<string, any>;
+
+let home: string;
+let store: ProjectStore;
+let log: EventLog;
+let screens: Record<string, string>;
+let live: Set<string>;
+const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
+const monitor = (opts: MonitorOptions & Partial<MonitorDeps> = {}) => new WorkerMonitor({
   store, log,
   livePanes: async () => live,
   readScreens: fakeReads,
@@ -164,8 +171,8 @@ describe('WorkerMonitor', () => {
   });
 
   test('one poll reads all of a project\'s agent panes with one call, last lines only', async () => {
-    const calls = [];
-    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async (ids, tail) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
+    const calls: unknown[] = [];
+    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async (ids: string[], tail: number) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
     await m.poll();
     expect(calls).toEqual([[['W1', 'W2'], MONITOR_TAIL_LINES]]);
   });
@@ -174,15 +181,15 @@ describe('WorkerMonitor', () => {
     store.create({ name: 'Other' });
     store.addSession('other', { sessionId: 'W3', label: 'db', kind: 'agent' });
     screens.W3 = approvalScreen;
-    const calls = [];
-    const m = new WorkerMonitor({ store, log, readScreens: async (ids, tail) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
+    const calls: unknown[] = [];
+    const m = new WorkerMonitor({ store, log, readScreens: async (ids: string[], tail: number) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
     await m.poll(); await m.poll();
     expect(calls).toEqual([[['W1', 'W2', 'W3'], MONITOR_TAIL_LINES], [['W1', 'W2', 'W3'], MONITOR_TAIL_LINES]]);
     expect(names('other')).toEqual(['worker.attention:approval']);
   });
 
   test('a pane that is gone (reads as an error) is skipped, as if it were not live', async () => {
-    screens.W1 = undefined;
+    delete screens.W1;
     screens.W2 = approvalScreen;
     const m = new WorkerMonitor({ store, log, readScreens: fakeReads }, {});
     await m.poll(); await m.poll();
@@ -191,9 +198,9 @@ describe('WorkerMonitor', () => {
 
   test('agentsExited is asked once per poll, for the panes that could be read', async () => {
     screens.W1 = '$ ls\nfile\n$ ';
-    screens.W2 = undefined;
-    const asked = [];
-    const m = new WorkerMonitor({ store, log, readScreens: fakeReads, agentsExited: async ids => { asked.push(ids); return new Set(['W1']); } }, {});
+    delete screens.W2;
+    const asked: string[][] = [];
+    const m = new WorkerMonitor({ store, log, readScreens: fakeReads, agentsExited: async (ids: string[]) => { asked.push(ids); return new Set(['W1']); } }, {});
     await m.poll(); await m.poll();
     expect(asked).toEqual([['W1'], ['W1']]);
     expect(names()).toEqual(['worker.attention:exited']);
@@ -201,7 +208,7 @@ describe('WorkerMonitor', () => {
 
   test('a pane that fails to read doesn\'t affect the others, and events keep session order', async () => {
     const m = monitor();
-    screens.W1 = undefined; // reads as an error
+    delete screens.W1; // reads as an error
     screens.W2 = approvalScreen;
     await m.poll(); await m.poll();
     expect(log.entries('team').map(e => e.data.label)).toEqual(['web']);
@@ -259,7 +266,7 @@ describe('WorkerMonitor', () => {
     let t = 0;
     store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
     const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [ITERM_META]: { to: 'api', toSessionId: 'W1' } } }];
-    const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } });
+    const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } as unknown as MonitorDeps['tasks'] });
     await m.poll(); await m.poll(); // W1 working
     screens.W1 = box(['I made the change.']);
     await m.poll(); await m.poll();
@@ -312,32 +319,32 @@ describe('WorkerMonitor', () => {
 });
 
 describe('events/stream', () => {
-  const run = (hub, params) => {
-    const got = [];
+  const run = (hub: EventHub, params: Json) => {
+    const got: Json[] = [];
     const ac = new AbortController();
-    const done = serveStream(hub, params, { id: 7, signal: ac.signal, notify: async n => { got.push(n); } });
+    const done = serveStream(hub, params, { id: 7, signal: ac.signal, notify: async (n: Json) => { got.push(n); } });
     return { got, stop: () => { ac.abort(); return done; } };
   };
-  const until = async (f, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
+  const until = async (f: () => unknown, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
 
   test('lists push-only event types', () => {
     expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['task.updated', ['push']]]);
   });
 
   test('task.updated has a payload schema for TaskEventData and takes projectId and labels', () => {
-    const t = eventTypeList().find(e => e.name === 'task.updated');
+    const t = eventTypeList().find(e => e.name === 'task.updated') as Json;
     expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels', 'states', 'withMessage']);
     expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled']);
     expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
     expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
-    const attention = eventTypeList().find(e => e.name === 'worker.attention').payloadSchema.properties;
+    const attention = (eventTypeList().find(e => e.name === 'worker.attention') as Json).payloadSchema.properties;
     expect(attention.kind.enum).toEqual(['approval', 'model-unavailable', 'exited', 'stopped', 'stalled']);
     expect(attention).not.toHaveProperty('status');
   });
 
   test('task.updated events match labels against the task\'s from or to, and carry a cursor', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
-    const task = (taskId, from, to) => ({ projectId: 'team', taskId, contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED', timestamp: '2026-12-05T10:00:00.000Z' }, from, to, by: from });
+    const task = (taskId: string, from: string, to: string) => ({ projectId: 'team', taskId, contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED', timestamp: '2026-12-05T10:00:00.000Z' }, from, to, by: from });
     const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', labels: ['api'] }, cursor: null });
     await until(() => s.got.length >= 1);
     log.append('team', 'task.updated', task('T-1', 'orchestrator', 'api')); // to
@@ -360,7 +367,7 @@ describe('events/stream', () => {
 
   test('task.updated can be narrowed to states and to changes with a message; stalled always passes', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
-    const change = (taskId, state, extra = {}) => ({ projectId: 'team', taskId, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00.000Z' }, from: 'orchestrator', to: 'api', by: 'api', ...extra });
+    const change = (taskId: string, state: string, extra: Json = {}) => ({ projectId: 'team', taskId, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00.000Z' }, from: 'orchestrator', to: 'api', by: 'api', ...extra });
     const feed = () => {
       log.append('team', 'task.updated', change('T-1', 'TASK_STATE_WORKING'));
       log.append('team', 'task.updated', change('T-2', 'TASK_STATE_WORKING', { summary: 'opened PR' }));
@@ -369,7 +376,7 @@ describe('events/stream', () => {
       log.append('team', 'task.updated', change('T-5', 'TASK_STATE_WORKING', { stalled: true }));
       log.append('team', 'task.updated', change('T-6', 'TASK_STATE_COMPLETED', { summary: 'last' }));
     };
-    const taskIds = async (args, expected) => {
+    const taskIds = async (args: Json, expected: number) => {
       const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', ...args }, cursor: null });
       await until(() => s.got.length >= 1);
       feed();
@@ -438,7 +445,7 @@ describe('events/stream', () => {
     log.append('late', 'worker.attention', { label: 'x', kind: 'approval' });
     await until(() => s.got.some(n => n.method === 'notifications/events/event'));
     await s.stop();
-    expect(s.got.find(n => n.method === 'notifications/events/event').params.eventId).toBe('late:1');
+    expect(s.got.find(n => n.method === 'notifications/events/event')!.params.eventId).toBe('late:1');
     expect(lists).toBeLessThan(10);
   });
 
@@ -458,6 +465,6 @@ describe('events/stream', () => {
     }
     await s.stop();
     const hb = s.got.find(n => n.method === 'notifications/events/heartbeat');
-    expect(decodeCursor(hb.params.cursor)).toEqual({ team: 1 });
+    expect(decodeCursor(hb!.params.cursor)).toEqual({ team: 1 });
   });
 });
