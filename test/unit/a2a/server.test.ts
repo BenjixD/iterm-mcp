@@ -484,6 +484,106 @@ describe('streaming', () => {
   });
 });
 
+describe('live access ends with the token', () => {
+  const tokensFile = () => join(world.home, 'projects', 'team', 'a2a', 'tokens.json');
+  const edit = (change) => {
+    const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
+    change(data.tokens);
+    writeFileSync(tokensFile(), JSON.stringify(data));
+  };
+  const past = () => new Date(Date.now() - 1000).toISOString();
+  const later = (ms) => new Promise(resolve => setTimeout(resolve, ms));
+  const within = async (promise, ms) => {
+    let timer;
+    try {
+      return await Promise.race([promise, new Promise(resolve => { timer = setTimeout(() => resolve('timeout'), ms); })]);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  test('a held SendMessage ends with 401 when its token is revoked', async () => {
+    const started = Date.now();
+    const held = c.call('SendMessage', { message: userMessage('Wait for me') });
+    await later(80);
+    expect(world.server.busy()).toBe(1);
+    world.tokens.revoke('team', 'guest');
+    const res = await within(held, 3000);
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toMatch(/invalid_token/);
+    expect(Date.now() - started).toBeLessThan(350);
+    expect(world.store.list('team').length).toBe(1);
+  });
+
+  test('a held SendMessage ends with the expired 401 when its token expires', async () => {
+    const held = c.call('SendMessage', { message: userMessage('Wait for me') });
+    await later(80);
+    edit(tokens => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
+    const res = await within(held, 3000);
+    expect(res.status).toBe(401);
+    expect(res.headers.get('www-authenticate')).toBe('Bearer error="invalid_token", error_description="expired"');
+  });
+
+  test('a SendStreamingMessage stream is closed when its token is revoked', async () => {
+    const s = await c.stream('SendStreamingMessage', { message: userMessage('Stream it') });
+    expect((await s.next()).result.task.id).toBe('T-1');
+    world.tokens.revoke('team', 'guest');
+    expect(await within(s.next(), 3000)).toBeUndefined();
+    await later(30);
+    expect(world.server.busy()).toBe(0);
+  });
+
+  test('a SubscribeToTask stream is closed when its token expires, and updates stop', async () => {
+    await send('Do it');
+    const s = await c.stream('SubscribeToTask', { id: 'T-1' });
+    expect((await s.next()).result.task.id).toBe('T-1');
+    edit(tokens => { for (const t of tokens) if (t.label === 'guest') t.expiresAt = past(); });
+    expect(await within(s.next(), 3000)).toBeUndefined();
+    worker('T-1', { state: 'TASK_STATE_WORKING' });
+    await later(50);
+    expect(world.server.busy()).toBe(0);
+  });
+
+  test('a stream on a token rotated out is closed when its grace window ends, and the new token is unaffected', async () => {
+    await send('Do it');
+    const next = issueRemoteToken(world.projects, world.tokens, 'team', 'guest').token;
+    const old = await c.stream('SubscribeToTask', { id: 'T-1' });
+    const fresh = await c.stream('SubscribeToTask', { id: 'T-1' }, { token: next });
+    await old.next();
+    await fresh.next();
+    await later(100);
+    expect(world.server.busy()).toBe(2);
+    edit(tokens => { for (const t of tokens) if (t.graceUntil) t.graceUntil = past(); });
+    expect(await within(old.next(), 3000)).toBeUndefined();
+    worker('T-1', { state: 'TASK_STATE_WORKING' });
+    expect((await within(fresh.next(), 3000)).result.statusUpdate.status.state).toBe('TASK_STATE_WORKING');
+    expect(world.server.busy()).toBe(1);
+  });
+
+  test('a held agent/wait on the executor API ends with 401 when its token is revoked', async () => {
+    const held = fetch(`${c.base}/_agent/p/team/api/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${world.local.api}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'agent/wait', params: { timeoutSeconds: 30 } }),
+    });
+    await later(80);
+    world.tokens.revoke('team', 'api');
+    const res = await within(held, 3000);
+    expect(res.status).toBe(401);
+    await res.text();
+  });
+
+  test('requests whose token stays valid are not touched', async () => {
+    const s = await c.stream('SendStreamingMessage', { message: userMessage('Stream it') });
+    await s.next();
+    world.tokens.revoke('team', 'other');
+    await later(100);
+    expect(world.server.busy()).toBe(1);
+    worker('T-1', { state: 'TASK_STATE_WORKING' });
+    expect((await within(s.next(), 3000)).result.statusUpdate.status.state).toBe('TASK_STATE_WORKING');
+  });
+});
+
 describe('admin endpoints', () => {
   const admin = (path, body, token = 'admin-secret') => fetch(`${c.base}${path}`, {
     method: 'POST',

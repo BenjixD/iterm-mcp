@@ -123,6 +123,11 @@ token format can change without touching callers. Remote entries have an
 - **List:** `a2a_list_tokens { projectId }` (orchestrator only) shows each label's
   kind, `createdAt`, `expiresAt` and whether a grace window is open. Never
   tokens or hashes.
+- **Live access ends with the token.** A token is checked when a request starts
+  and again while it is open (the daemon looks every `pollMs`, 500 ms). When it
+  is revoked, rotated out after its grace window, or expires, its held
+  `SendMessage` and `agent/wait` requests end with 401, and its open SSE streams
+  (`SendStreamingMessage`, `SubscribeToTask`) are closed.
 - **Expired tokens** get HTTP 401 with `WWW-Authenticate: Bearer
   error="invalid_token", error_description="expired"` (RFC 6750), on the A2A
   endpoint and the executor API. Unknown, revoked and dropped tokens get 401

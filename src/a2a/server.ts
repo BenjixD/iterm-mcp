@@ -13,6 +13,7 @@ import { RPC_CODES, RpcError, RpcId, RpcRequest, a2aError, invalidParams, parseR
 import { StreamDeps, holdUntilSettled, openSse, streamTask } from './sse.js';
 import { servedCard } from './servedCard.js';
 import { TokenStore } from './tokens.js';
+import type { TokenCheck } from './tokens.js';
 import { isExecutorMethod, runExecutor } from './executor.js';
 import { stripTask } from './visibility.js';
 
@@ -39,7 +40,7 @@ export interface A2AServerDeps {
   /** Bearer token for /_admin/*. */
   adminToken: string;
   tokens?: TokenStore;
-  /** How often blocking requests and streams look for changes. Default 500. */
+  /** How often blocking requests and streams look for changes, and open requests are checked against their token. Default 500. */
   pollMs?: number;
   /** How long SendMessage holds a request. Default 10 minutes. */
   holdMs?: number;
@@ -79,6 +80,7 @@ interface Ctx {
 }
 
 function sendJson(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
+  if (res.headersSent || res.writableEnded) return;
   const text = JSON.stringify(body);
   res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(text), ...headers });
   res.end(text);
@@ -96,6 +98,13 @@ async function readBody(req: IncomingMessage): Promise<Buffer> {
 }
 
 const bearer = (req: IncomingMessage) => /^Bearer\s+(\S+)$/i.exec(req.headers.authorization ?? '')?.[1];
+
+interface OpenRequest {
+  projectId: string;
+  token: string;
+  res: ServerResponse;
+  controller: AbortController;
+}
 
 function sameSecret(a: string, b: string): boolean {
   const ha = createHash('sha256').update(a).digest();
@@ -146,6 +155,9 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   const holdMs = deps.holdMs ?? DEFAULT_HOLD_MS;
   const streamDeps: StreamDeps = { store: service.store, events: service.events, home, pollMs: deps.pollMs ?? 500, keepAliveMs: deps.keepAliveMs ?? 15_000 };
   const aborts = new Set<AbortController>();
+  /** Requests being served, with the token that let them in: a token that stops being valid ends them (cutOff). */
+  const open = new Set<OpenRequest>();
+  let sweeper: NodeJS.Timeout | undefined;
   let port = 0;
 
   const server: Server = createServer((req, res) => {
@@ -221,7 +233,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     if (!member(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
     const local = typeof senderMember === 'string' || senderMember.kind !== 'remote';
 
-    return serveRpc(req, res, async (request, signal) => {
+    return serveRpc(req, res, { projectId: project.id, token: token! }, async (request, signal) => {
       const ctx: Ctx = { project, caller: { project, label: sender }, local, target, request, params: request.params ?? {}, res, signal };
       await dispatch(ctx);
     });
@@ -239,15 +251,54 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     if (check.status !== 'valid') return unauthorized(res, token);
     if (check.label !== label) return sendJson(res, 403, { error: `This token does not belong to ${label}` });
 
-    return serveRpc(req, res, async (request, signal) => {
+    return serveRpc(req, res, { projectId: project.id, token }, async (request, signal) => {
       if (!isExecutorMethod(request.method)) throw new RpcError(RPC_CODES.MethodNotFound, `Method not found: ${request.method}`);
       const result = await runExecutor(service, { project, label }, request.method, request.params ?? {}, signal);
       sendJson(res, 200, rpcResult(request.id, result));
     });
   }
 
+  /**
+   * A token is checked when a request starts, and again while the request is
+   * open (a stream, a held SendMessage, an agent/wait): once it is revoked,
+   * rotated out after its grace window or expired, the request ends with 401
+   * (or, for a stream that has started, is closed).
+   */
+  function watch(entry: OpenRequest): void {
+    open.add(entry);
+    sweeper ??= setInterval(sweep, deps.pollMs ?? 500).unref();
+  }
+
+  function unwatch(entry: OpenRequest): void {
+    open.delete(entry);
+    if (open.size === 0 && sweeper) {
+      clearInterval(sweeper);
+      sweeper = undefined;
+    }
+  }
+
+  function sweep(): void {
+    const checks = new Map<string, TokenCheck>();
+    for (const entry of [...open]) {
+      const key = `${entry.projectId}\n${entry.token}`;
+      let check = checks.get(key);
+      if (!check) {
+        check = service.projects.get(entry.projectId) ? tokens.lookup(entry.projectId, entry.token) : { status: 'unknown' };
+        checks.set(key, check);
+      }
+      if (check.status !== 'valid') cutOff(entry, check.status === 'expired');
+    }
+  }
+
+  function cutOff(entry: OpenRequest, expired: boolean): void {
+    unwatch(entry);
+    if (!entry.res.headersSent) unauthorized(entry.res, entry.token, expired);
+    entry.controller.abort();
+    if (entry.res.headersSent && !entry.res.writableEnded) entry.res.end();
+  }
+
   /** Checks the content type, reads one JSON-RPC request and runs `run` on it, answering its failures as JSON-RPC errors. */
-  async function serveRpc(req: IncomingMessage, res: ServerResponse, run: (request: RpcRequest, signal: AbortSignal) => Promise<void>): Promise<void> {
+  async function serveRpc(req: IncomingMessage, res: ServerResponse, auth: { projectId: string; token: string }, run: (request: RpcRequest, signal: AbortSignal) => Promise<void>): Promise<void> {
     if (!/^application\/(json|[\w.+-]+\+json)\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
       return sendJson(res, 415, rpcFailure(null, a2aError('ContentTypeNotSupportedError', 'Content-Type must be application/json')));
     }
@@ -270,11 +321,14 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
 
       const controller = new AbortController();
       aborts.add(controller);
+      const entry: OpenRequest = { ...auth, res, controller };
+      watch(entry);
       res.on('close', () => controller.abort());
       try {
         await run(request, controller.signal);
       } finally {
         aborts.delete(controller);
+        unwatch(entry);
       }
     } catch (error) {
       if ((error as { status?: number }).status) throw error;
@@ -473,6 +527,8 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
       });
     }),
     close: () => new Promise<void>(resolve => {
+      if (sweeper) clearInterval(sweeper);
+      sweeper = undefined;
       for (const c of aborts) c.abort();
       server.close(() => resolve());
       server.closeAllConnections();
