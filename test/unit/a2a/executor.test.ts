@@ -195,7 +195,7 @@ describe('agent/listTasks', () => {
     await ok('agent/updateTask', { id: 'T-1', state: 'completed', message: 'done', artifacts: [{ name: 'branch', text: 'feat/x' }] });
     expect((await ok('agent/listTasks', { state: 'completed' })).tasks.map(t => t.id)).toEqual(['T-1']);
     expect((await ok('agent/listTasks', { from: 'web' })).tasks.map(t => t.id)).toEqual(['T-2']);
-    expect((await ok('agent/listTasks', { includeArtifacts: true, state: 'completed' })).tasks[0].artifacts[0]).toMatchObject({ name: 'branch', parts: [{ text: 'feat/x' }] });
+    expect((await ok('agent/listTasks', { includeArtifacts: true, state: 'completed' })).tasks[0].artifacts[0]).toMatchObject({ name: 'branch', text: 'feat/x' });
     const first = await ok('agent/listTasks', { pageSize: 1 });
     expect(first.nextPageToken).not.toBe('');
     const second = await ok('agent/listTasks', { pageSize: 1, pageToken: first.nextPageToken });
