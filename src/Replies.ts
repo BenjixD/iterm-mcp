@@ -1,4 +1,7 @@
 import type { Project, ProjectSession } from './ProjectStore.js';
+import TtyOutputReader from './TtyOutputReader.js';
+import { tidyOutput } from './PaneState.js';
+import { detectApprovalPrompt, looksScrolled } from './SessionIO.js';
 
 /**
  * get_project's view of a project: who is in it and whether their panes are
@@ -22,4 +25,15 @@ export function projectView(project: Project, sessions: Array<ProjectSession & {
 export function paneRow<T extends { isCurrent?: boolean }>(pane: T): Omit<T, 'isCurrent'> & { isCurrent?: true } {
   const { isCurrent, ...rest } = pane;
   return isCurrent ? { ...rest, isCurrent: true } : rest;
+}
+
+/**
+ * A pane's last `lines` lines (one more, as TtyOutputReader.call gives) as
+ * the model should read them: tidied first, so the count is of lines worth
+ * reading, not of the agent UI's chrome. `scrolled` is judged on the raw screen.
+ */
+export async function readPaneText(lines: number, sessionId?: string): Promise<{ text: string; scrolled: boolean }> {
+  const raw = await TtyOutputReader.call(undefined, sessionId);
+  const text = tidyOutput(raw, { keepChrome: detectApprovalPrompt(raw) !== null });
+  return { text: text.split('\n').slice(-(lines + 1)).join('\n'), scrolled: looksScrolled(raw) };
 }
