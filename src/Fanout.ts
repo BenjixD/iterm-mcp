@@ -19,7 +19,7 @@ type LaunchOutcome =
   | { ok: true; result: LaunchAgentResult }
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
-export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string }
+export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true }
 
 export interface FanoutDeps {
   openPanes(count: number, options: FanoutOptions): Promise<{ sessionIds: string[]; description: string }>;
@@ -27,6 +27,13 @@ export interface FanoutDeps {
   /** Resolves true once the brief typed into a Claude agent once ready has gone in; undefined when no brief is pending. */
   briefDelivery(sessionId: string): Promise<boolean> | undefined;
   closePanes(sessionIds: string[]): Promise<void>;
+  /**
+   * Resolves with the panes whose agent process is in the foreground, once
+   * every pane has one or a limit has passed. A pane that still shows a shell
+   * (the agent has not started, or failed to) is left out. Without it, every
+   * launched pane counts as up.
+   */
+  agentsUp?(sessionIds: string[]): Promise<Set<string>>;
   wait(sessionIds: string[]): Promise<WaitResult[]>;
   sendTasks(projectId: string, messages: Array<{ to: string; message: string }>): Promise<TaskSendOutcome[]>;
 }
@@ -90,10 +97,19 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
   const up = wanted.filter(i => !out[i].task);
   if (up.length === 0) return { ...(opened ? { opened } : {}), entries: out };
 
-  const ids = up.map(i => withPanes[i].sessionId!);
+  if (deps.agentsUp) {
+    const running = await deps.agentsUp(up.map(i => withPanes[i].sessionId!));
+    for (const i of up) {
+      if (!running.has(withPanes[i].sessionId!)) out[i].task = { sent: false, reason: "The agent is not running in its pane (it shows a shell: it has not started yet or failed to launch), so the task was not typed. Check the pane, use relaunch_agent, then task_send." };
+    }
+  }
+  const checked = up.filter(i => !out[i].task);
+  if (checked.length === 0) return { ...(opened ? { opened } : {}), entries: out };
+
+  const ids = checked.map(i => withPanes[i].sessionId!);
   const health = new Map((await deps.wait(ids)).map(r => [r.sessionId, r]));
   const ready: number[] = [];
-  for (const i of up) {
+  for (const i of checked) {
     const r = health.get(withPanes[i].sessionId!);
     if (r) out[i].health = { ...(r.state ? { state: r.state } : {}), ...(r.reason ? { reason: r.reason } : {}), ...(r.needsApproval ? { needsApproval: true, approvalPrompt: r.approvalPrompt } : {}) };
     if (r?.error) out[i].task = { sent: false, reason: r.error };

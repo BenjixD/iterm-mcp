@@ -21,6 +21,7 @@ let store: TaskStore;
 let service: TaskService;
 let sent: OutgoingMessage[];
 let label: string;
+let exitedPanes: Set<string>;
 let sendOutcome: (m: OutgoingMessage) => { ok: boolean; error?: string };
 let clock: number;
 
@@ -75,11 +76,13 @@ beforeEach(() => {
   setContextId('team', CONTEXT);
   sent = [];
   sendOutcome = () => ({ ok: true });
+  exitedPanes = new Set();
   clock = 0;
   as('orchestrator');
   service = new TaskService({
     store, projects, events: log,
     send: async (messages: OutgoingMessage[]) => messages.map((m: Result) => { sent.push(m); return { sessionId: m.sessionId, ...sendOutcome(m) }; }),
+    agentExited: async (sessionId: string) => exitedPanes.has(sessionId),
     now: () => clock,
     sleep: async (ms: number) => { clock += ms; },
   });
@@ -156,6 +159,37 @@ describe('task_send', () => {
     expect(r).toMatchObject({ taskId: 'T-1', nudged: false });
     expect(r.error).toMatch(/pane gone/);
     expect(store.get('team', 'T-1')).toBeDefined();
+  });
+
+  test('never types the nudge into a pane that shows a shell: the task is kept and the reason reported', async () => {
+    exitedPanes.add(API);
+    const [r] = await call('task_send', { to: 'api', message: 'Implement slugify' });
+    expect(sent).toEqual([]);
+    expect(r).toMatchObject({ taskId: 'T-1', to: 'api', nudged: false, exited: true });
+    expect(r.reason).toMatch(/shell/);
+    expect(r.reason).toMatch(/relaunch_agent/);
+    expect(store.get('team', 'T-1')?.status.state).toBe('TASK_STATE_SUBMITTED');
+    expect(toShortState(store.get('team', 'T-1')!.status.state)).toBe('submitted');
+  });
+
+  test('a reply, a cancel and a state nudge are refused the same way, and a running agent is still nudged', async () => {
+    const [t] = await call('task_send', { to: 'api', message: 'x' });
+    expect(t.nudged).toBe(true);
+    sent.length = 0;
+    exitedPanes.add(API);
+    const reply = await call('task_reply', { taskId: t.taskId, message: 'more detail' });
+    expect(reply).toMatchObject({ nudged: false, exited: true });
+    const cancel = await call('task_cancel', { taskId: t.taskId });
+    expect(cancel).toMatchObject({ nudged: false, exited: true });
+    expect(sent).toEqual([]);
+    exitedPanes.add(WEB);
+    as('web');
+    const [fromWeb] = await call('task_send', { to: 'api', message: 'y' });
+    expect(fromWeb).toMatchObject({ nudged: false, exited: true });
+    exitedPanes.delete(API);
+    const [again] = await call('task_send', { to: 'api', message: 'z' });
+    expect(again.nudged).toBe(true);
+    expect(sent.map((m: Result) => m.sessionId)).toEqual([API]);
   });
 
   test('requires a message and recipients', async () => {
