@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test, afterEach } from '@jest/globals';
 import { A2AClient, A2AClientError, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, sseData, validateCard } from '../../../src/a2a/client.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';

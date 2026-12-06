@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { ITERM_META } from '../../../src/A2ATypes.js';
 import { remoteCanSee, stripMessage, stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
