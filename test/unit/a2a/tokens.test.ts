@@ -1,16 +1,18 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
-import EventLog from '../../../src/EventLog.js';
-import TaskStore from '../../../src/TaskStore.js';
 import TaskTools from '../../../src/TaskTools.js';
 import { ensureMemberToken } from '../../../src/a2a/members.js';
-import { TokenStore, hashToken, isTokenTool, issueRemoteToken, revokeRemoteToken, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/a2a/tokens.js';
+import { type RemoteTokenOptions, TokenStore, hashToken, isTokenTool, issueRemoteToken, revokeRemoteToken, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/a2a/tokens.js';
 
-let home, projects, tokens;
+/** Tool results are plain JSON; the tests check what they need. */
+type Json = Record<string, any>;
+
+let home: string;
+let projects: ProjectStore;
+let tokens: TokenStore;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-tok-'));
   projects = new ProjectStore(home);
@@ -28,7 +30,7 @@ describe('issuing', () => {
     expect(created).toBe(true);
     expect(token).toMatch(/^itm_[A-Za-z0-9_-]{40,}$/);
     expect(member).toMatchObject({ label: 'guest', kind: 'remote', sessionId: 'remote:guest', role: 'Reviewer' });
-    expect(projects.get('team').sessions.find(s => s.label === 'guest').kind).toBe('remote');
+    expect(projects.get('team')!.sessions.find(s => s.label === 'guest')!.kind).toBe('remote');
     const text = readFileSync(file(), 'utf8');
     expect(text).not.toContain(token);
     expect(JSON.parse(text).tokens[0]).toMatchObject({ label: 'guest', sha256: hashToken(token) });
@@ -48,8 +50,8 @@ describe('issuing', () => {
     const first = issueRemoteToken(projects, tokens, 'team', 'guest', 'Reviewer');
     const second = issueRemoteToken(projects, tokens, 'team', 'guest');
     expect(second.created).toBe(false);
-    expect(projects.get('team').sessions.filter(s => s.label === 'guest')).toHaveLength(1);
-    expect(projects.get('team').sessions.find(s => s.label === 'guest').role).toBe('Reviewer');
+    expect(projects.get('team')!.sessions.filter(s => s.label === 'guest')).toHaveLength(1);
+    expect(projects.get('team')!.sessions.find(s => s.label === 'guest')!.role).toBe('Reviewer');
     expect(tokens.resolve('team', first.token)).toBe('guest');
     expect(tokens.resolve('team', second.token)).toBe('guest');
     expect(second.previousValidUntil).toBeDefined();
@@ -65,14 +67,14 @@ describe('issuing', () => {
 
   test('the grace window defaults to 15 minutes', () => {
     const second = (issueRemoteToken(projects, tokens, 'team', 'guest'), issueRemoteToken(projects, tokens, 'team', 'guest'));
-    expect(Date.parse(second.previousValidUntil) - Date.now()).toBeGreaterThan(14.9 * 60e3);
-    expect(Date.parse(second.previousValidUntil) - Date.now()).toBeLessThanOrEqual(15 * 60e3);
+    expect(Date.parse(second.previousValidUntil!) - Date.now()).toBeGreaterThan(14.9 * 60e3);
+    expect(Date.parse(second.previousValidUntil!) - Date.now()).toBeLessThanOrEqual(15 * 60e3);
   });
 
   test('ttlDays and graceMinutes are checked', () => {
-    for (const ttlDays of [0, -1, 366, '30', NaN]) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { ttlDays })).toThrow(/ttlDays/);
-    for (const graceMinutes of [-1, 1441, '5']) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { graceMinutes })).toThrow(/graceMinutes/);
-    expect(projects.get('team').sessions.some(s => s.label === 'g')).toBe(false);
+    for (const ttlDays of [0, -1, 366, '30', NaN]) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { ttlDays } as RemoteTokenOptions)).toThrow(/ttlDays/);
+    for (const graceMinutes of [-1, 1441, '5']) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { graceMinutes } as RemoteTokenOptions)).toThrow(/graceMinutes/);
+    expect(projects.get('team')!.sessions.some(s => s.label === 'g')).toBe(false);
     expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { ttlDays: 365, graceMinutes: 1440 })).not.toThrow();
   });
 
@@ -90,14 +92,14 @@ describe('revoking', () => {
     const { token } = issueRemoteToken(projects, tokens, 'team', 'guest');
     expect(revokeRemoteToken(projects, tokens, 'team', 'guest')).toBe(true);
     expect(tokens.resolve('team', token)).toBeUndefined();
-    expect(projects.get('team').sessions.some(s => s.label === 'guest')).toBe(true);
+    expect(projects.get('team')!.sessions.some(s => s.label === 'guest')).toBe(true);
     expect(revokeRemoteToken(projects, tokens, 'team', 'guest')).toBe(false);
   });
 });
 
 describe('the tools', () => {
-  let pane;
-  const tasks = () => new TaskTools({ store: new TaskStore(home), projects, events: new EventLog(home), self: () => pane });
+  let pane: string;
+  const tasks = () => new TaskTools({ projects, self: () => pane });
 
   test('names', () => {
     expect(TOKEN_TOOL_NAMES.every(isTokenTool)).toBe(true);
@@ -108,14 +110,14 @@ describe('the tools', () => {
     pane = 'API';
     await expect(runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks())).rejects.toThrow(/only the orchestrator/);
     await expect(runTokenTool('a2a_revoke_token', { projectId: 'team', label: 'guest' }, tasks())).rejects.toThrow(/only the orchestrator/);
-    expect(projects.get('team').sessions.some(s => s.label === 'guest')).toBe(false);
+    expect(projects.get('team')!.sessions.some(s => s.label === 'guest')).toBe(false);
   });
 
   test('issue returns the token once, with where to reach the members', async () => {
     pane = 'ORCH';
-    let started;
-    const ensure = async (options) => { started = options; return { pid: 1, port: 4242, startedAt: 'x', adminToken: 'a' }; };
-    const result = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', role: 'Reviewer' }, tasks(), ensure);
+    let started: unknown;
+    const ensure = async (options: unknown) => { started = options; return { pid: 1, port: 4242, startedAt: 'x', adminToken: 'a' }; };
+    const result = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', role: 'Reviewer' }, tasks(), ensure)) as Json;
     expect(started).toEqual({ home });
     expect(result).toMatchObject({ projectId: 'team', label: 'guest', scheme: 'Bearer', newMember: true, members: ['orchestrator', 'api'] });
     expect(result.agentUrlTemplate).toBe('http://127.0.0.1:4242/p/team/agents/<member>/');
@@ -123,7 +125,7 @@ describe('the tools', () => {
     expect(result.warning).toBeUndefined();
     expect(Date.parse(result.expiresAt) - Date.now()).toBeGreaterThan(29.9 * 24 * 3600e3);
     expect(Date.parse(result.expiresAt) - Date.now()).toBeLessThan(30 * 24 * 3600e3);
-    const again = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), ensure);
+    const again = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), ensure)) as Json;
     expect(again.newMember).toBe(false);
     expect(again.token).not.toBe(result.token);
     expect(again.previousTokenValidUntil).toBeDefined();
@@ -133,9 +135,9 @@ describe('the tools', () => {
   test('issue takes ttlDays and graceMinutes, and refuses values out of range', async () => {
     pane = 'ORCH';
     const ensure = async () => { throw new Error('x'); };
-    const result = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', ttlDays: 1 }, tasks(), ensure);
+    const result = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', ttlDays: 1 }, tasks(), ensure)) as Json;
     expect(Date.parse(result.expiresAt) - Date.now()).toBeLessThan(24 * 3600e3);
-    const again = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', graceMinutes: 0 }, tasks(), ensure);
+    const again = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', graceMinutes: 0 }, tasks(), ensure)) as Json;
     expect(tokens.resolve('team', result.token)).toBeUndefined();
     expect(again.previousTokenValidUntil).toBeUndefined();
     await expect(runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest', ttlDays: 366 }, tasks(), ensure)).rejects.toThrow(/ttlDays/);
@@ -144,7 +146,7 @@ describe('the tools', () => {
 
   test('if the daemon cannot start, the token is still issued, with a warning', async () => {
     pane = 'ORCH';
-    const result = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), async () => { throw new Error('no flags'); });
+    const result = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), async () => { throw new Error('no flags'); })) as Json;
     expect(tokens.resolve('team', result.token)).toBe('guest');
     expect(result.warning).toMatch(/daemon could not be started: no flags/);
     expect(result.agentUrlTemplate).toBeUndefined();
@@ -152,8 +154,8 @@ describe('the tools', () => {
 
   test('revoke removes the token', async () => {
     pane = 'ORCH';
-    const result = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), async () => { throw new Error('x'); });
-    const revoked = await runTokenTool('a2a_revoke_token', { projectId: 'team', label: 'guest' }, tasks());
+    const result = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), async () => { throw new Error('x'); })) as Json;
+    const revoked = (await runTokenTool('a2a_revoke_token', { projectId: 'team', label: 'guest' }, tasks())) as Json;
     expect(revoked).toEqual({ projectId: 'team', label: 'guest', revoked: true });
     expect(tokens.resolve('team', result.token)).toBeUndefined();
   });
@@ -162,12 +164,12 @@ describe('the tools', () => {
     pane = 'ORCH';
     const ensure = async () => { throw new Error('x'); };
     ensureMemberToken('team', 'api', home);
-    const issued = await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), ensure);
+    const issued = (await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), ensure)) as Json;
     await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'guest' }, tasks(), ensure);
     await runTokenTool('a2a_issue_token', { projectId: 'team', label: 'solo' }, tasks(), ensure);
-    const listed = await runTokenTool('a2a_list_tokens', { projectId: 'team' }, tasks());
+    const listed = (await runTokenTool('a2a_list_tokens', { projectId: 'team' }, tasks())) as Json;
     expect(listed.projectId).toBe('team');
-    const byLabel = Object.fromEntries(listed.tokens.map(t => [t.label, t]));
+    const byLabel = Object.fromEntries((listed.tokens as Array<Json>).map(t => [t.label, t]));
     expect(Object.keys(byLabel).sort()).toEqual(['api', 'guest', 'solo']);
     expect(byLabel.api).toMatchObject({ kind: 'member', graceOpen: false, expired: false });
     expect(byLabel.guest).toMatchObject({ kind: 'remote', graceOpen: true });
@@ -194,7 +196,8 @@ describe('the tools', () => {
 
 describe('expiry and rotation', () => {
   const DAY = 24 * 3600e3;
-  let now, clocked;
+  let now: number;
+  let clocked: TokenStore;
   beforeEach(() => {
     now = Date.parse('2026-01-01T00:00:00Z');
     clocked = new TokenStore(home, { now: () => now });

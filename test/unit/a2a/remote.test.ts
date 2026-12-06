@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -65,7 +64,7 @@ describe('add_remote_agent', () => {
     expect(result).toMatchObject({ label: 'helper', sessionId: 'remote:helper', agent: 'Remote Researcher', skills: ['Research'], streaming: false, credentialStored: true });
     expect(JSON.stringify(result)).not.toContain('tok"');
     expect(result.warning).toBeUndefined();
-    const member = projects.get('team').sessions[0];
+    const member = projects.get('team')!.sessions[0];
     expect(member).toMatchObject({ kind: 'remote', label: 'helper', role: 'Researcher', remote: { cardUrl: agent.cardUrl, credentialRef: 'team/helper' } });
     expect(JSON.stringify(member)).not.toContain('tok"');
     expect(items.get('team/helper')).toBe('tok');
@@ -80,14 +79,14 @@ describe('add_remote_agent', () => {
     const again = await addRemoteAgent({ projectId: 'team', label: 'helper', cardUrl: agent.cardUrl }, { projects, keychain });
     expect(again.credentialStored).toBe(true);
     expect(again.warning).toBeUndefined();
-    expect(projects.get('team').sessions).toHaveLength(1);
+    expect(projects.get('team')!.sessions).toHaveLength(1);
   });
 
   test('rejects a card without a JSONRPC 1.x interface, a taken label and a reserved one', async () => {
     agent = await startFakeRemote({ interfaces: [{ url: 'http://x', protocolBinding: 'GRPC', protocolVersion: '1.0' }] });
     const e = await errorOf(addRemoteAgent({ projectId: 'team', label: 'helper', cardUrl: agent.cardUrl }, { projects, keychain }));
     expect(e.message).toMatch(/AgentCardError: .*no JSONRPC interface/);
-    expect(projects.get('team').sessions).toHaveLength(0);
+    expect(projects.get('team')!.sessions).toHaveLength(0);
     projects.addSession('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
     await agent.close();
     agent = await startFakeRemote();
@@ -109,7 +108,7 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     const t = task();
     expect(itermMeta(t)).toMatchObject({ from: 'orchestrator', to: 'helper', remote: { label: 'helper', taskId: 'rt-1', contextId: 'rc-1', cardUrl: agent.cardUrl } });
     expect(itermMeta(t).toSessionId).toBeUndefined();
-    expect(t.contextId).toBe(projects.get('team').contextId);
+    expect(t.contextId).toBe(projects.get('team')!.contextId);
     expect(messageText(t.history[0])).toBe('Find the capital of France');
     expect(t.status.state).toBe('TASK_STATE_WORKING');
     expect(gateway.following()).toBe(1);
@@ -126,7 +125,7 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     expect(done.artifacts).toEqual([expect.objectContaining({ artifactId: 'a1', name: 'answer', parts: [{ text: 'Paris' }] })]);
     await until(() => gateway.following() === 0);
     expect(remoteEvents().map(e => e.data.status.state)).toContain('TASK_STATE_COMPLETED');
-    expect(projects.get('team').sessions[0].kind).toBe('remote');
+    expect(projects.get('team')!.sessions[0].kind).toBe('remote');
   });
 
   test('a remote agent that answers with a message alone completes the task at once', async () => {
@@ -333,7 +332,7 @@ describe('refreshCard', () => {
     gateway = make({ now: () => clock });
     await send('again');
     expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe('Now with more research');
-    expect(projects.get('team').sessions[0].remote.cardFetchedAt).toBe(new Date(clock).toISOString());
+    expect(projects.get('team')!.sessions[0].remote.cardFetchedAt).toBe(new Date(clock).toISOString());
 
     agent.card = { ...agent.card, description: 'Forced' };
     await gateway.refreshCard('team', 'helper');
