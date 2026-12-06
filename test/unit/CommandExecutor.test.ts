@@ -31,10 +31,8 @@ describe('CommandExecutor', () => {
     TtyOutputReader = (await import('../../src/TtyOutputReader.js')).default;
     jest.spyOn(TtyOutputReader, 'retrieveBuffer').mockResolvedValue('Mocked terminal output');
     mockExecPromiseFn.mockImplementation((command) => {
-      if (command.includes('get tty')) {
-        return Promise.resolve({ stdout: '/dev/ttys000\n', stderr: '' });
-      } else if (command.includes('get is processing')) {
-        return Promise.resolve({ stdout: 'false\n', stderr: '' });
+      if (command.includes('get is processing')) {
+        return Promise.resolve({ stdout: 'false|/dev/ttys000\n', stderr: '' });
       } else {
         return Promise.resolve({ stdout: '', stderr: '' });
       }
@@ -117,11 +115,10 @@ describe('CommandExecutor', () => {
   });
 
   describe('waiting for the command', () => {
-    const withPs = (cpu, processing = 'false\n') => {
+    const withPs = (cpu, processing = 'false') => {
       mockCpu.mockResolvedValue(cpu);
       mockExecPromiseFn.mockImplementation((command) => {
-        if (command.includes('get tty')) return Promise.resolve({ stdout: '/dev/ttys000\n' });
-        if (command.includes('get is processing')) return Promise.resolve({ stdout: processing });
+        if (command.includes('get is processing')) return Promise.resolve({ stdout: `${processing}|/dev/ttys000\n` });
         return Promise.resolve({ stdout: '' });
       });
     };
@@ -136,6 +133,26 @@ describe('CommandExecutor', () => {
       expect(Date.now() - started).toBeLessThan(5000);
     });
 
+    test('a long command costs one osascript per check, each check also reads the tty, and the checks space out', async () => {
+      let probes = 0;
+      const times = [];
+      mockCpu.mockResolvedValue(0);
+      mockExecPromiseFn.mockImplementation((command) => {
+        if (command.includes('get is processing')) {
+          times.push(Date.now());
+          return Promise.resolve({ stdout: `${++probes < 6 ? 'true' : 'false'}|/dev/ttys000\n` });
+        }
+        return Promise.resolve({ stdout: '' });
+      });
+      await commandExecutor.executeCommand('make', undefined, { timeoutMs: 20_000 });
+      const scripts = mockExecPromiseFn.mock.calls.map(c => c[0]);
+      expect(scripts.length).toBe(1 + 6); // typing the command, then 6 checks; no separate tty lookup
+      expect(scripts.some(s => s.includes('return (get tty)'))).toBe(false);
+      expect(mockCpu).toHaveBeenCalledWith('/dev/ttys000');
+      const gaps = times.slice(1).map((t, i) => t - times[i]);
+      expect(gaps[3]).toBeGreaterThan(gaps[0] + 50); // 100, 150, 225, 338, 400 ms apart: growing
+    });
+
     test('a command that keeps the CPU busy returns after the timeout with a note', async () => {
       withPs(busyPs);
       const started = Date.now();
@@ -146,7 +163,7 @@ describe('CommandExecutor', () => {
     });
 
     test('iTerm reporting "is processing" forever also hits the timeout', async () => {
-      withPs(quietPs, 'true\n');
+      withPs(quietPs, 'true');
       const out = await commandExecutor.executeCommand('sleep 999', undefined, { timeoutMs: 400 });
       expect(out).toContain('may still be running');
       expect(mockCpu).not.toHaveBeenCalled();
