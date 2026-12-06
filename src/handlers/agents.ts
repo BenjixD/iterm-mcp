@@ -1,0 +1,123 @@
+import SessionManager from "../SessionManager.js";
+import { normalizeSessionId } from "../ItermScript.js";
+import AgentLauncher from "../AgentLauncher.js";
+import { parseSkills } from "../AgentCard.js";
+import ModelSwitcher, { cancelScheduledSwitch } from "../ModelSwitcher.js";
+import SessionIO from "../SessionIO.js";
+import TaskTools from "../TaskTools.js";
+import { addRemoteAgent } from "../a2a/remote.js";
+import { launchFanout, type FanoutEntry, type FanoutOptions, type TaskSendOutcome } from "../Fanout.js";
+import { Handler, agentPaneIds, markOtherTabs, optionalString, text, toLaunchOptions } from "./shared.js";
+
+export const launchAgents: Handler = async (args) => {
+  const entries: FanoutEntry[] = Array.isArray(args.agents)
+    ? args.agents.map((a: any) => ({ ...toLaunchOptions(a), sessionId: normalizeSessionId(a?.sessionId), task: optionalString(a?.task) }))
+    : [];
+  const launcher = new AgentLauncher();
+  const layout = optionalString(args.layout) as FanoutOptions["layout"];
+  if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
+  const flow = await launchFanout(entries, {
+    layout,
+    addTo: normalizeSessionId(args.addTo),
+    orchestratorSessionId: normalizeSessionId(args.orchestratorSessionId),
+  }, {
+    openPanes: async (count, o) => {
+      const r = await new SessionManager().createWorkerPanes({ workers: count, layout: o.layout, sessionId: o.orchestratorSessionId, addTo: o.addTo });
+      return { sessionIds: r.workers.map(w => w.sessionId), description: `Opened ${r.workers.length} worker pane(s)${r.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
+    },
+    launchMany: list => launcher.launchMany(list),
+    closePanes: async ids => { await new SessionManager().closeSessions(ids); },
+    briefDelivery: id => launcher.briefDelivery(id),
+    wait: async ids => {
+      const results = await new SessionIO().wait({
+        sessionIds: ids, timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, returnOnApproval: true,
+        waitThroughApprovals: false, maxApprovalWaitMs: 180_000, returnWhen: "all", newOnly: true, agentPanes: agentPaneIds(),
+      });
+      await markOtherTabs(results);
+      return results;
+    },
+    sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
+  });
+  const results = flow.entries.map(e => e.launch);
+  const ok = results.filter(r => r.ok).length;
+  const brief = flow.entries.map(e => {
+    const r = e.launch;
+    const base = r.ok
+      ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
+      : r;
+    return { ...base, ...(e.paneClosed ? { paneClosed: true } : {}), ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
+  });
+  const stuck = results.filter(r => !r.ok && r.launched).length;
+  const stuckNote = stuck
+    ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
+    : "";
+  const tasked = flow.entries.some(e => e.task);
+  const waiting = flow.entries.filter(e => e.health?.needsApproval).length;
+  const approvalNote = waiting
+    ? ` ${waiting} wait(s) on a permission or trust prompt (health.approvalPrompt): tell the user which pane and what it asks, never answer it yourself; once they have, send those agents their task with task_send.`
+    : "";
+  const followUp = tasked ? "" : " wait_for_sessions to check they came up (they may stop at a trust or permission prompt).";
+  const taskNote = tasked ? ` ${flow.entries.filter(e => e.task && "taskId" in e.task && e.task.taskId).length} task(s) sent.` : "";
+  return text(`${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${entries.some(a => a.projectId) ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(brief)}`);
+};
+
+export const launchAgent: Handler = async (args) => {
+  const sessionId = normalizeSessionId(args.sessionId);
+  if (!sessionId) throw new Error("sessionId is required");
+  const result = await new AgentLauncher().launch(toLaunchOptions(args));
+  if (result.problem) {
+    return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
+  }
+  return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? ` Model: ${result.model}.` : ""}${result.warning ? ` Warning: ${result.warning}` : ""}${result.briefPath ? ` Brief: ${result.briefPath}` : ""}${result.projectSession ? ` Registered in project ${args.projectId}.` : ""} It may stop at a trust or permission prompt${result.briefDelivery ? "; its brief is typed in once the input box is ready" : ""}. Check with wait_for_sessions.`);
+};
+
+export const relaunchAgent: Handler = async (args) => {
+  const sessionId = normalizeSessionId(args.sessionId);
+  if (!sessionId) throw new Error("sessionId is required");
+  const result = await new AgentLauncher().relaunch({
+    sessionId,
+    projectId: optionalString(args.projectId),
+    model: optionalString(args.model),
+    extraArgs: optionalString(args.extraArgs),
+    command: optionalString(args.command),
+    workingDirectory: optionalString(args.workingDirectory),
+    promptFile: optionalString(args.promptFile),
+    label: optionalString(args.label),
+    role: optionalString(args.role),
+    skills: parseSkills(args.skills),
+  });
+  const head = `${result.quitPrevious ? "Quit the old agent and restarted" : "Started"} "${result.label}" in session ${sessionId}.${result.removedAgentSessionId ? ` Deleted its old opencode session ${result.removedAgentSessionId}, which never got a reply.` : ""}`;
+  const details = `${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}`;
+  if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
+  return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
+};
+
+export const setAgentModel: Handler = async (args) => {
+  const sessionId = normalizeSessionId(args.sessionId);
+  if (!sessionId) throw new Error("sessionId is required");
+  const when = optionalString(args.when);
+  if (when !== undefined && when !== "now" && when !== "after-task" && when !== "cancel") throw new Error('when must be "now", "after-task" or "cancel"');
+  if (when === "cancel") {
+    const cancelled = cancelScheduledSwitch(sessionId);
+    return text(cancelled
+      ? `Cancelled the pending switch of ${cancelled.label ? `"${cancelled.label}" (${sessionId})` : sessionId} to ${cancelled.model}.`
+      : `No switch is pending for ${sessionId}.`);
+  }
+  const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
+  const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
+  return text(`${r.scheduled ? `Will switch ${who} to ${r.model} once its current task is finished.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
+};
+
+export const addRemoteAgentTool: Handler = async (args) => {
+  const projectId = String(args.projectId ?? "");
+  const caller = new TaskTools().caller(projectId);
+  if (caller.label !== "orchestrator") throw new Error(`Not allowed: only the orchestrator of project ${projectId} can add remote agents.`);
+  const result = await addRemoteAgent({
+    projectId,
+    label: String(args.label ?? ""),
+    cardUrl: String(args.cardUrl ?? ""),
+    role: optionalString(args.role),
+    credential: optionalString(args.credential)
+  });
+  return text(JSON.stringify(result));
+};
