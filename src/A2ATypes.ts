@@ -110,13 +110,7 @@ export interface TaskArtifactUpdateEvent {
  */
 export const TEAM_EXTENSION_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/extensions/team/v1';
 
-/**
- * The custom protocol binding (A2A 5.8, 12): the task_* MCP tools over the
- * project's shared files. Specified in docs/a2a-binding.md.
- */
-export const MCP_TASKS_BINDING_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/bindings/mcp-tasks/v1';
-
-/** A member's interface URL under the mcp-tasks binding. */
+/** A member's interface URL in its stored Agent Card (the daemon serves the HTTP URL instead). */
 export function memberInterfaceUrl(projectId: string, label: string): string {
   return `iterm-mcp://${encodeURIComponent(projectId)}/agents/${encodeURIComponent(label)}`;
 }

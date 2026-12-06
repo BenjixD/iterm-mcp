@@ -9,11 +9,6 @@
  * Change this file only through the orchestrator.
  */
 
-/** Turns phase 2 on (with ITERM_MCP_A2A=1): the daemon may be started and remote members used. */
-export function a2aHttpEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.ITERM_MCP_A2A === '1' && env.ITERM_MCP_A2A_HTTP === '1';
-}
-
 /**
  * $ITERM_MCP_HOME/a2a/daemon.json, written by the daemon with mode 0600.
  * A process that finds it with a dead pid starts a new daemon.

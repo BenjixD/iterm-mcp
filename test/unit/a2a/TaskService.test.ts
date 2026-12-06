@@ -762,8 +762,6 @@ describe('remote members', () => {
   const card = { name: 'Remote Researcher', description: 'Looks things up', supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], version: '1.0.0', capabilities: {}, defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [{ id: 'r', name: 'R', description: 'R', tags: ['r'] }] };
 
   beforeEach(() => {
-    process.env.ITERM_MCP_A2A = '1';
-    process.env.ITERM_MCP_A2A_HTTP = '1';
     projects.addRemoteMember('team', { label: 'helper', role: 'Researcher', cardUrl: 'http://remote.example/helper/.well-known/agent-card.json', card });
     calls = [];
     nudges = [];
@@ -802,14 +800,7 @@ describe('remote members', () => {
     expect(store.list('team')).toEqual([]);
   });
 
-  test('refused without ITERM_MCP_A2A_HTTP=1, without a gateway, and for a remote with no card URL', async () => {
-    const saved = process.env.ITERM_MCP_A2A_HTTP;
-    delete process.env.ITERM_MCP_A2A_HTTP;
-    try {
-      expect((await call('task_send', { to: 'helper', message: 'x' }))[0].error).toMatch(/ITERM_MCP_A2A_HTTP=1/);
-    } finally {
-      process.env.ITERM_MCP_A2A_HTTP = saved;
-    }
+  test('refused without a gateway, and for a remote with no card URL', async () => {
     const bare = new TaskService({ store, projects, events: log });
     expect((await bare.sendMany(bare.caller('team', 'orchestrator'), { to: 'helper', message: 'x' }))[0].error).toMatch(/no remote gateway/);
     projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });

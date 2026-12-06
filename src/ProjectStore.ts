@@ -53,10 +53,6 @@ export interface ProjectSession {
   agentSessionId?: string;
   /** What the member can do, set at launch; shown in its Agent Card and the roster. */
   skills?: ProjectSkill[];
-  /** Which task this is, counting from 1; raised by retask_agent. */
-  phase?: number;
-  /** The STATUS line from its previous task, which no longer counts (set by retask_agent). */
-  retiredStatus?: string;
   addedAt: string;
 }
 

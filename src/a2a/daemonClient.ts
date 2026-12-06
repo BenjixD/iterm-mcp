@@ -3,13 +3,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultHome } from '../ProjectStore.js';
-import { DaemonInfo, a2aHttpEnabled } from './contracts.js';
+import { DaemonInfo } from './contracts.js';
 
 /**
  * How an iterm-mcp process reaches the A2A daemon (docs/a2a-phase2.md,
  * section 1): find it through $ITERM_MCP_HOME/a2a/daemon.json, start it
  * detached when it is not running, and call its /_admin/* endpoints.
- * Only with ITERM_MCP_A2A=1 and ITERM_MCP_A2A_HTTP=1.
  */
 
 export interface DaemonClientOptions {
@@ -78,7 +77,6 @@ const starting = new Map<string, Promise<DaemonInfo>>();
  */
 export function ensureDaemon(options: DaemonClientOptions = {}): Promise<DaemonInfo> {
   const env = options.env ?? process.env;
-  if (!a2aHttpEnabled(env)) return Promise.reject(new Error('The A2A daemon needs ITERM_MCP_A2A=1 and ITERM_MCP_A2A_HTTP=1.'));
   const home = options.home ?? env.ITERM_MCP_HOME ?? defaultHome();
   const pending = starting.get(home);
   if (pending) return pending;

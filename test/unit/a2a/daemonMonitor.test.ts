@@ -47,8 +47,7 @@ const attention = () => log.entries('team').filter(e => e.name === 'worker.atten
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-dmon-'));
   daemons = [];
-  savedEnv = { a: process.env.ITERM_MCP_A2A, s: process.env.ITERM_MCP_TEST_SCREENS };
-  process.env.ITERM_MCP_A2A = '1';
+  savedEnv = { s: process.env.ITERM_MCP_TEST_SCREENS };
   projects = new ProjectStore(home);
   store = new TaskStore(home);
   log = new EventLog(home);
@@ -57,9 +56,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   await Promise.all(daemons.map(d => d.stop()));
-  for (const [key, value] of [['ITERM_MCP_A2A', savedEnv.a], ['ITERM_MCP_TEST_SCREENS', savedEnv.s]]) {
-    if (value === undefined) delete process.env[key]; else process.env[key] = value;
-  }
+  if (savedEnv.s === undefined) delete process.env.ITERM_MCP_TEST_SCREENS; else process.env.ITERM_MCP_TEST_SCREENS = savedEnv.s;
   rmSync(home, { recursive: true, force: true });
 });
 

@@ -2,7 +2,7 @@
 /**
  * End to end over stdio against the built server and the built daemon: a
  * modern (2026-07-28) client discovers the events extension, subscribes with
- * events/stream, a fake worker pane writes a STATUS line, the daemon's monitor
+ * events/stream, a fake worker pane shows a permission prompt, the daemon's monitor
  * logs it and the event arrives. Then the server is restarted, the worker
  * writes again while it is down, and a new subscription from the last cursor
  * gets the missed event and nothing twice.
@@ -27,6 +27,7 @@ const meta = {
 const screen = (body: string[]) => [
   ...body.map(l => `     ${l}`), '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(80), '  …/repo  ctrl+p commands',
 ].join('\n');
+const approval = (what: string) => screen([what, '△ Permission required', '  $ git push origin feature', '  Allow once   Always allow   Reject']);
 
 let home, screens, daemon;
 
@@ -86,36 +87,36 @@ afterAll(() => {
 });
 
 describe('events end to end', () => {
-  test('STATUS reaches a subscriber, and a restarted server replays from the cursor', async () => {
+  test('an approval prompt reaches a subscriber, and a restarted server replays from the cursor', async () => {
     let server = startServer();
     const discover = await server.request('server/discover', {});
     expect(discover.result.capabilities.extensions).toHaveProperty(['io.modelcontextprotocol/events']);
     const list = await server.request('events/list', {});
-    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'worker.done', 'worker.status', 'task.updated']);
+    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'task.updated']);
 
-    const sub = server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
+    const sub = server.send('events/stream', { name: 'worker.attention', arguments: { projectId: 'team' }, cursor: null });
     await server.waitFor(m => m.method === 'notifications/events/active' && m.params._meta['io.modelcontextprotocol/subscriptionId'] === sub);
 
-    writeFileSync(join(screens, 'W1'), screen(['Working on it.', 'STATUS: done — first']));
+    writeFileSync(join(screens, 'W1'), approval('Pushing the first branch'));
     const first = await server.waitFor(m => m.method === 'notifications/events/event');
-    expect(first.params).toMatchObject({ name: 'worker.done', eventId: 'team:2', data: { label: 'api', status: 'STATUS: done — first', confidence: 'confirmed' } });
+    expect(first.params).toMatchObject({ name: 'worker.attention', eventId: 'team:1', data: { label: 'api', kind: 'approval', confidence: 'confirmed' } });
     expect(typeof first.params.cursor).toBe('string');
     await server.stop();
 
-    // While no server runs, the worker finishes again and the daemon logs it.
-    writeFileSync(join(screens, 'W1'), screen(['STATUS: done — first', 'more work', 'STATUS: done — second']));
+    // While no server runs, the worker asks again and the daemon logs it.
+    writeFileSync(join(screens, 'W1'), approval('Pushing the second branch'));
     const log = new EventLog(home);
-    for (let i = 0; i < 100 && log.lastSeq('team') < 4; i++) await new Promise(r => setTimeout(r, 100));
-    expect(log.lastSeq('team')).toBe(4);
+    for (let i = 0; i < 100 && log.lastSeq('team') < 2; i++) await new Promise(r => setTimeout(r, 100));
+    expect(log.lastSeq('team')).toBe(2);
 
     server = startServer();
     await server.request('server/discover', {});
     // The subscription from the cursor gets what was logged while the server was down.
-    server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: first.params.cursor, maxAgeMs: 3_600_000 });
+    server.send('events/stream', { name: 'worker.attention', arguments: { projectId: 'team' }, cursor: first.params.cursor, maxAgeMs: 3_600_000 });
     const active = await server.waitFor(m => m.method === 'notifications/events/active');
     expect(active.params.truncated).toBe(false);
     const second = await server.waitFor(m => m.method === 'notifications/events/event');
-    expect(second.params).toMatchObject({ eventId: 'team:4', data: { status: 'STATUS: done — second' } });
+    expect(second.params).toMatchObject({ eventId: 'team:2', data: { kind: 'approval', reason: expect.stringContaining('second branch') } });
     await new Promise(r => setTimeout(r, 400));
     expect(server.messages.filter(m => m.method === 'notifications/events/event')).toHaveLength(1);
 

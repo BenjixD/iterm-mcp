@@ -3,7 +3,6 @@ import ProjectStore, { Project } from '../ProjectStore.js';
 import { markMessage } from '../Sender.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../SessionIO.js';
 import TaskStore, { ArtifactInput, MessageContent, TaskEventData, summarize } from '../TaskStore.js';
-import { a2aHttpEnabled } from './contracts.js';
 import type { RemoteGateway } from './contracts.js';
 import {
   INTERRUPTED_STATES,
@@ -292,7 +291,6 @@ export default class TaskService {
   /** Why a remote member can't be given a task, if it can't. */
   private remoteProblem(member: Project['sessions'][number]): string | undefined {
     if (!member.remote?.cardUrl) return `${member.label} is a remote member without a card URL (it can only send tasks); add an agent to call with add_remote_agent.`;
-    if (!a2aHttpEnabled()) return `${member.label} is a remote A2A agent; set ITERM_MCP_A2A_HTTP=1 to use remote agents.`;
     if (!this.gateway) return `${member.label} is a remote A2A agent, and this daemon has no remote gateway.`;
     return undefined;
   }

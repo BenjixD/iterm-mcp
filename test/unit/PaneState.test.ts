@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import { compactOutput, contentLines, detectUi, isBusy, lastStatus, linesAfter, readPane } from '../../src/PaneState.js';
+import { compactOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../src/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
 import { paneRunner } from './paneRunner.js';
 
@@ -62,24 +62,24 @@ describe('contentLines', () => {
   });
 });
 
-describe('lastStatus', () => {
-  test('ignores the brief echoed in the user message', () => {
-    expect(lastStatus(contentLines(opencode(['ready beta'])))).toBeUndefined();
-    expect(lastStatus(['> End with STATUS: done when finished', '⏺ working on it'])).toBeUndefined();
-  });
-  test('finds the agent\'s latest STATUS line', () => {
-    expect(lastStatus(['STATUS: blocked — x', '⏺ later', '⏺ STATUS: needs-input — which db?']))
-      .toEqual({ kind: 'needs-input', line: 'STATUS: needs-input — which db?' });
-  });
-});
-
 describe('readPane', () => {
   test('states', () => {
     expect(readPane(opencode(['thinking'], true), false).state).toBe('working');
-    expect(readPane(opencode(['STATUS: done — ok']), false).state).toBe('done');
-    expect(readPane(claude(['⏺ Done, no status line']), false).state).toBe('idle');
-    expect(readPane(claude(['⏺ STATUS: blocked — needs creds'], false), true).state).toBe('approval');
+    expect(readPane(opencode(['all done']), false).state).toBe('idle');
+    expect(readPane(claude(['⏺ Done.']), false).state).toBe('idle');
+    expect(readPane(claude(['⏺ Run it?'], false), true).state).toBe('approval');
     expect(readPane('$ ls', false).state).toBeUndefined();
+  });
+  test('STATUS lines mean nothing to it', () => {
+    const r = readPane(claude(['⏺ STATUS: done — finished']), false);
+    expect(r.state).toBe('idle');
+    expect(r).not.toHaveProperty('status');
+  });
+  test('an exited agent reads as exited, whatever its last screen showed', () => {
+    const r = readPane(claude(['⏺ working on it'], true), false, true);
+    expect(r).toMatchObject({ state: 'exited' });
+    expect(r.reason).toMatch(/relaunch_agent/);
+    expect(readPane('$ ls', false, true).state).toBe('exited');
   });
 });
 
@@ -104,25 +104,26 @@ describe('SessionIO.wait on agent panes', () => {
   test('an idle agent pane settles after idleMs, not settleMs, and reports its state', async () => {
     let n = 0;
     // The sidebar counter keeps changing, which would never settle by "no change".
-    const runner = jest.fn(paneRunner(() => opencode(['ready', 'STATUS: done — ready']).replace('$0.07', `$0.0${n++ % 10}`)));
+    const runner = jest.fn(paneRunner(() => opencode(['ready']).replace('$0.07', `$0.0${n++ % 10}`)));
     const started = Date.now();
     const [r] = await new SessionIO(runner).wait({ sessionIds: ['A'], settleMs: 10_000, idleMs: 30, pollMs: 10, timeoutMs: 5_000 });
     expect(Date.now() - started).toBeLessThan(1_000);
-    expect(r).toMatchObject({ settled: true, ui: 'opencode', state: 'done', status: { kind: 'done' } });
-    expect(r.output).toContain('STATUS: done — ready');
+    expect(r).toMatchObject({ settled: true, ui: 'opencode', state: 'idle' });
+    expect(r).not.toHaveProperty('status');
+    expect(r.output).toContain('ready');
     expect(r.output).not.toMatch(/ctrl\+p|▀/);
   });
 
   test('returnWhen any returns on the first pane with news; working panes get a short peek', async () => {
     const long = Array.from({ length: 30 }, (_, i) => `step ${i}`);
     const runner = jest.fn(paneRunner(id => id === 'FAST'
-      ? claude(['⏺ STATUS: needs-input — which port?'])
+      ? claude(['⏺ Which port?'])
       : claude([...long, `tick ${Math.random()}`], true)));
     const started = Date.now();
     const results = await new SessionIO(runner).wait({ sessionIds: ['FAST', 'SLOW'], returnWhen: 'any', idleMs: 20, pollMs: 10, timeoutMs: 5_000 });
     expect(Date.now() - started).toBeLessThan(1_000);
     const [fast, slow] = results;
-    expect(fast).toMatchObject({ settled: true, state: 'needs-input' });
+    expect(fast).toMatchObject({ settled: true, state: 'idle' });
     expect(slow).toMatchObject({ settled: false, interrupted: true, state: 'working' });
     expect(slow.output.split('\n').length).toBeLessThanOrEqual(5);
   });
@@ -154,9 +155,9 @@ describe('SessionIO.wait on agent panes', () => {
     let n = 0;
     const runner = jest.fn(paneRunner(id => id === 'Q'
       ? claude(['⏺ old reply'])
-      : (++n < 10 ? claude([`working ${n}`], true) : claude(['⏺ STATUS: done — finished']))));
+      : (++n < 10 ? claude([`working ${n}`], true) : claude(['⏺ finished']))));
     const results = await new SessionIO(runner).wait({ sessionIds: ['Q', 'W'], returnWhen: 'any', idleMs: 10, pollMs: 10, timeoutMs: 5_000 });
-    expect(results[1]).toMatchObject({ settled: true, state: 'done' });
+    expect(results[1]).toMatchObject({ settled: true, state: 'idle' });
     expect(results[0]).toMatchObject({ settled: true, unchanged: true });
     expect(n).toBeGreaterThanOrEqual(10);
   });
@@ -178,16 +179,16 @@ describe('SessionIO.wait on agent panes', () => {
 });
 
 describe('compactOutput', () => {
-  test('drops agent UI chrome and the reported STATUS line', () => {
-    const raw = '\n  Ran 1 shell command\n\n⏺ [q1] no\n  STATUS: needs-input — waiting\n\n✻ Brewed for 3s · done 3:35 AM\n\n──────────────────────────────── Eval guess game · p1 ─\n❯ ';
-    expect(compactOutput(raw, 'STATUS: needs-input — waiting')).toBe('  Ran 1 shell command\n\n⏺ [q1] no');
+  test('drops agent UI chrome', () => {
+    const raw = '\n  Ran 1 shell command\n\n⏺ [q1] no\n\n✻ Brewed for 3s · done 3:35 AM\n\n──────────────────────────────── Eval guess game · p1 ─\n❯ ';
+    expect(compactOutput(raw)).toBe('  Ran 1 shell command\n\n⏺ [q1] no');
   });
 });
 
 describe('wait output with few lines', () => {
   test('outputLines counts content lines, after the chrome is dropped', () => {
-    const raw = '⏺ [q3] no\n  STATUS: needs-input — waiting\n\n✻ Cogitated for 3s · done 4:23 AM\n\n──────────── Eval · p2 ─\n❯\n────────────\n  ⏵⏵ accept edits on (shift+tab to cycle)';
-    expect(compactOutput(raw, 'STATUS: needs-input — waiting').split('\n').slice(-6).join('\n')).toBe('⏺ [q3] no');
+    const raw = '⏺ [q3] no\n\n✻ Cogitated for 3s · done 4:23 AM\n\n──────────── Eval · p2 ─\n❯\n────────────\n  ⏵⏵ accept edits on (shift+tab to cycle)';
+    expect(compactOutput(raw).split('\n').slice(-6).join('\n')).toBe('⏺ [q3] no');
   });
 });
 
@@ -216,9 +217,9 @@ describe('real opencode captures', () => {
     expect(opencodeUnavailableModel(toast)).toBe('anthropic/claude-opus-5-5');
   });
 
-  test('a finished worker: no tab bar or timing chrome, state done', () => {
+  test('a finished worker: no tab bar or timing chrome, state idle', () => {
     const r = readPane(fixture('opencode-done-narrow.txt'), false);
-    expect(r.state).toBe('done');
+    expect(r.state).toBe('idle');
     expect(r.content.join('\n')).not.toMatch(/New session|Greeting exchange|Switched agent|tok\/s/);
     expect(r.content.map(l => l.trim()).filter(Boolean)).toEqual([
       '┃  Reply with exactly: hello there. Then STATUS: done — said hi', 'hello there', 'STATUS: done — said hi',
@@ -273,33 +274,7 @@ describe('unsent and starting', () => {
   });
 });
 
-describe('returnOn status', () => {
-  test('a pause between steps does not end the wait; a STATUS line does', async () => {
-    let n = 0;
-    let screenA = claude(['⏺ step 1']);
-    const runner = jest.fn(paneRunner(id => {
-      if (id === 'B') return claude([`⏺ thinking ${n++}`], true);
-      return screenA;
-    }));
-    const io = new SessionIO(runner);
-    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands']); }, 60);
-    setTimeout(() => { screenA = claude(['⏺ step 1', '⏺ + 2 commands', '⏺ STATUS: done — finished']); }, 250);
-    const started = Date.now();
-    const [a, b] = await io.wait({ sessionIds: ['A', 'B'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 5_000, timeoutMs: 3_000 });
-    expect(Date.now() - started).toBeGreaterThanOrEqual(240);
-    expect(a).toMatchObject({ settled: true, state: 'done' });
-    expect(b).toMatchObject({ interrupted: true, state: 'working' });
-  });
-
-  test('an agent stopped for stoppedMs without a STATUS line counts', async () => {
-    const io = new SessionIO(paneRunner(() => claude(['⏺ I stopped without a status line'])));
-    const [a] = await io.wait({ sessionIds: ['A'], returnWhen: 'any', returnOn: 'status', idleMs: 10, pollMs: 10, stoppedMs: 150, timeoutMs: 3_000 });
-    expect(a).toMatchObject({ settled: true, state: 'idle' });
-    expect(a.waitedMs).toBeGreaterThanOrEqual(140);
-  });
-});
-
-import { isReflowed, joinWrapped, reflowWidth } from '../../src/PaneState.js';
+import { isReflowed, reflowWidth } from '../../src/PaneState.js';
 
 describe('reflowed opencode panes', () => {
   test('rows that iTerm joined are split back at the old width', () => {
@@ -309,11 +284,9 @@ describe('reflowed opencode panes', () => {
     expect(isReflowed(fixture('opencode-done-narrow.txt'))).toBe(false);
     expect(isReflowed(fixture('opencode-sidebar-busy.txt'))).toBe(false);
   });
-  test('a finished worker on a reflowed pane is done, not unsent, with its whole STATUS line', () => {
+  test('a finished worker on a reflowed pane is idle, not unsent, and the reading is low confidence', () => {
     const r = readPane(fixture('opencode-reflowed-done.txt'), false);
-    expect(r.state).toBe('done');
-    expect(r.confidence).toBeUndefined();
-    expect(r.status.line).toBe('STATUS: done — plan written to plans/SIG-117635.md and feedback appended; the Pod Security level needs an owner decision before the chart phase.');
+    expect(r).toMatchObject({ state: 'idle', confidence: 'low' });
     expect(opencodeInputBox(fixture('opencode-reflowed-done.txt')).text).toEqual([]);
   });
   test('gutter-only rows in the input box are not unsent text', () => {
@@ -324,23 +297,6 @@ describe('reflowed opencode panes', () => {
   test('unsent and starting are always low confidence', () => {
     const box = ['', '  ┃', '  ┃  the brief', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
     expect(readPane(box, false)).toMatchObject({ state: 'unsent', confidence: 'low' });
-  });
-});
-
-describe('wrapped STATUS lines', () => {
-  test('rows of a wrapped STATUS line are joined', () => {
-    const r = readPane(fixture('opencode-wrapped-status.txt'), false);
-    expect(r.status.line).toBe('STATUS: done — reordered stack is #13439 (aws staging) → #13430 (gcp staging) → #13435 (aws production), all drafts, with CI running; #13437 is dead and replaced by #13439.');
-    expect(lastStatus(['⏺ STATUS: blocked — needs the', '  staging token', '', '✻ Worked for 3s']).line).toBe('STATUS: blocked — needs the staging token');
-  });
-  test('a URL broken mid-token is joined without a space', () => {
-    expect(joinWrapped(['STATUS: done — PR https://github.com/sigmacomputing/mono-', 'node/pull/51494'])).toBe('STATUS: done — PR https://github.com/sigmacomputing/mono-node/pull/51494');
-    expect(joinWrapped(['PR https://github.com/org/repo/pull', '/12 merged'])).toBe('PR https://github.com/org/repo/pull/12 merged');
-    expect(joinWrapped(['see https://x.com/a', 'and then'])).toBe('see https://x.com/a and then');
-  });
-  test('the next paragraph or a bullet is not part of it', () => {
-    expect(lastStatus(['     STATUS: done — ok', '', '     Next steps']).line).toBe('STATUS: done — ok');
-    expect(lastStatus(['     STATUS: done — ok', '     - a bullet']).line).toBe('STATUS: done — ok');
   });
 });
 
@@ -356,14 +312,31 @@ describe('approval waits are capped', () => {
   });
 });
 
-import { withoutRetiredStatus } from '../../src/PaneState.js';
+describe('SessionIO.wait on a registered agent pane that has exited', () => {
+  beforeEach(() => { resetWaitMemory(); delete process.env.ITERM_SESSION_ID; });
+  const panes = (exited: boolean) => ({ exited: async () => exited });
 
-describe('withoutRetiredStatus', () => {
-  test('a STATUS line from the previous task is dropped and the worker reads as idle', () => {
-    const r = withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — plan is final']), false), 'STATUS: done — plan is final');
-    expect(r.status).toBeUndefined();
-    expect(r.state).toBe('idle');
-    expect(r.reason).toMatch(/previous task/);
-    expect(withoutRetiredStatus(readPane(claude(['⏺ STATUS: done — new']), false), 'STATUS: done — old').state).toBe('done');
+  test('is returned at once as exited, even though the screen still shows the agent', async () => {
+    const io = new SessionIO(paneRunner(() => claude(['⏺ working'], true)), Date.now, panes(true));
+    const started = Date.now();
+    const [r] = await io.wait({ sessionIds: ['A'], agentPanes: ['A'], pollMs: 10, timeoutMs: 5_000 });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(r).toMatchObject({ settled: true, state: 'exited' });
+    expect(r.reason).toMatch(/relaunch_agent/);
+  });
+
+  test('ends an "any" wait', async () => {
+    const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited: async (id: string) => id === 'DEAD' });
+    const results = await io.wait({ sessionIds: ['LIVE', 'DEAD'], agentPanes: ['LIVE', 'DEAD'], returnWhen: 'any', pollMs: 10, timeoutMs: 5_000 });
+    expect(results[1]).toMatchObject({ settled: true, state: 'exited' });
+    expect(results[0]).toMatchObject({ interrupted: true, state: 'working' });
+  });
+
+  test('panes that are not registered agents are never checked', async () => {
+    const exited = jest.fn(async () => true);
+    const io = new SessionIO(paneRunner(() => '$ ls\nfile'), Date.now, { exited });
+    const [r] = await io.wait({ sessionIds: ['SH'], settleMs: 20, pollMs: 10, timeoutMs: 2_000 });
+    expect(exited).not.toHaveBeenCalled();
+    expect(r.state).toBeUndefined();
   });
 });

@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import TaskStore, { a2aEnabled, summarize } from '../../src/TaskStore.js';
+import TaskStore, { summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
 import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText } from '../../src/A2ATypes.js';
 
@@ -43,14 +43,6 @@ describe('summarize', () => {
     expect(cut).toHaveLength(120);
     expect(cut.endsWith('…')).toBe(true);
     expect(summarize('abcdefghij', 5)).toBe('abcd…');
-  });
-});
-
-describe('a2aEnabled', () => {
-  test('only for ITERM_MCP_A2A=1', () => {
-    expect(a2aEnabled({ ITERM_MCP_A2A: '1' })).toBe(true);
-    expect(a2aEnabled({ ITERM_MCP_A2A: 'true' })).toBe(false);
-    expect(a2aEnabled({})).toBe(false);
   });
 });
 

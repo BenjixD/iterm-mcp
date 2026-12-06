@@ -12,8 +12,6 @@ const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 
 // The launcher otherwise follows whichever agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
-// Tests that need A2A turn it on themselves.
-delete process.env.ITERM_MCP_A2A;
 
 let home;
 let store;
@@ -263,22 +261,6 @@ describe('AgentLauncher', () => {
   test('relaunch_agent needs a working directory for a pane outside any project', async () => {
     const launcher = new AgentLauncher(store, jest.fn().mockResolvedValue(''), FAST, { agentRunning: async () => false });
     await expect(launcher.relaunch({ sessionId: 'LOOSE' })).rejects.toThrow(/pass workingDirectory/);
-  });
-
-  test('retask_agent: a new brief and phase for a live worker, with its old STATUS line retired', async () => {
-    store.create({ name: 'Team' });
-    store.addSession('team', { sessionId: 'P1', label: 'planner', kind: 'agent', role: 'Writes the plan', workingDirectory: home });
-    const screen = ['     The plan is in plans/x.md.', '     STATUS: done — plan is final', '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
-    const launcher = new AgentLauncher(store, jest.fn(async () => screen), FAST);
-    await expect(launcher.retask({ sessionId: 'P1' })).rejects.toThrow(/prompt or promptFile/);
-    const r = await launcher.retask({ sessionId: 'P1', prompt: 'You are {{label}}: now implement the plan.', role: 'Implements the plan' });
-    expect(r).toMatchObject({ label: 'planner', projectId: 'team', phase: 2, retiredStatus: 'STATUS: done — plan is final' });
-    expect(r.briefPath).toMatch(/briefs\/planner--p1--phase-2\.md$/);
-    expect(readFileSync(r.briefPath, 'utf8')).toBe('You are planner: now implement the plan.\n');
-    expect(r.message).toMatch(/New task \(phase 2\): read .*phase-2\.md.*last STATUS line no longer applies/);
-    expect(store.get('team').sessions[0]).toMatchObject({ phase: 2, role: 'Implements the plan', briefPath: r.briefPath, retiredStatus: 'STATUS: done — plan is final' });
-    const again = await launcher.retask({ sessionId: 'P1', prompt: 'Phase three.' });
-    expect(again.phase).toBe(3);
   });
 
   test('starts without a brief or project and with a custom command', async () => {

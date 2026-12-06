@@ -109,29 +109,6 @@ export interface RelaunchAgentResult extends LaunchAgentResult {
   removedAgentSessionId?: string;
 }
 
-export interface RetaskAgentOptions {
-  sessionId: string;
-  projectId?: string;
-  /** The new brief; may use the same {{placeholders}} as launch_agent. */
-  prompt?: string;
-  /** Or an existing file to use as the new brief, as is. */
-  promptFile?: string;
-  /** A new one-line role for the team file. */
-  role?: string;
-}
-
-export interface RetaskAgentResult {
-  sessionId: string;
-  label: string;
-  projectId: string;
-  phase: number;
-  briefPath: string;
-  /** The STATUS line from the previous task, which no longer counts. */
-  retiredStatus?: string;
-  /** What to type into the worker. */
-  message: string;
-}
-
 const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
 
 /**
@@ -168,7 +145,7 @@ function expandHome(path: string): string {
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
+const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
 
 /**
  * Is the pane at Claude Code's empty input box, ready to take a message? False
@@ -459,53 +436,6 @@ export default class AgentLauncher {
     });
     if (project && entry && entry.label !== result.label) dropMemberToken(project.id, entry.label, this.store.home);
     return { ...result, quitPrevious: Boolean(running ?? ui), ...(removedOldSession ? { removedAgentSessionId: oldAgentSessionId } : {}) };
-  }
-
-  /**
-   * Gives a running worker its next task (a new phase): writes the new brief,
-   * updates its role and phase in the project, and retires its current
-   * STATUS line so the old result isn't taken for the new task's. The caller
-   * types the returned message into the worker.
-   */
-  async retask(options: RetaskAgentOptions): Promise<RetaskAgentResult> {
-    if (!options.sessionId) throw new Error('sessionId is required');
-    const hasPrompt = Boolean(options.prompt?.trim());
-    if (hasPrompt === Boolean(options.promptFile)) throw new Error('Pass prompt or promptFile (one of them)');
-    const project = options.projectId
-      ? this.store.requireProject(options.projectId)
-      : this.store.list().find(p => p.sessions.some(s => s.sessionId === options.sessionId));
-    const entry = project?.sessions.find(s => s.sessionId === options.sessionId);
-    if (!project || !entry) throw new Error(`Session ${options.sessionId} is not registered in ${options.projectId ? `project ${options.projectId}` : 'a project'}.`);
-    const phase = (entry.phase ?? 1) + 1;
-    const role = options.role?.trim() || entry.role;
-
-    let briefPath: string;
-    if (options.promptFile) {
-      briefPath = resolve(expandHome(options.promptFile));
-      if (!existsSync(briefPath) || !statSync(briefPath).isFile()) throw new Error(`promptFile does not exist or is not a file: ${briefPath}`);
-    } else {
-      const rendered = renderBrief(options.prompt!, {
-        label: entry.label, role: role ?? '', sessionId: entry.sessionId, projectId: project.id, projectName: project.name,
-        workingDirectory: entry.workingDirectory ?? '', teamFile: this.store.teamFilePath(project.id),
-      }) ?? options.prompt!;
-      const dir = join(this.store.projectDir(project.id), 'briefs');
-      mkdirSync(dir, { recursive: true });
-      briefPath = join(dir, `${slugify(entry.label)}--${slugify(entry.sessionId).slice(0, 12)}--phase-${phase}.md`);
-      writeFileSync(briefPath, rendered.endsWith('\n') ? rendered : rendered + '\n');
-    }
-
-    // Whatever STATUS line shows now belongs to the previous task.
-    let retiredStatus: string | undefined;
-    try {
-      const screen = await this.io.readContents(options.sessionId);
-      retiredStatus = readPane(screen, false).status?.line;
-    } catch {
-      // The pane can't be read; keep the last retired line, if any.
-      retiredStatus = entry.retiredStatus;
-    }
-    this.store.addSession(project.id, { ...entry, briefPath, phase, ...(role ? { role } : {}), ...(retiredStatus ? { retiredStatus } : {}) });
-    const message = `New task (phase ${phase}): read ${briefPath} and follow it. It replaces your previous task, and your last STATUS line no longer applies; end this task with a new STATUS line.`;
-    return { sessionId: options.sessionId, label: entry.label, projectId: project.id, phase, briefPath, ...(retiredStatus ? { retiredStatus } : {}), message };
   }
 
   /**

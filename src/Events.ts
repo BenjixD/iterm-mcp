@@ -31,9 +31,8 @@ const workerPayloadSchema = {
     projectId: { type: 'string' },
     label: { type: 'string', description: 'The worker\'s label in the project.' },
     sessionId: { type: 'string', description: 'The worker\'s iTerm pane.' },
-    kind: { type: 'string', enum: ['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'stopped', 'stalled'] },
+    kind: { type: 'string', enum: ['approval', 'model-unavailable', 'exited', 'stopped', 'stalled'] },
     state: { type: 'string', description: 'The pane state when it was seen.' },
-    status: { type: 'string', description: 'The worker\'s STATUS line, if any.' },
     reason: { type: 'string', description: 'Why it needs attention, or the prompt it shows.' },
     confidence: { type: 'string', enum: ['confirmed'] },
   },
@@ -94,10 +93,8 @@ const taskInputSchema = {
 export type EventName = WorkerEventName | 'task.updated';
 
 export const EVENT_TYPES: Array<{ name: EventName; description: string; inputSchema: object; payloadSchema: object }> = [
-  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, wrote STATUS: needs-input or blocked, can\'t use its model, stopped for 10 minutes without a STATUS line, or went quiet on a task without updating it (stalled, with ITERM_MCP_A2A=1).', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'worker.done', description: 'A worker wrote STATUS: done.', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'worker.status', description: 'A worker wrote a new STATUS line (done, blocked or needs-input).', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled. Written by the task tools (ITERM_MCP_A2A=1).', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
+  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, can\'t use its model, its agent has exited (the pane shows a shell), it stopped for 10 minutes with a task still open, or it went quiet on a task without updating it (stalled).', inputSchema, payloadSchema: workerPayloadSchema },
+  { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled..', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
 ];
 
 export interface HubOptions {

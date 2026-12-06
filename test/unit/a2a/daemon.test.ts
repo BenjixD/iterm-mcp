@@ -8,7 +8,6 @@ import ProjectStore from '../../../src/ProjectStore.js';
 import { AlreadyRunningError, startDaemon } from '../../../src/a2a/daemon.js';
 import { daemonInfoPath, daemonRequest, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
 
-const ENV = { ITERM_MCP_A2A: '1', ITERM_MCP_A2A_HTTP: '1' };
 let home, daemons, gatewayState;
 
 const fakeGateway = () => ({
@@ -173,15 +172,9 @@ describe('daemonClient', () => {
     await start({ home: h });
   };
 
-  test('only works with ITERM_MCP_A2A and ITERM_MCP_A2A_HTTP', async () => {
-    await expect(ensureDaemon({ home, env: {} })).rejects.toThrow(/ITERM_MCP_A2A/);
-    await expect(ensureDaemon({ home, env: { ITERM_MCP_A2A: '1' } })).rejects.toThrow(/ITERM_MCP_A2A_HTTP/);
-    await expect(daemonRequest('/_admin/ping', {}, { home, env: {} })).rejects.toThrow(/ITERM_MCP_A2A/);
-  });
-
   test('starts the daemon when daemon.json is missing, and reuses it afterwards', async () => {
     const calls = [];
-    const options = { home, env: ENV, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
+    const options = { home, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
     const info = await ensureDaemon(options);
     expect(info.pid).toBe(process.pid);
     expect(calls).toHaveLength(1);
@@ -195,7 +188,7 @@ describe('daemonClient', () => {
     mkdirSync(join(home, 'a2a'), { recursive: true });
     writeFileSync(daemonInfoPath(home), JSON.stringify({ pid, port: 9, startedAt: 'x', adminToken: 'old' }));
     const calls = [];
-    const info = await ensureDaemon({ home, env: ENV, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
+    const info = await ensureDaemon({ home, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
     expect(calls).toHaveLength(1);
     expect(info.pid).toBe(process.pid);
     expect(info.adminToken).not.toBe('old');
@@ -205,25 +198,25 @@ describe('daemonClient', () => {
     mkdirSync(join(home, 'a2a'), { recursive: true });
     writeFileSync(daemonInfoPath(home), JSON.stringify({ pid: process.pid, port: 9, startedAt: 'x', adminToken: 'old' }));
     const calls = [];
-    const info = await ensureDaemon({ home, env: ENV, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
+    const info = await ensureDaemon({ home, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
     expect(calls).toHaveLength(1);
     expect(info.port).not.toBe(9);
   });
 
   test('concurrent callers start one daemon', async () => {
     const calls = [];
-    const options = { home, env: ENV, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
+    const options = { home, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
     const infos = await Promise.all([ensureDaemon(options), ensureDaemon(options), ensureDaemon(options)]);
     expect(calls).toHaveLength(1);
     expect(new Set(infos.map(i => i.port)).size).toBe(1);
   });
 
   test('gives up if the daemon never answers', async () => {
-    await expect(ensureDaemon({ home, env: ENV, startTimeoutMs: 200, spawnDaemon: () => {} })).rejects.toThrow(/did not start/);
+    await expect(ensureDaemon({ home, startTimeoutMs: 200, spawnDaemon: () => {} })).rejects.toThrow(/did not start/);
   });
 
   test('daemonRequest returns the JSON answer, and throws "<a2aError>: <message>" on failure', async () => {
-    const options = { home, env: ENV, spawnDaemon: (h) => void spawnInProcess([])(h) };
+    const options = { home, spawnDaemon: (h) => void spawnInProcess([])(h) };
     expect(await daemonRequest('/_admin/ping', {}, options)).toEqual({ ok: true, pid: process.pid });
     expect(await daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'c', message: 'hi' }, options)).toEqual({ taskId: 'R-1', remoteTaskId: 'x' });
     await expect(daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'bad', message: 'hi' }, options)).rejects.toThrow('TaskNotFoundError: no such remote');
