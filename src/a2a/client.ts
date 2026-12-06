@@ -45,6 +45,35 @@ export function errorNameFor(code: number): ClientErrorName | undefined {
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
+/** The most a remote agent may send in one JSON body, or in one SSE event or line, before we give up on it. */
+export const MAX_RESPONSE_BYTES = 10 * 1024 * 1024;
+
+const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Reads a JSON body, refusing one over `limit` bytes instead of holding it all in memory. */
+export async function readJson(res: Response, limit: number = MAX_RESPONSE_BYTES): Promise<unknown> {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > limit) {
+    await res.body?.cancel().catch(() => undefined);
+    throw new A2AClientError('InvalidResponseError', `the response is larger than ${limit} bytes.`);
+  }
+  if (!res.body) return JSON.parse(await res.text());
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.length;
+    if (size > limit) {
+      await reader.cancel().catch(() => undefined);
+      throw new A2AClientError('InvalidResponseError', `the response is larger than ${limit} bytes.`);
+    }
+    chunks.push(value);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString('utf8'));
+}
+
 /** The JSONRPC interface of a card, or an error that says what the card offers instead. */
 export function jsonRpcInterface(card: AgentCard): AgentInterface {
   const offered = Array.isArray(card.supportedInterfaces) ? card.supportedInterfaces : [];
@@ -99,8 +128,9 @@ export async function fetchAgentCard(cardUrl: string, options: FetchOptions = {}
   if (!res.ok) throw new A2AClientError('AgentCardError', `GET ${url.origin}${url.pathname} answered HTTP ${res.status}.`, { status: res.status });
   let body: unknown;
   try {
-    body = await res.json();
-  } catch {
+    body = await readJson(res);
+  } catch (error) {
+    if (error instanceof A2AClientError) throw new A2AClientError('AgentCardError', error.message.replace(/^InvalidResponseError: /, ''));
     throw new A2AClientError('AgentCardError', 'the card is not valid JSON.');
   }
   return validateCard(body);
@@ -183,6 +213,12 @@ export class A2AClient {
     this.iface = jsonRpcInterface(options.card);
     this.url = options.cardUrl ? new URL(this.iface.url, options.cardUrl).toString() : this.iface.url;
     this.credential = options.credential;
+    if (this.credential) {
+      const target = new URL(this.url);
+      if (target.protocol !== 'https:' && !LOOPBACK_HOSTS.has(target.hostname)) {
+        throw new A2AClientError('AuthenticationError', `refusing to send a credential over plain ${target.protocol.replace(':', '')} to ${target.host}; the agent's interface URL must be https (or on this machine).`);
+      }
+    }
     this.fetchFn = options.fetch ?? fetch;
     this.timeoutMs = options.timeoutMs ?? 30_000;
   }
@@ -207,11 +243,15 @@ export class A2AClient {
   }
 
   private async httpError(res: Response): Promise<A2AClientError> {
+    if (res.status >= 300 && res.status < 400) {
+      await res.body?.cancel().catch(() => undefined);
+      return new A2AClientError('HttpError', `the agent redirected us (HTTP ${res.status}); redirects are not followed when a credential is sent.`, { status: res.status });
+    }
     let parsed: unknown;
     try {
-      parsed = await res.json();
+      parsed = await readJson(res);
     } catch {
-      // not JSON: fall through to the HTTP status
+      // not JSON, or too large: fall through to the HTTP status
     }
     if (isObject(parsed) && isObject(parsed.error)) return rpcError(parsed.error as unknown as RpcError, res.status);
     if (res.status === 401 || res.status === 403) {
@@ -222,12 +262,13 @@ export class A2AClient {
 
   private async call(method: string, params: Record<string, unknown>): Promise<unknown> {
     const { url, headers } = this.target();
-    const res = await request(this.fetchFn, url, { method: 'POST', headers: { ...headers, Accept: 'application/json' }, body: this.body(method, params) }, this.timeoutMs);
+    const res = await request(this.fetchFn, url, { method: 'POST', redirect: 'manual', headers: { ...headers, Accept: 'application/json' }, body: this.body(method, params) }, this.timeoutMs);
     if (!res.ok) throw await this.httpError(res);
     let payload: unknown;
     try {
-      payload = await res.json();
-    } catch {
+      payload = await readJson(res);
+    } catch (error) {
+      if (error instanceof A2AClientError) throw error;
       throw new A2AClientError('InvalidResponseError', `${method} did not return JSON.`);
     }
     if (!isObject(payload)) throw new A2AClientError('InvalidResponseError', `${method} returned a ${typeof payload}.`);
@@ -261,14 +302,14 @@ export class A2AClient {
    */
   async *subscribeToTask(id: string, signal?: AbortSignal): AsyncGenerator<StreamResponse> {
     const { url, headers } = this.target();
-    const res = await request(this.fetchFn, url, { method: 'POST', headers: { ...headers, Accept: 'text/event-stream' }, body: this.body('SubscribeToTask', { id }), signal }, undefined);
+    const res = await request(this.fetchFn, url, { method: 'POST', redirect: 'manual', headers: { ...headers, Accept: 'text/event-stream' }, body: this.body('SubscribeToTask', { id }), signal }, undefined);
     if (!res.ok) throw await this.httpError(res);
     const type = res.headers.get('content-type') ?? '';
     if (!type.includes('text/event-stream')) {
       // An agent may answer a failed subscription with a plain JSON-RPC error.
       let payload: unknown;
       try {
-        payload = await res.json();
+        payload = await readJson(res);
       } catch {
         throw new A2AClientError('InvalidResponseError', `SubscribeToTask answered ${type || 'without a content type'}, not an event stream.`);
       }
@@ -297,11 +338,13 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
   const decoder = new TextDecoder();
   let buffer = '';
   let data: string[] = [];
+  let dataSize = 0;
   const line = (text: string): string | undefined => {
     if (text === '') {
       if (data.length === 0) return undefined;
       const joined = data.join('\n');
       data = [];
+      dataSize = 0;
       return joined;
     }
     if (text.startsWith(':')) return undefined;
@@ -309,7 +352,11 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
     const field = colon === -1 ? text : text.slice(0, colon);
     let value = colon === -1 ? '' : text.slice(colon + 1);
     if (value.startsWith(' ')) value = value.slice(1);
-    if (field === 'data') data.push(value);
+    if (field === 'data') {
+      dataSize += value.length;
+      if (dataSize > MAX_RESPONSE_BYTES) throw new A2AClientError('InvalidResponseError', 'an event in the stream is too large.');
+      data.push(value);
+    }
     return undefined;
   };
   try {
@@ -317,6 +364,7 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
       const { done, value } = await reader.read();
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
+      if (buffer.length > MAX_RESPONSE_BYTES) throw new A2AClientError('InvalidResponseError', 'a line in the event stream is too long.');
       let m: RegExpExecArray | null;
       while ((m = /\r\n|\n|\r/.exec(buffer))) {
         if (m[0] === '\r' && m.index + 1 === buffer.length) break; // might be the start of \r\n
