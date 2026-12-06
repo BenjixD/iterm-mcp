@@ -297,7 +297,7 @@ describe('events/stream', () => {
 
   test('task.updated has a payload schema for TaskEventData and takes projectId and labels', () => {
     const t = eventTypeList().find(e => e.name === 'task.updated');
-    expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels']);
+    expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels', 'states', 'withMessage']);
     expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled']);
     expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
     expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
@@ -327,6 +327,37 @@ describe('events/stream', () => {
     await until(() => r.got.length >= 2);
     await r.stop();
     expect(r.got[1].params).toMatchObject({ name: 'task.updated', eventId: 'team:5', data: { taskId: 'T-4' } });
+  });
+
+  test('task.updated can be narrowed to states and to changes with a message; stalled always passes', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    const change = (taskId, state, extra = {}) => ({ projectId: 'team', taskId, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00.000Z' }, from: 'orchestrator', to: 'api', by: 'api', ...extra });
+    const feed = () => {
+      log.append('team', 'task.updated', change('T-1', 'TASK_STATE_WORKING'));
+      log.append('team', 'task.updated', change('T-2', 'TASK_STATE_WORKING', { summary: 'opened PR' }));
+      log.append('team', 'task.updated', change('T-3', 'TASK_STATE_COMPLETED', { summary: 'done' }));
+      log.append('team', 'task.updated', change('T-4', 'TASK_STATE_INPUT_REQUIRED'));
+      log.append('team', 'task.updated', change('T-5', 'TASK_STATE_WORKING', { stalled: true }));
+      log.append('team', 'task.updated', change('T-6', 'TASK_STATE_COMPLETED', { summary: 'last' }));
+    };
+    const taskIds = async (args, expected) => {
+      const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', ...args }, cursor: null });
+      await until(() => s.got.length >= 1);
+      feed();
+      await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= expected);
+      await new Promise(r => setTimeout(r, 60));
+      await s.stop();
+      return s.got.filter(n => n.method === 'notifications/events/event').map(n => n.params.data.taskId);
+    };
+    expect(await taskIds({}, 6)).toEqual(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6']);
+    expect(await taskIds({ states: ['input-required', 'completed'] }, 4)).toEqual(['T-3', 'T-4', 'T-5', 'T-6']);
+    expect(await taskIds({ withMessage: true }, 4)).toEqual(['T-2', 'T-3', 'T-5', 'T-6']);
+    expect(await taskIds({ states: ['TASK_STATE_COMPLETED'], withMessage: true }, 3)).toEqual(['T-3', 'T-5', 'T-6']);
+  });
+
+  test('an unknown state in states is rejected', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    await expect(serveStream(hub, { name: 'task.updated', arguments: { projectId: 'team', states: ['done'] }, cursor: null }, { id: 7, signal: new AbortController().signal, notify: async () => {} })).rejects.toThrow();
   });
 
   test('confirms, delivers matching events with a cursor each, and resumes from that cursor', async () => {
