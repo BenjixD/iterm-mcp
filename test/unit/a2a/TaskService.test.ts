@@ -102,13 +102,13 @@ describe('task_send', () => {
     const [r] = await call('task_send', { to: 'api', message: 'Add retry to the billing client\nwith backoff' });
     expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: true });
     expect(store.get('team', 'T-1').status.state).toBe('TASK_STATE_SUBMITTED');
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get "T-1" for the full task)' }]);
+    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get T-1)' }]);
     expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBe(API);
   });
 
   test('cuts the summary to 120 characters', async () => {
     await call('task_send', { to: 'api', message: 'x'.repeat(300) });
-    expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get "T-1" for the full task)`);
+    expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get T-1)`);
     expect(sent[0].text.length).toBeLessThan(220);
   });
 
@@ -120,7 +120,7 @@ describe('task_send', () => {
       { taskId: 'T-2', to: 'web', nudged: true },
     ]);
     expect(sent.map(m => m.sessionId)).toEqual([WEB]);
-    expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get "T-2" for the full task)');
+    expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get T-2)');
     expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBeUndefined();
   });
 
@@ -300,7 +300,10 @@ describe('task_update', () => {
       ['stats', [{ data: { passed: 14 } }]],
     ]);
     expect(artifacts[1].description).toBe('CI');
-    expect((await call('task_get', { taskId: 'T-1' })).artifacts[0]).toMatchObject({ name: 'branch', parts: [{ text: 'feat/retry' }] });
+    const view = (await call('task_get', { taskId: 'T-1' })).artifacts;
+    expect(view[0]).toEqual({ name: 'branch', text: 'feat/retry' });
+    expect(view[1]).toEqual({ name: 'report', description: 'CI', parts: [{ url: 'https://ci.example/1' }] });
+    expect(view[2]).toEqual({ name: 'stats', parts: [{ data: { passed: 14 } }] });
   });
 
   test('artifacts need a name and exactly one of text, url, data', () => {
@@ -327,7 +330,7 @@ describe('task_reply', () => {
   test('adds the message, puts an input-required task back to working and nudges the assignee', async () => {
     const r = await call('task_reply', { taskId: 'T-1', message: '60s\nplease' });
     expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: true });
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get "T-1" for the full text)' }]);
+    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get T-1)' }]);
     expect(store.get('team', 'T-1').history.at(-1).parts[0].text).toBe('60s\nplease');
   });
 
@@ -743,7 +746,7 @@ describe('task_list', () => {
     expect('artifacts' in without.tasks[0]).toBe(false);
     expect(await call('task_list', { to: 'api', includeArtifacts: false })).toEqual(without);
     const withIt = await call('task_list', { to: 'api', includeArtifacts: true });
-    expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', parts: [{ text: 'feat/x' }] }]);
+    expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', text: 'feat/x' }]);
     const noArtifacts = await call('task_list', { to: 'web', includeArtifacts: true });
     expect(noArtifacts.tasks.every(t => Array.isArray(t.artifacts))).toBe(true);
   });

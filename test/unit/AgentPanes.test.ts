@@ -28,6 +28,39 @@ describe('AgentPanes.exited', () => {
   });
 });
 
+describe('AgentPanes.exitedMany', () => {
+  const FS = '\u001f';
+  const RS = '\u001e';
+  const ttys = (map: Record<string, string>) => jest.fn(async () => Object.entries(map).map(([id, tty]) => `${id}${FS}ok${FS}${tty}${RS}`).join('') + `${FS}lookup${FS}${RS}\n`);
+  const manyTracker = (exited: string[]) => ({ shellsInForeground: jest.fn(async (paths: string[]) => new Map(paths.map(p => [p, exited.includes(p)]))) });
+
+  test('reads the unknown ttys with one script and the process lists with one ps, and remembers the ttys', async () => {
+    const run = ttys({ A: '/dev/ttys001', B: '/dev/ttys002', C: '/dev/ttys003' });
+    const t = manyTracker(['/dev/ttys002']);
+    const panes = new AgentPanes(run, t);
+    expect([...await panes.exitedMany(['A', 'B', 'C'])]).toEqual(['B']);
+    expect([...await panes.exitedMany(['A', 'B', 'C'])]).toEqual(['B']);
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0]).toContain('set paneText to tty');
+    expect(t.shellsInForeground).toHaveBeenCalledTimes(2);
+  });
+
+  test('only asks for the ttys it does not know, and a pane it cannot find is not exited', async () => {
+    const run = ttys({ A: '/dev/ttys001' });
+    const panes = new AgentPanes(run, manyTracker(['/dev/ttys001']));
+    expect([...await panes.exitedMany(['A', 'GONE'])]).toEqual(['A']);
+    await panes.exitedMany(['A', 'GONE']);
+    expect(run).toHaveBeenCalledTimes(2);
+    expect(run.mock.calls[1][0]).toContain('{"GONE"}');
+  });
+
+  test('empty when iTerm or ps fails', async () => {
+    expect((await new AgentPanes(async () => { throw new Error('boom'); }, manyTracker([])).exitedMany(['A'])).size).toBe(0);
+    const failing = { shellsInForeground: async () => { throw new Error('ps'); } };
+    expect((await new AgentPanes(ttys({ A: '/dev/ttys001' }), failing).exitedMany(['A'])).size).toBe(0);
+  });
+});
+
 test('the refusal names relaunch_agent', () => {
   expect(exitedError('p1')).toMatch(/"p1" has exited.*relaunch_agent/);
   expect(exitedError()).toMatch(/The agent in this pane has exited/);

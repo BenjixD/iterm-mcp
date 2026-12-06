@@ -69,8 +69,12 @@ interface MonitorFile {
 export interface MonitorDeps {
   store: ProjectStore;
   log: EventLog;
-  /** Ids of the panes that are open. */
-  livePanes: () => Promise<Set<string>>;
+  /**
+   * Ids of the panes that are open. Optional: without it, a pane that
+   * readScreens reports as not found is not open, which saves listing every
+   * session on every poll.
+   */
+  livePanes?: () => Promise<Set<string>>;
   /**
    * Reads the last `tailLines` lines of each pane, ideally with one
    * AppleScript (readPanes). A pane that can't be read gets an error entry and
@@ -84,6 +88,8 @@ export interface MonitorDeps {
   send?: (sessionId: string, text: string) => Promise<boolean>;
   /** Has the agent in this pane quit (a shell runs in it)? Default: never. */
   agentExited?: (sessionId: string) => Promise<boolean>;
+  /** agentExited for many panes at once (one process listing instead of one each); the ones that quit. Preferred over agentExited. */
+  agentsExited?: (sessionIds: string[]) => Promise<Set<string>>;
 }
 
 export interface MonitorOptions {
@@ -156,15 +162,39 @@ export default class WorkerMonitor {
   async poll(projectIds?: string[]): Promise<number> {
     const projects = this.deps.store.list().filter(p => (!projectIds || projectIds.includes(p.id)) && p.sessions.some(s => s.kind === 'agent'));
     if (projects.length === 0) return 0;
-    const live = await this.deps.livePanes();
+    const live = await this.deps.livePanes?.();
+    // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
+    const agentsOf = new Map(projects.map(p => [p.id, p.sessions.filter(s => s.kind === 'agent' && (!live || live.has(s.sessionId)))]));
+    const ids = [...new Set([...agentsOf.values()].flatMap(agents => agents.map(a => a.sessionId)))];
+    if (ids.length === 0) return 0;
+    // One read for every project. Panes that are gone come back as errors and are skipped.
+    let reads: Map<string, PaneRead>;
+    try {
+      reads = await this.deps.readScreens(ids, MONITOR_TAIL_LINES);
+    } catch {
+      return 0;
+    }
+    const readable = ids.filter(id => {
+      const read = reads.get(id);
+      return read && !('error' in read);
+    });
+    const exited = await this.exitedAmong(readable);
     let written = 0;
-    for (const project of projects) written += await this.pollProject(project, live);
+    for (const project of projects) written += await this.pollProject(project, agentsOf.get(project.id) ?? [], reads, exited);
     return written;
   }
 
-  private async pollProject(project: Project, live: Set<string>): Promise<number> {
-    // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
-    const agents = project.sessions.filter(s => s.kind === 'agent' && live.has(s.sessionId));
+  /** The panes among `ids` whose agent has quit. */
+  private async exitedAmong(ids: string[]): Promise<Set<string>> {
+    const { agentsExited, agentExited } = this.deps;
+    if (ids.length === 0) return new Set();
+    if (agentsExited) return agentsExited(ids).catch(() => new Set<string>());
+    if (!agentExited) return new Set();
+    const exited = await Promise.all(ids.map(async id => ((await agentExited(id).catch(() => false)) === true ? id : undefined)));
+    return new Set(exited.filter((id): id is string => id !== undefined));
+  }
+
+  private async pollProject(project: Project, agents: Project['sessions'], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
     if (agents.length === 0) return 0;
     const memory = this.load(project.id);
     let written = 0;
@@ -181,20 +211,12 @@ export default class WorkerMonitor {
       }
       return openTasks.get(label) ?? [];
     };
-    // One read for the whole project; the agents are then handled in session order.
-    let reads: Map<string, PaneRead>;
-    try {
-      reads = await this.deps.readScreens(agents.map(a => a.sessionId), MONITOR_TAIL_LINES);
-    } catch {
-      return 0;
-    }
     for (const agent of agents) {
       const read = reads.get(agent.sessionId);
       if (!read || 'error' in read) continue;
       const screen = read.contents;
       const approval = detectApprovalPrompt(screen);
-      const exited = (await this.deps.agentExited?.(agent.sessionId).catch(() => false)) === true;
-      const reading = readPane(screen, approval !== null, exited);
+      const reading = readPane(screen, approval !== null, exitedPanes.has(agent.sessionId));
       if (!reading.state) continue;
       const key = `${reading.state}\u0000${approval?.split('\n')[0] ?? ''}`;
       const confirmed = this.lastKey.get(agent.sessionId) === key;

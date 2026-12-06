@@ -1,21 +1,25 @@
 {
   "name": "iterm-mcp",
   "version": "1.2.6",
-  "description": "A Model Context Protocol server that provides access to the currently active tab of iTerm",
-  "homepage": "https://github.com/ferrislucas/iterm-mcp#readme",
+  "description": "MCP server for iTerm: run commands in panes, and run teams of parallel agent workers (Claude Code, opencode) that coordinate through A2A tasks",
+  "homepage": "https://github.com/BenjixD/iterm-mcp#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ferrislucas/iterm-mcp.git"
+    "url": "git+https://github.com/BenjixD/iterm-mcp.git"
   },
   "author": "Ferris Lucas",
   "bugs": {
-    "url": "https://github.com/ferrislucas/iterm-mcp/issues"
+    "url": "https://github.com/BenjixD/iterm-mcp/issues"
   },
+  "packageManager": "yarn@4.9.1",
   "type": "module",
   "license": "MIT",
   "bin": {
     "iterm-mcp": "./build/index.js",
     "iterm-mcp-a2a": "./build/a2a/daemon.js"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "files": [
     "build"
@@ -23,13 +27,14 @@
   "scripts": {
     "build": "tsc && node -e \"['build/index.js','build/a2a/daemon.js'].forEach(f=>require('fs').chmodSync(f, '755'))\"",
     "prepublishOnly": "yarn run build",
+    "typecheck": "tsc -p test/tsconfig.json",
     "watch": "tsc --watch",
     "inspector": "npx @modelcontextprotocol/inspector build/index.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs",
-    "e2e": "ts-node --esm test/e2e/CommandExecutor.test.ts",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --watch",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --coverage",
-    "install-skills": "bash scripts/install-skills.sh"
+    "install-skills": "bash scripts/install-skills.sh",
+    "measure": "node scripts/measure-tokens.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
@@ -41,7 +46,6 @@
     "jest": "^29.7.0",
     "jest-environment-node": "^29.7.0",
     "ts-jest": "^29.3.2",
-    "ts-node": "^10.9.2",
     "typescript": "^5.3.3"
   }
 }
