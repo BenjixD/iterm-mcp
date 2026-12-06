@@ -15,6 +15,9 @@ module.exports = {
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
   testMatch: ['**/test/unit/**/*.test.ts'],
+  // Eval checkouts live under evals/workspace; their copies of the tests aren't ours.
+  testPathIgnorePatterns: ['/node_modules/', '/evals/workspace/'],
+  modulePathIgnorePatterns: ['<rootDir>/evals/workspace/'],
   // Coverage collection
   collectCoverage: false,
   coverageDirectory: 'coverage',

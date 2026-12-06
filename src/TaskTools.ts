@@ -3,7 +3,7 @@ import ProjectStore, { Project } from './ProjectStore.js';
 import { ownSessionId } from './ItermScript.js';
 import { markMessage, senderMarkFor } from './Sender.js';
 import SessionIO, { OutgoingMessage, SendResult } from './SessionIO.js';
-import TaskStore, { ArtifactInput, TaskEventData, a2aEnabled, summarize } from './TaskStore.js';
+import TaskStore, { ArtifactInput, MessageContent, TaskEventData, a2aEnabled, summarize } from './TaskStore.js';
 import { a2aHttpEnabled } from './a2a/contracts.js';
 import type { RemoteCancelInput, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './a2a/contracts.js';
 import {
@@ -118,6 +118,14 @@ function str(value: unknown, name: string, { required = false }: { required?: bo
   }
   if (typeof value !== 'string') throw new Error(`${name} must be a string`);
   return value;
+}
+
+/** A whole number, 0 or more, or undefined if not given. */
+function optionalCount(value: unknown, name: string): number | undefined {
+  if (value === undefined || value === null) return undefined;
+  const n = Number(value);
+  if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, 0 or more`);
+  return n;
 }
 
 function partValue(part: Part): string {
@@ -355,18 +363,19 @@ export default class TaskTools {
     }
   }
 
-  private async replyToRemote(caller: Caller, task: Task, message: string) {
-    const input: RemoteReplyInput = { projectId: caller.project.id, from: caller.label, taskId: task.id, message };
+  /** A reply on a mirrored R-<n> task goes to the remote agent through the daemon, which writes the store. Remote members have no pane, so nobody is nudged. */
+  private async replyToRemote(caller: Caller, task: Task, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
+    const text = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message });
+    const input: RemoteReplyInput = { projectId: caller.project.id, from: caller.label, taskId: task.id, message: text };
     await this.remote('/_admin/remote/reply', input);
-    const current = this.store.get(caller.project.id, task.id) ?? task;
-    return { taskId: task.id, state: toShortState(current.status.state), nudged: false };
+    return { task: this.store.get(caller.project.id, task.id) ?? task, nudge: { nudged: false } };
   }
 
-  private async cancelOnRemote(caller: Caller, task: Task, reason: string | undefined) {
+  /** A cancel of a mirrored R-<n> task goes out as CancelTask through the daemon, which writes the store. */
+  private async cancelOnRemote(caller: Caller, task: Task, reason: string | undefined): Promise<{ task: Task; nudge: NudgeResult }> {
     const input: RemoteCancelInput = { projectId: caller.project.id, from: caller.label, taskId: task.id, ...(reason ? { reason } : {}) };
     await this.remote('/_admin/remote/cancel', input);
-    const current = this.store.get(caller.project.id, task.id) ?? task;
-    return { taskId: task.id, state: toShortState(current.status.state), nudged: false };
+    return { task: this.store.get(caller.project.id, task.id) ?? task, nudge: { nudged: false } };
   }
 
   private async taskSend(args: Args) {
@@ -382,22 +391,38 @@ export default class TaskTools {
       const problem = this.recipientProblem(caller, to);
       if (problem) return { to, nudged: false, error: problem };
       if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
-      const toSessionId = this.paneOf(project, to);
-      let task: Task;
-      try {
-        task = this.store.create(project.id, {
-          from: caller.label,
-          to,
-          ...(toSessionId ? { toSessionId } : {}),
-          message,
-          ...(contextId ? { contextId } : {}),
-        });
-      } catch (error) {
-        return { to, nudged: false, error: (error as Error).message };
-      }
-      const n = await this.nudge(caller, to, `${task.id}: ${summarize(message)} (task_get "${task.id}" for the full task)`);
-      return { taskId: task.id, to, ...n };
+      const { task, nudged, error, warning } = await this.sendOne(caller, to, message, contextId);
+      if (!task) return { to, nudged: false, error };
+      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}) };
     }));
+  }
+
+  /**
+   * Creates one task from `caller` to member `to` and nudges its pane. The
+   * core of task_send, also used by the A2A server for a remote caller. No
+   * `task` in the result means it was not created, and `error` says why.
+   */
+  async sendOne(caller: Caller, to: string, message: MessageContent, contextId?: string): Promise<{ task?: Task; nudged: boolean; error?: string; warning?: string }> {
+    const { project } = caller;
+    const problem = this.recipientProblem(caller, to);
+    if (problem) return { nudged: false, error: problem };
+    const toSessionId = this.paneOf(project, to);
+    const context = contextId ?? project.contextId;
+    let task: Task;
+    try {
+      task = this.store.create(project.id, {
+        from: caller.label,
+        to,
+        ...(toSessionId ? { toSessionId } : {}),
+        message,
+        ...(context ? { contextId: context } : {}),
+      });
+    } catch (error) {
+      return { nudged: false, error: (error as Error).message };
+    }
+    const brief = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
+    const n = await this.nudge(caller, to, `${task.id}: ${summarize(brief)} (task_get "${task.id}" for the full task)`);
+    return { task, ...n };
   }
 
   private recipientProblem(caller: Caller, to: string): string | undefined {
@@ -414,19 +439,38 @@ export default class TaskTools {
   private taskGet(args: Args) {
     const caller = this.caller(str(args.projectId, 'projectId'));
     const taskId = str(args.taskId, 'taskId', { required: true })!;
+    const task = this.readTask(caller, taskId);
+    return taskView(task, optionalCount(args.historyLength, 'historyLength'));
+  }
+
+  /** The task, if it exists and `caller` may read it: the sender, the assignee or the orchestrator. */
+  readTask(caller: Caller, taskId: string): Task {
     const task = this.loadTask(caller, taskId);
     if (!this.canSee(caller, task)) throw new Error(`Not allowed: ${taskId} is between ${itermMeta(task).from} and ${itermMeta(task).to}; only they and the orchestrator may read it.`);
-    let historyLength: number | undefined;
-    if (args.historyLength !== undefined && args.historyLength !== null) {
-      historyLength = Number(args.historyLength);
-      if (!Number.isInteger(historyLength) || historyLength < 0) throw new Error('historyLength must be a whole number, 0 or more');
-    }
-    return taskView(task, historyLength);
+    return task;
   }
 
   /** A2A ListTasks: the tasks the caller may see, newest update first, one page at a time. */
   private taskList(args: Args) {
     const caller = this.caller(str(args.projectId, 'projectId'));
+    const { tasks, nextPageToken, pageSize, totalSize, historyLength, includeArtifacts } = this.listFor(caller, args);
+    return {
+      tasks: tasks.map(t => {
+        const { artifacts, ...view } = taskView(t, historyLength);
+        return includeArtifacts ? { ...view, artifacts } : view;
+      }),
+      nextPageToken,
+      pageSize,
+      totalSize,
+    };
+  }
+
+  /**
+   * One page of the tasks `caller` may see, with the filters of task_list
+   * (`state` as a short name). The core of task_list, also used by the A2A
+   * server; `historyLength` and `includeArtifacts` are for the caller to apply.
+   */
+  listFor(caller: Caller, args: Args): { tasks: Task[]; nextPageToken: string; pageSize: number; totalSize: number; historyLength?: number; includeArtifacts: boolean } {
     const contextId = str(args.contextId, 'contextId');
     const from = str(args.from, 'from');
     const to = str(args.to, 'to');
@@ -440,11 +484,7 @@ export default class TaskTools {
       pageSize = Number(args.pageSize);
       if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_PAGE_SIZE) throw new Error(`pageSize must be a whole number from 1 to ${MAX_PAGE_SIZE}`);
     }
-    let historyLength: number | undefined;
-    if (args.historyLength !== undefined && args.historyLength !== null) {
-      historyLength = Number(args.historyLength);
-      if (!Number.isInteger(historyLength) || historyLength < 0) throw new Error('historyLength must be a whole number, 0 or more');
-    }
+    const historyLength = optionalCount(args.historyLength, 'historyLength');
     if (args.includeArtifacts !== undefined && args.includeArtifacts !== null && typeof args.includeArtifacts !== 'boolean') throw new Error('includeArtifacts must be true or false');
     const includeArtifacts = args.includeArtifacts === true;
     const pageToken = str(args.pageToken, 'pageToken');
@@ -466,13 +506,12 @@ export default class TaskTools {
     const page = matching.slice(start, start + pageSize);
     const end = start + page.length;
     return {
-      tasks: page.map(t => {
-        const { artifacts, ...view } = taskView(t, historyLength);
-        return includeArtifacts ? { ...view, artifacts } : view;
-      }),
+      tasks: page,
       nextPageToken: end < matching.length ? encodePageToken(end, page[page.length - 1].id) : '',
       pageSize,
       totalSize: matching.length,
+      ...(historyLength !== undefined ? { historyLength } : {}),
+      includeArtifacts,
     };
   }
 
@@ -517,6 +556,12 @@ export default class TaskTools {
     const caller = this.caller(str(args.projectId, 'projectId'));
     const taskId = str(args.taskId, 'taskId', { required: true })!;
     const message = str(args.message, 'message', { required: true })!;
+    const { task, nudge } = await this.replyTo(caller, taskId, message);
+    return { taskId, state: toShortState(task.status.state), ...nudge };
+  }
+
+  /** Adds `message` to a task as its sender or the orchestrator and nudges the assignee. The core of task_reply, also used by the A2A server. */
+  async replyTo(caller: Caller, taskId: string, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
@@ -529,14 +574,20 @@ export default class TaskTools {
       message,
       ...(needsClient(task.status.state) ? { state: toTaskState('working') } : {}),
     });
-    const n = await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(message)} (task_get "${taskId}" for the full text)`);
-    return { taskId, state: toShortState(updated.status.state), ...n };
+    const text = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
+    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(text)} (task_get "${taskId}" for the full text)`) };
   }
 
   private async taskCancel(args: Args) {
     const caller = this.caller(str(args.projectId, 'projectId'));
     const taskId = str(args.taskId, 'taskId', { required: true })!;
     const reason = str(args.reason, 'reason');
+    const { task, nudge } = await this.cancelAs(caller, taskId, reason);
+    return { taskId, state: toShortState(task.status.state), ...nudge };
+  }
+
+  /** Cancels an open task as its sender or the orchestrator and tells the assignee to stop. The core of task_cancel, also used by the A2A server. */
+  async cancelAs(caller: Caller, taskId: string, reason?: string): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
@@ -548,8 +599,7 @@ export default class TaskTools {
       state: toTaskState('canceled'),
       ...(reason ? { message: reason } : {}),
     });
-    const n = await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`);
-    return { taskId, state: toShortState(updated.status.state), ...n };
+    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`) };
   }
 
   private async taskWait(args: Args) {
