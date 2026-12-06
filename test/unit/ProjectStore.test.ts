@@ -2,11 +2,17 @@ import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globa
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
+import ProjectStore, { slugify, renderTeamFile, type Project } from '../../src/ProjectStore.js';
 import { SERVER_INSTRUCTIONS } from '../../src/instructions.js';
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
 import { TokenStore } from '../../src/a2a/tokens.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
+import type { RunAppleScript } from '../../src/ItermScript.js';
+
+/** A launchMany outcome that must have succeeded, or must have failed. */
+type Outcome = Awaited<ReturnType<AgentLauncher['launchMany']>>[number];
+const okOf = (o: Outcome) => { if (!o.ok) throw new Error(`launch failed: ${o.error}`); return o.result; };
+const errOf = (o: Outcome) => { if (o.ok) throw new Error('expected the launch to fail'); return o.error; };
 
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 // The AppleScript that reads a pane's contents (the launcher polls it after starting Claude).
@@ -15,8 +21,8 @@ const READ_SCRIPT = /return (my tailText\()?contents/;
 // The launcher otherwise follows whichever agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 
-let home;
-let store;
+let home: string;
+let store: ProjectStore;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-test-'));
@@ -46,7 +52,7 @@ describe('ProjectStore', () => {
     store.addSession(p.id, { sessionId: 'S1', label: 'api', kind: 'agent', workingDirectory: '/r/api' });
     const updated = store.addSession(p.id, { sessionId: 'S1', label: 'api-v2', notes: 'owns auth' });
     expect(updated).toMatchObject({ sessionId: 'S1', label: 'api-v2', kind: 'agent', workingDirectory: '/r/api', notes: 'owns auth' });
-    expect(store.get(p.id).sessions).toHaveLength(1);
+    expect(store.get(p.id)!.sessions).toHaveLength(1);
 
     expect(store.removeSession(p.id, 'S1')).toBe(true);
     expect(store.removeSession(p.id, 'S1')).toBe(false);
@@ -57,8 +63,8 @@ describe('ProjectStore', () => {
     const b = store.create({ name: 'B' });
     store.addSession(a.id, { sessionId: 'S1', label: 'x' });
     store.addSession(b.id, { sessionId: 'S1', label: 'x' });
-    expect(store.get(a.id).sessions).toHaveLength(0);
-    expect(store.get(b.id).sessions).toHaveLength(1);
+    expect(store.get(a.id)!.sessions).toHaveLength(0);
+    expect(store.get(b.id)!.sessions).toHaveLength(1);
   });
 
   test('deletes projects', () => {
@@ -91,7 +97,7 @@ describe('ProjectStore', () => {
       expect(existsSync(dir)).toBe(false);
       expect(archivedTo).toMatch(/archive[\\/]team-\d{4}-\d{2}-\d{2}T[\d-]+Z$/);
       expect(readdirSync(join(home, 'archive'))).toHaveLength(1);
-      for (const f of ['TEAM.md', 'events.jsonl', join('tasks', 'T-1.json'), join('a2a', 'tokens.json')]) expect(existsSync(join(archivedTo, f))).toBe(true);
+      for (const f of ['TEAM.md', 'events.jsonl', join('tasks', 'T-1.json'), join('a2a', 'tokens.json')]) expect(existsSync(join(archivedTo!, f))).toBe(true);
     });
 
     test('deleting twice in a row archives to two folders', () => {
@@ -123,7 +129,7 @@ describe('AgentLauncher', () => {
   });
 
   test('writes the brief, types the command, names the pane and registers the session', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const project = store.create({ name: 'Big Thing' });
     const launcher = new AgentLauncher(store, runner, FAST);
 
@@ -138,7 +144,7 @@ describe('AgentLauncher', () => {
     });
 
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
-    expect(readFileSync(result.briefPath, 'utf8')).toBe(prompt + '\n');
+    expect(readFileSync(result.briefPath!, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
       `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
@@ -150,24 +156,24 @@ describe('AgentLauncher', () => {
     // The brief is not on the command line; it is typed once the agent is ready.
     expect(script).not.toContain('$(cat');
 
-    expect(store.get(project.id).sessions[0]).toMatchObject({
+    expect(store.get(project.id)!.sessions[0]).toMatchObject({
       sessionId: 'ABC-1', label: 'API Auth', kind: 'agent', workingDirectory: home, briefPath: result.briefPath,
     });
   });
 
   test('gives each pane its own brief file, even with the same default label', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const launcher = new AgentLauncher(store, runner, FAST);
     const a = await launcher.launch({ sessionId: 'AAAA-1', workingDirectory: home, prompt: 'brief A' });
     const b = await launcher.launch({ sessionId: 'BBBB-2', workingDirectory: home, prompt: 'brief B' });
     expect(a.label).toBe(b.label);
     expect(a.briefPath).not.toBe(b.briefPath);
-    expect(readFileSync(a.briefPath, 'utf8')).toBe('brief A\n');
-    expect(readFileSync(b.briefPath, 'utf8')).toBe('brief B\n');
+    expect(readFileSync(a.briefPath!, 'utf8')).toBe('brief A\n');
+    expect(readFileSync(b.briefPath!, 'utf8')).toBe('brief B\n');
   });
 
   test('uses an existing promptFile as the brief', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const shared = join(home, 'rules.md');
     writeFileSync(shared, 'shared rules\n');
     const launcher = new AgentLauncher(store, runner, FAST);
@@ -184,24 +190,24 @@ describe('AgentLauncher', () => {
   });
 
   test('records an opencode agent\'s session id, with or without a project', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => {}, listModels: async () => [] });
     const solo = await launcher.launch({ sessionId: 'SOLO', workingDirectory: home, prompt: 'hi', command: 'opencode' });
     expect(solo.agentSessionId).toMatch(/^ses_/);
     expect(solo.commandLine).toContain(`--session '${solo.agentSessionId}'`);
-    expect(store.findAgent(solo.agentSessionId)).toMatchObject({ sessionId: 'SOLO' });
+    expect(store.findAgent(solo.agentSessionId!)).toMatchObject({ sessionId: 'SOLO' });
 
     store.create({ name: 'Team' });
     const member = await launcher.launch({ sessionId: 'M', workingDirectory: home, prompt: 'hi', command: 'opencode', projectId: 'team', label: 'm' });
-    expect(store.findAgent(member.agentSessionId)).toMatchObject({ sessionId: 'M', projectId: 'team', label: 'm' });
-    expect(store.get('team').sessions[0].agentSessionId).toBe(member.agentSessionId);
+    expect(store.findAgent(member.agentSessionId!)).toMatchObject({ sessionId: 'M', projectId: 'team', label: 'm' });
+    expect(store.get('team')!.sessions[0].agentSessionId).toBe(member.agentSessionId);
 
     const claude = await launcher.launch({ sessionId: 'C', workingDirectory: home, command: 'claude' });
     expect(claude.agentSessionId).toBeUndefined();
   });
 
   test('workers get Claude Sonnet 5.5 unless told otherwise', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const created: Array<[string, string, object]> = [];
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async (id, dir, model) => { created.push([id, dir, model]); }, listModels: async () => [] });
 
@@ -226,7 +232,7 @@ describe('AgentLauncher', () => {
   });
 
   test('an opencode worker still starts if its model cannot be set', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => { throw new Error('unknown model'); }, listModels: async () => [] });
     const o = await launcher.launch({ sessionId: 'O2', workingDirectory: home, command: 'opencode', model: 'nope/x' });
     expect(o.model).toBeUndefined();
@@ -235,7 +241,7 @@ describe('AgentLauncher', () => {
   });
 
   test('opencode: a model not allowed in the directory fails before anything is typed', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const models = async () => ['google/gemini-3.8-flash', 'openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-sonnet-5.5'];
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => {}, listModels: models });
     await expect(launcher.launch({ sessionId: 'O3', workingDirectory: home, command: 'opencode', model: 'claude-opus-4-8' }))
@@ -251,12 +257,12 @@ describe('AgentLauncher', () => {
     const unavailable = readFileSync(new URL('../fixtures/opencode-model-unavailable.txt', import.meta.url), 'utf8');
     const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
     const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
-    const typed = (screen) => jest.fn(async (script) => /return (my tailText\()?contents/.test(script) ? screen : '');
-    const launcher = (screen) => new AgentLauncher(store, typed(screen), fast, { createSession: async () => {}, listModels: async () => [] });
+    const typed = (screen: string) => jest.fn(async (script: string) => /return (my tailText\()?contents/.test(script) ? screen : '');
+    const launcher = (screen: string) => new AgentLauncher(store, typed(screen), fast, { createSession: async () => {}, listModels: async () => [] });
 
     const bad = await launcher(unavailable).launchMany([{ sessionId: 'U1', workingDirectory: home, command: 'opencode', prompt: 'go', label: 'u1' }]);
     expect(bad[0]).toMatchObject({ ok: false, launched: true, state: 'model-unavailable', label: 'u1' });
-    expect(bad[0].error).toMatch(/unavailable/);
+    expect(errOf(bad[0])).toMatch(/unavailable/);
 
     const box = ['', '  ┃', '  ┃  go', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
     const unsent = await launcher(box).launch({ sessionId: 'U2', workingDirectory: home, command: 'opencode', prompt: 'go' });
@@ -275,17 +281,17 @@ describe('AgentLauncher', () => {
     const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20, quitWaitMs: 20 };
     let screen = unavailable;
     const scripts = [];
-    const runner = jest.fn(async (script) => { scripts.push(script); return /return (my tailText\()?contents/.test(script) ? screen : ''; });
+    const runner = jest.fn(async (script: string) => { scripts.push(script); return /return (my tailText\()?contents/.test(script) ? screen : ''; });
     let running = true;
-    const deleted = [];
+    const deleted: string[] = [];
     const deps = {
       createSession: async () => {}, listModels: async () => [],
-      deleteSession: async (id) => { deleted.push(id); },
+      deleteSession: async (id: string) => { deleted.push(id); },
       agentRunning: async () => running,
     };
     const launcher = new AgentLauncher(store, runner, fast, deps);
     const first = await launcher.launch({ sessionId: 'R1', workingDirectory: home, command: 'opencode', prompt: 'You are {{label}}', label: 'proxy', role: 'Owns the proxy', projectId: 'team' });
-    expect(first.problem.state).toBe('model-unavailable');
+    expect(first.problem!.state).toBe('model-unavailable');
 
     // The second Ctrl-C quits it; then the new agent comes up fine.
     let ctrlC = 0;
@@ -300,19 +306,19 @@ describe('AgentLauncher', () => {
     expect(again).toMatchObject({ label: 'proxy', quitPrevious: true, briefSubmitted: true, model: 'openrouter/anthropic/claude-opus-5.5', briefPath: first.briefPath, removedAgentSessionId: first.agentSessionId });
     expect(again.problem).toBeUndefined();
     expect(deleted).toEqual([first.agentSessionId]);
-    expect(readFileSync(first.briefPath, 'utf8')).toBe('You are proxy\n');
-    const entry = store.get('team').sessions.find(s => s.sessionId === 'R1');
+    expect(readFileSync(first.briefPath!, 'utf8')).toBe('You are proxy\n');
+    const entry = store.get('team')!.sessions.find(s => s.sessionId === 'R1');
     expect(entry).toMatchObject({ label: 'proxy', role: 'Owns the proxy', agentSessionId: again.agentSessionId });
-    expect(store.get('team').sessions).toHaveLength(1);
+    expect(store.get('team')!.sessions).toHaveLength(1);
   });
 
   test('relaunch_agent needs a working directory for a pane outside any project', async () => {
-    const launcher = new AgentLauncher(store, jest.fn().mockResolvedValue(''), FAST, { agentRunning: async () => false });
+    const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, { agentRunning: async () => false });
     await expect(launcher.relaunch({ sessionId: 'LOOSE' })).rejects.toThrow(/pass workingDirectory/);
   });
 
   test('starts without a brief or project and with a custom command', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const result = await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'ABC-2', workingDirectory: home, command: 'my-agent',
     });
@@ -323,7 +329,7 @@ describe('AgentLauncher', () => {
 
   test('refuses to launch into its own session', async () => {
     process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-1';
-    const runner = jest.fn();
+    const runner = jest.fn<RunAppleScript>();
     try {
       await expect(new AgentLauncher(store, runner, FAST).launch({ sessionId: 'OWN-1', workingDirectory: home }))
         .rejects.toThrow('Refusing to launch');
@@ -334,7 +340,7 @@ describe('AgentLauncher', () => {
   });
 
   test('rejects missing directories and unknown projects before touching iTerm', async () => {
-    const runner = jest.fn();
+    const runner = jest.fn<RunAppleScript>();
     const launcher = new AgentLauncher(store, runner, FAST);
     await expect(launcher.launch({ sessionId: 'A', workingDirectory: join(home, 'missing') }))
       .rejects.toThrow('does not exist');
@@ -365,12 +371,12 @@ describe('AgentLauncher.launchMany', () => {
     ]);
     expect(maxInFlight).toBe(3);
     expect(results.every(r => r.ok)).toBe(true);
-    expect(store.get(project.id).sessions.map(s => s.label).sort()).toEqual(['api', 'db', 'web']);
-    expect(readFileSync(results[1].result.briefPath, 'utf8')).toBe('brief B\n');
+    expect(store.get(project.id)!.sessions.map(s => s.label).sort()).toEqual(['api', 'db', 'web']);
+    expect(readFileSync(okOf(results[1]).briefPath!, 'utf8')).toBe('brief B\n');
   });
 
   test('rejects duplicate sessions and labels in a batch, launching the rest', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const project = store.create({ name: 'P' });
     const results = await new AgentLauncher(store, runner, FAST).launchMany([
       { sessionId: 'A', workingDirectory: home, label: 'api', projectId: project.id },
@@ -381,14 +387,14 @@ describe('AgentLauncher.launchMany', () => {
       { sessionId: 'E', workingDirectory: join(home, 'missing'), label: 'bad' },
     ]);
     expect(results.map(r => r.ok)).toEqual([false, false, false, false, true, false]);
-    expect(results[0].error).toContain('label "api" appears more than once');
-    expect(results[2].error).toContain('same sessionId appears more than once');
-    expect(results[5].error).toContain('does not exist');
+    expect(errOf(results[0])).toContain('label "api" appears more than once');
+    expect(errOf(results[2])).toContain('same sessionId appears more than once');
+    expect(errOf(results[5])).toContain('does not exist');
     expect(runner).toHaveBeenCalledTimes(1);
   });
 
   test('rejects a label already used by another session in the project', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const project = store.create({ name: 'P' });
     store.addSession(project.id, { sessionId: 'OLD', label: 'api' });
     await expect(new AgentLauncher(store, runner, FAST).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
@@ -399,7 +405,8 @@ describe('AgentLauncher.launchMany', () => {
 });
 
 describe('brief placeholders', () => {
-  const values = { label: 'p2', sessionId: 'S-2', projectId: 'guess-game', projectName: 'Guess Game', workingDirectory: '/w' };
+  // Not every placeholder has a value here, on purpose.
+  const values = { label: 'p2', sessionId: 'S-2', projectId: 'guess-game', projectName: 'Guess Game', workingDirectory: '/w' } as Parameters<typeof renderBrief>[1];
 
   test('renderBrief fills known placeholders and ignores briefs without any', () => {
     expect(renderBrief('You are {{label}} in {{ projectName }} ({{projectId}}) at {{workingDirectory}}, pane {{sessionId}}.', values))
@@ -420,19 +427,19 @@ describe('brief placeholders', () => {
       sessionId: `S-${i + 1}`, workingDirectory: home, label, projectId: project.id, promptFile: shared,
     })));
     expect(results.every(r => r.ok)).toBe(true);
-    const briefs = results.map(r => readFileSync(r.result.briefPath, 'utf8'));
+    const briefs = results.map(r => readFileSync(okOf(r).briefPath!, 'utf8'));
     expect(briefs).toEqual([
       'You are player p1. Write your number to secret-p1.txt\n',
       'You are player p2. Write your number to secret-p2.txt\n',
       'You are player p3. Write your number to secret-p3.txt\n',
     ]);
-    expect(results.every(r => r.result.templated && r.result.briefPath !== shared)).toBe(true);
+    expect(results.every(r => okOf(r).templated && okOf(r).briefPath !== shared)).toBe(true);
     // The shared file itself is untouched.
     expect(readFileSync(shared, 'utf8')).toContain('{{label}}');
   });
 
   test('a shared promptFile without placeholders is still used as is', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const shared = join(home, 'plain.md');
     writeFileSync(shared, 'same for everyone\n');
     const result = await new AgentLauncher(store, runner, FAST).launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
@@ -457,7 +464,7 @@ describe('team file', () => {
     expect(team).toContain('`[from orchestrator]`');
     expect(team).toContain('No `[from …]` marker: the user typed it directly');
 
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the | invoice API', projectId: project.id,
     });
@@ -473,17 +480,17 @@ describe('team file', () => {
 
   test('briefs can point at the team file and the role', async () => {
     const project = store.create({ name: 'P' });
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const result = await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the API', projectId: project.id,
       prompt: 'You are {{label}} ({{role}}). Read {{teamFile}} first.',
     });
-    expect(readFileSync(result.briefPath, 'utf8')).toBe(`You are api (Owns the API). Read ${store.teamFilePath(project.id)} first.\n`);
+    expect(readFileSync(result.briefPath!, 'utf8')).toBe(`You are api (Owns the API). Read ${store.teamFilePath(project.id)} first.\n`);
   });
 });
 
 describe('derived files are regenerated only where needed', () => {
-  const dirOf = id => join(home, 'projects', id);
+  const dirOf = (id: string) => join(home, 'projects', id);
   const OLD = new Date('2020-01-01T00:00:00Z');
 
   test('a change to one project leaves the other projects\' files alone', () => {
@@ -541,7 +548,7 @@ describe('derived files are regenerated only where needed', () => {
     writeFileSync(join(home, 'projects.json'), JSON.stringify(data));
     rmSync(join(dirOf(p.id), 'context.json'));
     const loaded = new ProjectStore(home).get(p.id);
-    expect(JSON.parse(readFileSync(join(dirOf(p.id), 'context.json'), 'utf8')).contextId).toBe(loaded.contextId);
+    expect(JSON.parse(readFileSync(join(dirOf(p.id), 'context.json'), 'utf8')).contextId).toBe(loaded!.contextId);
   });
 });
 
@@ -555,7 +562,7 @@ describe('project contextId', () => {
     expect(b.contextId).toMatch(UUID);
     expect(a.contextId).not.toBe(b.contextId);
     store.addSession(a.id, { sessionId: 'S1', label: 'x' });
-    expect(new ProjectStore(home).get(a.id).contextId).toBe(a.contextId);
+    expect(new ProjectStore(home).get(a.id)!.contextId).toBe(a.contextId);
   });
 
   test('projects saved before it existed get one on load, saved and written out', () => {
@@ -563,11 +570,11 @@ describe('project contextId', () => {
     const keeper = { id: 'new', name: 'New', contextId: '11111111-1111-4111-8111-111111111111', createdAt: '', sessions: [] };
     writeFileSync(join(home, 'projects.json'), JSON.stringify({ version: 1, projects: [old, keeper] }));
 
-    const first = new ProjectStore(home).get('old');
+    const first = new ProjectStore(home).get('old')!;
     expect(first.contextId).toMatch(UUID);
-    expect(new ProjectStore(home).get('old').contextId).toBe(first.contextId);
+    expect(new ProjectStore(home).get('old')!.contextId).toBe(first.contextId);
     expect(JSON.parse(readFileSync(join(home, 'projects.json'), 'utf8')).projects[0].contextId).toBe(first.contextId);
-    expect(new ProjectStore(home).get('new').contextId).toBe('11111111-1111-4111-8111-111111111111');
+    expect(new ProjectStore(home).get('new')!.contextId).toBe('11111111-1111-4111-8111-111111111111');
 
     const context = JSON.parse(readFileSync(join(home, 'projects', 'old', 'context.json'), 'utf8'));
     expect(context.contextId).toBe(first.contextId);
@@ -577,7 +584,7 @@ describe('project contextId', () => {
 });
 
 describe('team file in A2A form', () => {
-  const dirOf = (id) => join(home, 'projects', id);
+  const dirOf = (id: string) => join(home, 'projects', id);
 
   test('the roster has a Skills column with skill names', () => {
     const project = store.create({ name: 'Billing', orchestratorSessionId: 'ORCH-1' });
@@ -608,8 +615,8 @@ describe('team file in A2A form', () => {
     expect(readFileSync(store.teamFilePath(project.id), 'utf8')).toContain('_The orchestrator has not written any shared context yet._');
   });
 
-  const fixture = (name) => readFileSync(new URL(`../fixtures/${name}.md`, import.meta.url), 'utf8');
-  const rules = (text) => text.slice(text.indexOf('## Who is talking to you'));
+  const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}.md`, import.meta.url), 'utf8');
+  const rules = (text: string) => text.slice(text.indexOf('## Who is talking to you'));
   const withOrch = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'ORCH-1' } as any;
   const noOrch = { id: 'p', name: 'P', createdAt: '', sessions: [] } as any;
 
@@ -634,7 +641,7 @@ describe('team file in A2A form', () => {
 });
 
 describe('sender marks', () => {
-  let project;
+  let project: Project;
   beforeEach(() => {
     project = store.create({ name: 'P', orchestratorSessionId: 'ORCH' });
     store.addSession(project.id, { sessionId: 'W1', label: 'p1', kind: 'agent' });
@@ -645,14 +652,14 @@ describe('sender marks', () => {
   test('names the orchestrator or the sending member', () => {
     expect(senderMarkFor('W2', store, 'ORCH')).toEqual({ sender: 'orchestrator', prefix: '[from orchestrator] ' });
     expect(senderMarkFor('W2', store, 'W1')).toEqual({ sender: 'p1', prefix: '[from p1] ' });
-    expect(senderMarkFor('W2', store, 'STRANGER').sender).toBe('unregistered session');
-    expect(senderMarkFor('W2', store, undefined).sender).toBe('unregistered session');
+    expect(senderMarkFor('W2', store, 'STRANGER')!.sender).toBe('unregistered session');
+    expect(senderMarkFor('W2', store, undefined)!.sender).toBe('unregistered session');
   });
 
   test('names a member of another project with that project', () => {
     const other = store.create({ name: 'Other' });
     store.addSession(other.id, { sessionId: 'X', label: 'helper', kind: 'agent' });
-    expect(senderMarkFor('W1', store, 'X').sender).toBe('helper of project other');
+    expect(senderMarkFor('W1', store, 'X')!.sender).toBe('helper of project other');
   });
 
   test('leaves shell panes and unregistered panes unmarked', () => {
