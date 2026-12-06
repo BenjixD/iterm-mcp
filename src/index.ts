@@ -19,6 +19,7 @@ import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
+import { toolError } from "./ToolError.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool } from "./TaskTools.js";
@@ -45,7 +46,7 @@ async function describeProject(project: Project, outputLines = 0) {
       try {
         recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
       } catch (error) {
-        recentOutput = `(could not read output: ${(error as Error).message})`;
+        recentOutput = `(could not read output: ${(toolError(error) as Error).message})`;
       }
     }
     return {
@@ -577,7 +578,7 @@ const listTools = async (): Promise<ListToolsResult> => {
             sessionIds: { type: "array", minItems: 1, items: { type: "string" }, description: "The sessions to watch." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 120). Panes still changing are returned with settled: false." },
             settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "How long a pane must stay unchanged to count as done (default 3)." },
-            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 40)." },
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Lines of output to return per pane (default 25)." },
             returnOnApproval: { type: "boolean", description: "Stop watching all panes as soon as any pane waits on a permission or trust prompt (default true)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long, so you can remind the user (default 180)." },
@@ -597,7 +598,7 @@ const listTools = async (): Promise<ListToolsResult> => {
             projectIds: { type: "array", items: { type: "string" }, description: "Several projects to watch at once, instead of projectId." },
             sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 60). Keep it short; use event automations for longer watching." },
-            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
+            outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 15)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long (default 180)." }
           }
@@ -955,7 +956,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         sessionIds: Array.isArray(args.sessionIds) ? args.sessionIds.map(String) : [],
         timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
         settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
-        outputLines: clamp(args.outputLines, 40, 1, 200),
+        outputLines: clamp(args.outputLines, 25, 1, 200),
         returnOnApproval: args.returnOnApproval !== false,
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
@@ -991,7 +992,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const results = await new SessionIO().wait({
         sessionIds: [...labels.keys()],
         timeoutMs: clamp(args.timeoutSeconds, 60, 1, 600) * 1000,
-        outputLines: clamp(args.outputLines, 30, 1, 200),
+        outputLines: clamp(args.outputLines, 15, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
@@ -1248,7 +1249,7 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
     return result;
   } catch (error) {
     traceToolCall(request.params.name, request.params.arguments, started, undefined, error);
-    throw error;
+    throw toolError(error);
   }
 };
 
