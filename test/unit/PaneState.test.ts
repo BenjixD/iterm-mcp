@@ -207,6 +207,26 @@ describe('compactOutput: opencode gutter and indentation', () => {
   });
 });
 
+describe('tidyOutput on opencode screens', () => {
+  test('drops the input box, border and footer, keeping the conversation', () => {
+    const out = tidyOutput(opencode(['Done: 3 files changed.']));
+    expect(out).toContain('Done: 3 files changed.');
+    expect(out).not.toMatch(/╹▀|ctrl\+p|Build ·/);
+  });
+
+  test('keeps the model line when opencode calls the model unavailable, and text typed in the box', () => {
+    const screen = fixture('opencode-model-unavailable.txt');
+    const out = tidyOutput(screen);
+    expect(out).toMatch(/\[input box\] Reply with exactly: hello there/);
+    expect(out).toMatch(/\[input box\] .*\(unavailable\)/);
+    expect(out).not.toMatch(/╹▀/);
+  });
+
+  test('keepChrome leaves the screen whole', () => {
+    expect(tidyOutput(opencode(['x']), { keepChrome: true })).toMatch(/╹▀/);
+  });
+});
+
 describe('wait output with few lines', () => {
   test('outputLines counts content lines, after the chrome is dropped', () => {
     const raw = '⏺ [q3] no\n\n✻ Cogitated for 3s · done 4:23 AM\n\n──────────── Eval · p2 ─\n❯\n────────────\n  ⏵⏵ accept edits on (shift+tab to cycle)';

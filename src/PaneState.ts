@@ -328,10 +328,20 @@ export function compactOutput(output: string): string {
  * What read_terminal_output returns: trailing spaces cut and blank runs
  * collapsed on every pane; an agent UI's chrome is dropped too, but a plain
  * shell pane's lines are never judged (a rule line there may be real output).
+ * For opencode that includes the input box and footer, except text typed in
+ * the box and a model it calls unavailable, which are kept as "[input box]"
+ * lines. `keepChrome` leaves the opencode screen whole (e.g. while a
+ * permission prompt is up, which sits where the input box is).
  */
-export function tidyOutput(output: string): string {
+export function tidyOutput(output: string, { keepChrome = false }: { keepChrome?: boolean } = {}): string {
+  const ui = detectUi(output);
+  if (ui === 'opencode' && !keepChrome) {
+    const box = opencodeInputBox(output);
+    const kept = [...(box?.text ?? []), ...(box?.modelLine && /unavailable/i.test(box.modelLine) ? [box.modelLine] : [])];
+    return collapseBlanks(dedent([...contentLines(output, 'opencode'), ...kept.map(t => `[input box] ${t}`)]));
+  }
   const lines = output.split('\n').map(line => line.replace(/\s+$/, ''));
-  return collapseBlanks(detectUi(output) ? dedent(chromeFree(lines)) : lines);
+  return collapseBlanks(ui ? dedent(chromeFree(lines)) : lines);
 }
 
 /**

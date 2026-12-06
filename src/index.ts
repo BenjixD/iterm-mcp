@@ -18,8 +18,8 @@ import ModelSwitcher, { cancelScheduledSwitch, scheduledSwitches } from "./Model
 import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
-import { compactOutput, tidyOutput } from "./PaneState.js";
-import { paneRow, projectView } from "./Replies.js";
+import { compactOutput } from "./PaneState.js";
+import { paneRow, projectView, readPaneText } from "./Replies.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool } from "./TaskTools.js";
@@ -42,9 +42,7 @@ async function describeProject(project: Project, outputLines = 0) {
     let scrolled = false;
     if (info && outputLines > 0) {
       try {
-        recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
-        scrolled = looksScrolled(recentOutput);
-        recentOutput = tidyOutput(recentOutput);
+        ({ text: recentOutput, scrolled } = await readPaneText(outputLines, s.sessionId));
       } catch (error) {
         recentOutput = `(could not read output: ${(error as Error).message})`;
       }
@@ -217,10 +215,10 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
     case "read_terminal_output": {
       const linesOfOutput = Number(request.params.arguments?.linesOfOutput) || 25
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);
-      const raw = await TtyOutputReader.call(linesOfOutput, sessionId)
-      const output = looksScrolled(raw)
-        ? `${tidyOutput(raw)}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
-        : tidyOutput(raw)
+      const { text: tidy, scrolled } = await readPaneText(linesOfOutput, sessionId)
+      const output = scrolled
+        ? `${tidy}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
+        : tidy
 
       return {
         content: [{
