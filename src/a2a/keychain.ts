@@ -1,11 +1,12 @@
-import { execFile } from 'node:child_process';
+import { spawn } from 'node:child_process';
 
 /**
  * Credentials we hold for remote A2A agents (docs/a2a-phase2.md, section 3)
  * live in the macOS Keychain, not in projects.json: one generic password per
  * credential, service "iterm-mcp-a2a", account = the credential ref stored
  * with the member. The secret is never logged, returned by a tool or put in
- * an error message.
+ * an error message, and never in a command line (visible in `ps`): it is
+ * written to the stdin of `security -i`.
  */
 
 export const KEYCHAIN_SERVICE = 'iterm-mcp-a2a';
@@ -16,15 +17,22 @@ export interface RunResult {
   stderr: string;
 }
 
-/** Runs `security` with these arguments. Tests inject a fake. */
-export type SecurityRunner = (args: string[]) => Promise<RunResult>;
+/** Runs `security` with these arguments, writing `input` to its stdin if given. Tests inject a fake. */
+export type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
 
-export const runSecurity: SecurityRunner = args =>
+export const runSecurity: SecurityRunner = (args, input) =>
   new Promise(resolve => {
-    execFile('security', args, { encoding: 'utf8' }, (error, stdout, stderr) => {
-      const code = error ? (typeof (error as NodeJS.ErrnoException).code === 'number' ? (error as unknown as { code: number }).code : 1) : 0;
-      resolve({ code, stdout, stderr });
+    const child = spawn('security', args, { stdio: ['pipe', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', d => (stdout += d));
+    child.stderr.setEncoding('utf8').on('data', d => (stderr += d));
+    child.stdin.on('error', () => {
+      // security exited before reading; its exit code says what happened
     });
+    child.on('error', error => resolve({ code: 127, stdout, stderr: stderr || error.message }));
+    child.on('close', code => resolve({ code: code ?? 1, stdout, stderr }));
+    child.stdin.end(input ?? '');
   });
 
 /** security exits with 44 when the item does not exist. */
@@ -44,12 +52,19 @@ function failure(what: string, ref: string, result: RunResult): Error {
   return new Error(`Keychain: could not ${what} the credential ${JSON.stringify(ref)} (security exited with ${result.code}).`);
 }
 
+/** A value as one double-quoted word for security's own command parser. */
+function quote(value: string, what: string): string {
+  if (/[\r\n\0]/.test(value)) throw new Error(`Keychain: the ${what} can't contain a line break.`);
+  return `"${value.replace(/[\\"]/g, '\\$&')}"`;
+}
+
 export function createKeychain(run: SecurityRunner = runSecurity): Keychain {
   return {
     async store(ref, secret) {
       if (!ref) throw new Error('Keychain: a credential ref is required');
       if (!secret) throw new Error('Keychain: the credential is empty');
-      const r = await run(['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', ref, '-w', secret]);
+      const command = `add-generic-password -U -s ${KEYCHAIN_SERVICE} -a ${quote(ref, 'credential ref')} -w ${quote(secret, 'credential')}\n`;
+      const r = await run(['-i'], command);
       if (r.code !== 0) throw failure('store', ref, r);
     },
     async read(ref) {

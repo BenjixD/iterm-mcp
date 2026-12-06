@@ -2,11 +2,32 @@
 import { describe, expect, test } from '@jest/globals';
 import { KEYCHAIN_SERVICE, createKeychain, credentialRefFor } from '../../../src/a2a/keychain.js';
 
+/** Parses one `security -i` line the way security does: words split on spaces, double quotes group, backslash escapes. */
+const parseLine = (line) => {
+  const words = [];
+  let cur = null;
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === '\\') { cur = (cur ?? '') + line[++i]; } else if (c === '"') { quoted = !quoted; cur = cur ?? ''; } else if (c === ' ' && !quoted) { if (cur !== null) words.push(cur); cur = null; } else cur = (cur ?? '') + c;
+  }
+  if (cur !== null) words.push(cur);
+  return words;
+};
+
 const fake = () => {
   const calls = [];
+  const stdin = [];
   const items = new Map();
-  const run = async (args) => {
-    calls.push(args);
+  const run = async (argv, input) => {
+    let args = argv;
+    if (argv[0] === '-i') {
+      stdin.push(input);
+      expect(input.endsWith('\n')).toBe(true);
+      expect(input.slice(0, -1)).not.toMatch(/\n/);
+      args = parseLine(input.slice(0, -1));
+    }
+    calls.push(argv);
     const account = args[args.indexOf('-a') + 1];
     switch (args[0]) {
       case 'add-generic-password': items.set(account, args[args.indexOf('-w') + 1]); return { code: 0, stdout: '', stderr: '' };
@@ -15,15 +36,16 @@ const fake = () => {
     }
     return { code: 1, stdout: '', stderr: '' };
   };
-  return { calls, items, run };
+  return { calls, stdin, items, run };
 };
 
 describe('Keychain', () => {
   test('stores, reads and deletes with the documented security commands', async () => {
-    const { calls, run } = fake();
+    const { calls, stdin, run } = fake();
     const kc = createKeychain(run);
     await kc.store('proj/helper', 's3cret');
-    expect(calls[0]).toEqual(['add-generic-password', '-U', '-s', KEYCHAIN_SERVICE, '-a', 'proj/helper', '-w', 's3cret']);
+    expect(calls[0]).toEqual(['-i']);
+    expect(stdin[0]).toBe('add-generic-password -U -s iterm-mcp-a2a -a "proj/helper" -w "s3cret"\n');
     expect(KEYCHAIN_SERVICE).toBe('iterm-mcp-a2a');
     expect(await kc.read('proj/helper')).toBe('s3cret');
     expect(calls[1]).toEqual(['find-generic-password', '-s', 'iterm-mcp-a2a', '-a', 'proj/helper', '-w']);
@@ -31,6 +53,33 @@ describe('Keychain', () => {
     expect(calls[2]).toEqual(['delete-generic-password', '-s', 'iterm-mcp-a2a', '-a', 'proj/helper']);
     expect(await kc.read('proj/helper')).toBeUndefined();
     expect(await kc.delete('proj/helper')).toBe(false);
+  });
+
+  test('the secret is never in argv, whichever call', async () => {
+    const { calls, run } = fake();
+    const kc = createKeychain(run);
+    await kc.store('r', 's3cret');
+    await kc.read('r');
+    await kc.delete('r');
+    expect(JSON.stringify(calls)).not.toContain('s3cret');
+  });
+
+  test('quotes and escapes the secret and ref for the security parser', async () => {
+    const { stdin, items, run } = fake();
+    const kc = createKeychain(run);
+    const secret = 'pa ss"wo\\rd\' -w x';
+    await kc.store('proj/we"ird ref', secret);
+    expect(stdin[0]).toContain('-a "proj/we\\"ird ref" -w "pa ss\\"wo\\\\rd\' -w x"');
+    expect(items.get('proj/we"ird ref')).toBe(secret);
+  });
+
+  test('rejects a line break in the secret or the ref, without running security', async () => {
+    const { calls, run } = fake();
+    const kc = createKeychain(run);
+    await expect(kc.store('r', 'a\nb')).rejects.toThrow(/can't contain a line break/);
+    await expect(kc.store('r', 'a\rb')).rejects.toThrow(/can't contain a line break/);
+    await expect(kc.store('r\nx', 'ok')).rejects.toThrow(/can't contain a line break/);
+    expect(calls).toEqual([]);
   });
 
   test('replaces a credential (-U)', async () => {
