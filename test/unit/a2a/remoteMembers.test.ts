@@ -8,12 +8,15 @@ import EventLog from '../../../src/EventLog.js';
 import WorkerMonitor from '../../../src/WorkerMonitor.js';
 import { buildAgentCards, cardIsStale, refreshCard } from '../../../src/AgentCard.js';
 import { buildTraceEntry } from '../../../src/Trace.js';
-import { ITERM_META } from '../../../src/A2ATypes.js';
+import { ITERM_META, type AgentCard } from '../../../src/A2ATypes.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';
 
-let home, projects, store, agent;
+let home: string;
+let projects: ProjectStore;
+let store: TaskStore;
+let agent: Awaited<ReturnType<typeof startFakeRemote>> | undefined;
 
-const card = (over = {}) => ({
+const card = (over: Partial<AgentCard> = {}): AgentCard => ({
   name: 'Remote Researcher',
   description: 'Looks things up',
   supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
@@ -24,7 +27,7 @@ const card = (over = {}) => ({
   skills: [{ id: 'research', name: 'Research', description: 'Finds facts', tags: ['research'] }],
   ...over,
 });
-const addRemote = (label = 'helper', extra = {}) =>
+const addRemote = (label = 'helper', extra: Record<string, unknown> = {}) =>
   projects.addRemoteMember('team', { label, cardUrl: `http://remote.example/${label}/.well-known/agent-card.json`, card: card(), ...extra });
 const teamFile = () => readFileSync(projects.teamFilePath('team'), 'utf8');
 const cardFile = (label = 'helper') => join(home, 'projects', 'team', 'agents', label, 'agent-card.json');
@@ -50,15 +53,15 @@ describe('remote members in the project', () => {
       sessionId: 'remote:helper', label: 'helper', kind: 'remote', role: 'Researcher',
       remote: { cardUrl: 'http://remote.example/helper/.well-known/agent-card.json', credentialRef: 'team/helper', cardFetchedAt: '2026-12-05T10:00:00.000Z' },
     });
-    expect(new ProjectStore(home).get('team').sessions.map(s => s.kind)).toEqual(['agent', 'remote']);
+    expect(new ProjectStore(home).get('team')!.sessions.map(s => s.kind)).toEqual(['agent', 'remote']);
   });
 
   test('the same remote:<label> can be in two projects (no pane eviction)', () => {
     projects.create({ name: 'Other' });
     addRemote();
     projects.addRemoteMember('other', { label: 'helper', cardUrl: 'http://remote.example/c', card: card() });
-    expect(projects.get('team').sessions.some(s => s.label === 'helper')).toBe(true);
-    expect(projects.get('other').sessions.some(s => s.label === 'helper')).toBe(true);
+    expect(projects.get('team')!.sessions.some(s => s.label === 'helper')).toBe(true);
+    expect(projects.get('other')!.sessions.some(s => s.label === 'helper')).toBe(true);
   });
 
   test('labels must be free: an agent label, "orchestrator" and an empty label are refused', () => {
@@ -70,11 +73,11 @@ describe('remote members in the project', () => {
   test('the member card is the fetched card, stored as its agent-card.json', () => {
     addRemote();
     expect(JSON.parse(readFileSync(cardFile(), 'utf8'))).toEqual(card());
-    const cards = buildAgentCards(projects.get('team'), join(home, 'projects', 'team'));
+    const cards = buildAgentCards(projects.get('team')!, join(home, 'projects', 'team'));
     expect(cards.map(c => c.label)).toEqual(['orchestrator', 'api', 'helper']);
     expect(cards[2].card).toEqual(card());
     // Without the folder the card is derived like any member's.
-    expect(buildAgentCards(projects.get('team'))[2].card.description).toBe('Remote A2A agent');
+    expect(buildAgentCards(projects.get('team')!)[2].card.description).toBe('Remote A2A agent');
   });
 
   test('the stored card survives later changes to the project and is removed with the member', () => {
@@ -88,9 +91,9 @@ describe('remote members in the project', () => {
 
   test('a remote that only sends (no card URL) gets a derived card', () => {
     projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote', role: 'Calls us' });
-    const cards = buildAgentCards(projects.get('team'), join(home, 'projects', 'team'));
-    expect(cards.find(c => c.label === 'caller').card.description).toBe('Calls us');
-    expect(projects.get('team').sessions.find(s => s.label === 'caller').kind).toBe('remote');
+    const cards = buildAgentCards(projects.get('team')!, join(home, 'projects', 'team'));
+    expect(cards.find(c => c.label === 'caller')!.card.description).toBe('Calls us');
+    expect(projects.get('team')!.sessions.find(s => s.label === 'caller')!.kind).toBe('remote');
   });
 });
 
@@ -112,8 +115,8 @@ describe('TEAM.md', () => {
   test('the shared context message lists the remote member', () => {
     addRemote();
     const context = JSON.parse(readFileSync(join(home, 'projects', 'team', 'context.json'), 'utf8'));
-    const members = context.parts.find(p => p.data).data.members;
-    expect(members.map(m => m.label)).toEqual(['orchestrator', 'api', 'helper']);
+    const members = context.parts.find((p: { data?: unknown }) => p.data).data.members;
+    expect(members.map((m: { label: string }) => m.label)).toEqual(['orchestrator', 'api', 'helper']);
   });
 });
 
@@ -130,18 +133,18 @@ describe('refreshCard', () => {
     agent = await startFakeRemote();
     const at = Date.now();
     projects.addRemoteMember('team', { label: 'helper', cardUrl: agent.cardUrl, card: card({ description: 'old' }), fetchedAt: new Date(at).toISOString() });
-    expect((await refreshCard(projects, 'team', 'helper', { now: () => at + 3600e3 })).description).toBe('old');
+    expect((await refreshCard(projects, 'team', 'helper', { now: () => at + 3600e3 }))!.description).toBe('old');
     expect(agent.requests.filter(r => r.kind === 'card')).toHaveLength(0);
 
     const fresh = await refreshCard(projects, 'team', 'helper', { now: () => at + 25 * 3600e3 });
-    expect(fresh.description).toBe('Looks things up');
+    expect(fresh!.description).toBe('Looks things up');
     expect(JSON.parse(readFileSync(cardFile(), 'utf8')).description).toBe('Looks things up');
     expect(teamFile()).toContain('Looks things up');
 
     await agent.close();
     agent = undefined;
     const kept = await refreshCard(projects, 'team', 'helper', { now: () => at + 60 * 3600e3 });
-    expect(kept.description).toBe('Looks things up');
+    expect(kept!.description).toBe('Looks things up');
   });
 
   test('a remote without a card URL is an error', async () => {
@@ -155,20 +158,20 @@ describe('the monitor skips remote members', () => {
     addRemote();
     const t = store.create('team', { from: 'orchestrator', to: 'helper', message: 'work', idPrefix: 'R', remote: { label: 'helper', taskId: 'rt-1', cardUrl: 'http://x' } });
     const log = new EventLog(home);
-    const read = [];
-    const sent = [];
+    const read: string[] = [];
+    const sent: string[] = [];
     let now = 0;
     const m = new WorkerMonitor({
       store: projects, log, tasks: store, now: () => now,
       livePanes: async () => new Set(['W1', 'remote:helper']),
       readScreens: async ids => { read.push(...ids); return new Map(ids.map(id => [id, { contents: '  …/repo  ctrl+p commands' }])); },
-      send: async (id, text) => { sent.push(id); return true; },
+      send: async (id: string, _text: string) => { sent.push(id); return true; },
     }, { taskIdleMs: 1000, stallMs: 1000 });
     for (const at of [0, 5000, 10_000, 20_000]) { now = at; await m.poll(); await m.poll(); }
     expect(read).toContain('W1');
     expect(read).not.toContain('remote:helper');
     expect(sent).not.toContain('remote:helper');
-    expect(store.get('team', t.id).metadata[ITERM_META].stalled).toBeUndefined();
+    expect((store.get('team', t.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled).toBeUndefined();
     expect(log.entries('team').filter(e => e.name === 'worker.attention' && e.data.label === 'helper')).toEqual([]);
   });
 });
@@ -177,7 +180,7 @@ describe('the trace', () => {
   test('never holds a credential passed as an argument', () => {
     const entry = buildTraceEntry('add_remote_agent', { label: 'helper', credential: 's3cret' }, 0, undefined, undefined, 1, 'P');
     expect(JSON.stringify(entry)).not.toContain('s3cret');
-    expect(entry.args.label).toBe('helper');
+    expect((entry.args as { label: string }).label).toBe('helper');
     expect(buildTraceEntry('x', { a: 1 }, 0, undefined, undefined, 1, 'P').args).toEqual({ a: 1 });
   });
 });
