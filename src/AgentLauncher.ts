@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
-import { dropMemberToken, ensureMemberToken } from './a2a/members.js';
+import { dropMemberToken, rotateMemberToken } from './a2a/members.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
@@ -567,7 +567,7 @@ export default class AgentLauncher {
         skills: options.skills,
         agentSessionId,
       });
-      ensureMemberToken(project.id, label, this.store.home);
+      rotateMemberToken(project.id, label, this.store.home);
     }
 
     if (deferBrief) {

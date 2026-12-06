@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync }
 import { join } from 'node:path';
 import { withProjectLock } from '../EventLog.js';
 import { defaultHome } from '../ProjectStore.js';
-import { TokenStore } from './tokens.js';
+import { MEMBER_RENEW_BEFORE_MS, MEMBER_TOKEN_TTL_DAYS, TokenStore } from './tokens.js';
 
 /**
  * Bearer tokens of the local members (docs/a2a-local.md, "Member tokens").
@@ -11,6 +11,10 @@ import { TokenStore } from './tokens.js';
  * $ITERM_MCP_HOME/projects/<id>/a2a/members.json (mode 0600, only the same
  * user can read it) as { <label>: token }, so the task tools, which run in
  * the iterm-mcp process of the member's pane, can present it to the daemon.
+ *
+ * A member token lasts 7 days. It is rotated (the old one revoked at once)
+ * whenever the member is launched or relaunched, and renewed silently by
+ * ensureMemberToken while the member is active.
  */
 
 export function membersFile(projectId: string, home: string = defaultHome()): string {
@@ -48,17 +52,31 @@ export function memberToken(projectId: string, label: string, home: string = def
 }
 
 /**
- * The member's token, minted if it has none (or if the one in members.json is
- * no longer accepted). Calling it again returns the same token.
+ * The member's token, minted if it has none, if the one in members.json is no
+ * longer accepted (revoked or expired), or if it has less than a day left.
+ * Otherwise calling it again returns the same token. A new token replaces the
+ * old one at once.
  */
 export function ensureMemberToken(projectId: string, label: string, home: string = defaultHome()): string {
+  return issueMemberToken(projectId, label, home, false);
+}
+
+/** A new token for the member, written to members.json; the old one stops working at once. For every launch and relaunch. */
+export function rotateMemberToken(projectId: string, label: string, home: string = defaultHome()): string {
+  return issueMemberToken(projectId, label, home, true);
+}
+
+function issueMemberToken(projectId: string, label: string, home: string, force: boolean): string {
   const file = membersFile(projectId, home);
   const tokens = new TokenStore(home);
   return withProjectLock(join(home, 'projects', projectId), () => {
     const members = readMembers(file);
     const current = members[label];
-    if (current && tokens.resolve(projectId, current) === label) return current;
-    const token = tokens.issue(projectId, label);
+    if (!force && current) {
+      const check = tokens.lookup(projectId, current);
+      if (check.status === 'valid' && check.label === label && Date.parse(check.expiresAt) - Date.now() >= MEMBER_RENEW_BEFORE_MS) return current;
+    }
+    const token = tokens.issue(projectId, label, { kind: 'member', ttlDays: MEMBER_TOKEN_TTL_DAYS, graceMinutes: 0 });
     writeMembers(file, { ...members, [label]: token });
     return token;
   });

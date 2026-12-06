@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '../../../src/a2a/members.js';
@@ -16,6 +16,41 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 const tokensFile = () => join(home, 'projects', 'team', 'a2a', 'tokens.json');
+
+const setExpiry = (label, expiresAt) => {
+  const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
+  for (const t of data.tokens) if (t.label === label) t.expiresAt = expiresAt;
+  writeFileSync(tokensFile(), JSON.stringify(data));
+};
+
+describe('member token lifetime', () => {
+  test('lasts 7 days and is kept while more than a day is left', () => {
+    const token = ensureMemberToken('team', 'api', home);
+    const [entry] = JSON.parse(readFileSync(tokensFile(), 'utf8')).tokens;
+    expect(entry.kind).toBe('member');
+    expect(Date.parse(entry.expiresAt) - Date.parse(entry.createdAt)).toBe(7 * 24 * 3600e3);
+    setExpiry('api', new Date(Date.now() + 2 * 24 * 3600e3).toISOString());
+    expect(ensureMemberToken('team', 'api', home)).toBe(token);
+  });
+
+  test('is renewed silently when less than a day is left, and the old token stops working', () => {
+    const token = ensureMemberToken('team', 'api', home);
+    setExpiry('api', new Date(Date.now() + 12 * 3600e3).toISOString());
+    const renewed = ensureMemberToken('team', 'api', home);
+    expect(renewed).not.toBe(token);
+    expect(memberToken('team', 'api', home)).toBe(renewed);
+    expect(tokens.resolve('team', token)).toBeUndefined();
+    expect(tokens.resolve('team', renewed)).toBe('api');
+    expect(Date.parse(tokens.list('team')[0].expiresAt) - Date.now()).toBeGreaterThan(6.9 * 24 * 3600e3);
+  });
+
+  test('an expired token is replaced too', () => {
+    const token = ensureMemberToken('team', 'api', home);
+    setExpiry('api', new Date(Date.now() - 1000).toISOString());
+    expect(tokens.resolve('team', token)).toBeUndefined();
+    expect(tokens.resolve('team', ensureMemberToken('team', 'api', home))).toBe('api');
+  });
+});
 
 describe('member tokens', () => {
   test('ensureMemberToken mints a token: clear text in members.json (0600), sha256 in tokens.json', () => {
@@ -104,14 +139,26 @@ describe('tokens follow the launcher', () => {
     expect(JSON.parse(readFileSync(membersFile('team', home), 'utf8'))).toEqual({ api: token });
   });
 
-  test('relaunch keeps the token; a new label moves it', async () => {
+  test('launch and relaunch rotate the token: a new one in members.json, the old one revoked at once', async () => {
     const store = new ProjectStore(home);
     const project = store.create({ name: 'Team' });
     const launcher = launcherFor(store);
     await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
-    const token = memberToken('team', 'api', home);
+    const first = memberToken('team', 'api', home);
     await launcher.relaunch({ sessionId: 'W-1' });
-    expect(memberToken('team', 'api', home)).toBe(token);
+    const second = memberToken('team', 'api', home);
+    expect(second).not.toBe(first);
+    expect(tokens.resolve('team', first)).toBeUndefined();
+    expect(tokens.resolve('team', second)).toBe('api');
+    await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
+    expect(tokens.resolve('team', second)).toBeUndefined();
+  });
+
+  test('a relaunch under a new label moves the token', async () => {
+    const store = new ProjectStore(home);
+    const project = store.create({ name: 'Team' });
+    const launcher = launcherFor(store);
+    await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
     await launcher.relaunch({ sessionId: 'W-1', label: 'backend' });
     expect(memberToken('team', 'api', home)).toBeUndefined();
     expect(tokens.has('team', 'api')).toBe(false);
