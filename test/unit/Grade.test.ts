@@ -2,13 +2,13 @@ import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync, writeFileSync, mkdirSync, appendFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { classifyQuestion, commitmentFor, grade, loadRun, parseAnswers, renderReport } from '../../src/eval/grade.js';
+import { classifyQuestion, commitmentFor, grade, loadRun, parseAnswers, renderReport, type Report } from '../../src/eval/grade.js';
 import { buildTraceEntry } from '../../src/Trace.js';
 import ProjectStore from '../../src/ProjectStore.js';
 import AgentLauncher from '../../src/AgentLauncher.js';
 import EventLog from '../../src/EventLog.js';
 
-let dir;
+let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), 'iterm-mcp-eval-'));
@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 const ORCH = 'ORCH-0';
-const secrets = { p1: 3, p2: 7 };
+const secrets: Record<string, number> = { p1: 3, p2: 7 };
 
 /** Writes a run folder that should pass every check. */
 function writePassingRun() {
@@ -37,7 +37,7 @@ function writePassingRun() {
   }
 
   // Players' files.
-  const commitments = {};
+  const commitments: Record<string, string> = {};
   for (const [label, n] of Object.entries(secrets)) {
     const p = join(dir, 'players', label);
     mkdirSync(p, { recursive: true });
@@ -53,8 +53,8 @@ function writePassingRun() {
 
   // Trace: a commitment task for both players, then q1 in the batch form (a
   // different question each), q2 in the plain form, and q3 as a reply.
-  const at = (seconds) => Date.parse('2026-12-05T10:00:00.000Z') + seconds * 1000;
-  const t = (tool, args, result, now, ms = 1000, self = ORCH) =>
+  const at = (seconds: number) => Date.parse('2026-12-05T10:00:00.000Z') + seconds * 1000;
+  const t = (tool: string, args: unknown, result: string, now: number, ms = 1000, self = ORCH) =>
     appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry(tool, args, at(now) - ms, { content: [{ type: 'text', text: result }] }, undefined, at(now), self)) + '\n');
   t('create_project', { name: 'Eval guess game' }, 'ok', 1);
   t('create_session', { workers: 2 }, 'ok', 5);
@@ -90,7 +90,7 @@ function writePassingRun() {
 
   // The monitor nudged T-4, then flagged it stalled; p2 answered later.
   const log = new EventLog(join(dir, 'home'));
-  const data = (taskId, extra) => ({ projectId: project.id, taskId, contextId: 'c', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, from: 'orchestrator', to: 'p2', ...extra });
+  const data = (taskId: string, extra: Record<string, unknown>) => ({ projectId: project.id, taskId, contextId: 'c', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, from: 'orchestrator', to: 'p2', ...extra });
   log.append(project.id, 'task.updated', data('T-4', { by: 'orchestrator' }));
   log.append(project.id, 'task.updated', data('T-4', { by: 'system' }));
   log.append(project.id, 'task.updated', data('T-4', { by: 'system', stalled: true }));
@@ -100,11 +100,11 @@ function writePassingRun() {
 }
 
 /** Adds one call to the trace; `self` is the pane that made it. */
-function addCall(tool, args, { result, self = ORCH } = {}) {
+function addCall(tool: string, args: unknown, { result, self = ORCH }: { result?: string; self?: string } = {}) {
   appendFileSync(join(dir, 'trace.jsonl'), JSON.stringify(buildTraceEntry(tool, args, 0, result ? { content: [{ type: 'text', text: result }] } : undefined, undefined, 1, self)) + '\n');
 }
 
-const check = (report, id) => report.checks.find(c => c.id === id);
+const check = (report: Report, id: string) => report.checks.find(c => c.id === id)!;
 
 describe('classifyQuestion', () => {
   test.each([
