@@ -61,6 +61,8 @@ const createSessionProperties = {
   profile: { type: "string", description: "iTerm profile name (default profile if omitted)." }
 };
 
+const layoutItemProperties = Object.fromEntries(Object.entries(createSessionProperties).map(([k, v]) => [k, (({ description: _d, ...rest }) => rest)(v)]));
+
 const taskToolSchemas = (): Tools => [
   {
     name: "task_send",
@@ -106,7 +108,7 @@ const taskToolSchemas = (): Tools => [
         statusTimestampAfter: { type: "string", description: "ISO 8601: changed at or after." },
         pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Default 50." },
         pageToken: { type: "string" },
-        historyLength: { type: "integer", minimum: 0, description: "Last N messages per task. Default: all." },
+        historyLength: { type: "integer", minimum: 0, description: "Last N messages per task. Default: last message only." },
         includeArtifacts: { type: "boolean", description: "Default false." },
         projectId: taskProjectIdProperty
       }
@@ -330,16 +332,16 @@ export const listTools = async (): Promise<ListToolsResult> => ({
       description: "Runs several create_session layouts in order in one call (each can change which window is current). Returns each layout's panes or error.",
       inputSchema: {
         type: "object",
-        properties: { layouts: { type: "array", minItems: 1, items: { type: "object" }, description: "Each entry takes create_session's fields." } },
+        properties: { layouts: { type: "array", minItems: 1, items: { type: "object", properties: layoutItemProperties }, description: "Each entry takes the same fields as create_session, except workers/addTo/layout." } },
         required: ["layouts"]
       }
     },
     {
       name: "launch_agents",
-      description: "Starts several agents (the CLI you run in: Claude Code or opencode) at once, one per pane, concurrently. Each entry takes launch_agent's fields. Each succeeds or fails alone; a sessionId used twice, or a label used twice in one project, is rejected. Use it instead of launch_agent once per worker.",
+      description: "Starts agents in existing sessions, one per entry (use one entry for a single agent), all concurrently: cds into workingDirectory and runs the CLI you run in (claude or opencode) with the prompt as its brief (saved to a file first, so long prompts are safe). Names each pane and registers it in projectId if given. Each succeeds or fails alone; a sessionId used twice, or a label used twice in one project, is rejected. opencode: returns once it has taken its brief (up to about 45 s); Claude: returns at once and types the brief when the input box is ready. Watch with read_terminal_output; type with write_to_terminal.",
       inputSchema: {
         type: "object",
-        properties: { agents: { type: "array", minItems: 1, items: { type: "object", required: ["sessionId", "workingDirectory"] } } },
+        properties: { agents: { type: "array", minItems: 1, items: { type: "object", properties: launchAgentProperties, required: ["sessionId", "workingDirectory"] } } },
         required: ["agents"]
       }
     },
@@ -427,20 +429,20 @@ export const listTools = async (): Promise<ListToolsResult> => ({
     },
     {
       name: "relaunch_agent",
-      description: "Restarts the agent in a pane, keeping its label, role, brief, working directory and project entry: quits it (Ctrl-C until exited) and starts it again from the same brief, optionally on another model or with other flags. For a worker whose model is unavailable, whose brief never went in, or that should start over; it does not keep the old conversation. Returns what launch_agent returns.",
+      description: "Restarts the agent in a pane, keeping its label, role, brief, working directory and project entry: quits it (Ctrl-C until exited) and starts it again from the same brief, optionally on another model or with other flags. For a worker whose model is unavailable, whose brief never went in, or that should start over; it does not keep the old conversation. Returns what launch_agents returns per agent.",
       inputSchema: {
         type: "object",
         properties: {
           sessionId: { type: "string", description: "The agent's pane." },
           projectId: { type: "string", description: "Default: the project the pane is in." },
-          model: { type: "string", description: "As launch_agent." },
-          extraArgs: { type: "string", description: "As launch_agent." },
-          command: { type: "string", description: "As launch_agent." },
+          model: { type: "string", description: "As a launch_agents entry." },
+          extraArgs: { type: "string", description: "As a launch_agents entry." },
+          command: { type: "string", description: "As a launch_agents entry." },
           workingDirectory: { type: "string", description: "Only for a pane not in a project, or to change it." },
           promptFile: { type: "string", description: "Only for a pane not in a project, or for a different brief." },
           label: { type: "string", description: "Only to change it." },
           role: { type: "string", description: "Only to change it." },
-          skills: { type: "array", items: { type: "object" }, description: "Only to change them; as launch_agent." }
+          skills: { type: "array", items: { type: "object" }, description: "Only to change them; as a launch_agents entry." }
         },
         required: ["sessionId"]
       }
@@ -457,11 +459,6 @@ export const listTools = async (): Promise<ListToolsResult> => ({
         },
         required: ["sessionId"]
       }
-    },
-    {
-      name: "launch_agent",
-      description: "Starts an agent in an existing session: cds into workingDirectory and runs the CLI you run in (claude or opencode) with the prompt as its brief (saved to a file first, so long prompts are safe). Names the pane and registers it in projectId if given. opencode: returns once it has taken the brief (up to about 45 s); Claude: returns at once and types the brief when the input box is ready. Watch it with read_terminal_output; type into it with write_to_terminal.",
-      inputSchema: { type: "object", properties: launchAgentProperties, required: ["sessionId", "workingDirectory"] }
     },
     ...taskToolSchemas(),
     ...remoteToolSchemas(),

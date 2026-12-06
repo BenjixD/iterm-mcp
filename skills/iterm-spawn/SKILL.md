@@ -32,7 +32,7 @@ Use this for one extra session. For a plan with several action items, use the
    isn't split again. If the user asked for a tab, use `location: "tab"`
    instead.
 4. **Start it.**
-   - Agent: `launch_agent` with `sessionId`, `workingDirectory`, a short
+   - Agent: `launch_agents` with one entry: `sessionId`, `workingDirectory`, a short
      kebab-case `label`, `projectId` if any, and a `prompt` brief. It runs
      Claude Sonnet 5.5 unless the user asked for another model (`model`). The new
      session can't see this conversation, so the brief must stand alone: the

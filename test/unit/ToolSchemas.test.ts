@@ -2,7 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import { listTools } from '../../src/toolSchemas.js';
 
 // The tools/list payload is sent to every client on every turn. Baseline was
-// 38,771 bytes; it is now about 26,400. If you add a tool or a parameter,
+// 38,771 bytes; it is now about 26,450. If you add a tool or a parameter,
 // keep its text short; raise the budget only if the addition earns it.
 const BUDGET_BYTES = 27_500;
 const MAX_DESCRIPTION_CHARS = 1_000;
