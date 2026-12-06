@@ -1,7 +1,7 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { rmSync } from 'node:fs';
-import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI, MCP_TASKS_BINDING_URI } from '../../../src/A2ATypes.js';
+import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
 
 let world, port, c;
@@ -21,13 +21,13 @@ const send = async (text = 'Add retry to the client', params = {}, options = {})
 const worker = (taskId, input) => world.store.update('team', taskId, { by: 'api', ...input });
 
 describe('the Agent Card', () => {
-  test('is public, lists JSON-RPC first and then mcp-tasks, with streaming and the bearer scheme', async () => {
+  test('is public, lists only JSON-RPC, with streaming and the bearer scheme', async () => {
     const res = await fetch(`${c.base}/p/team/agents/api/.well-known/agent-card.json`);
     expect(res.status).toBe(200);
     const card = await res.json();
     expect(card.name).toBe('api');
-    expect(card.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC', MCP_TASKS_BINDING_URI]);
-    expect(card.supportedInterfaces[0]).toEqual({ url: `http://127.0.0.1:${port}/p/team/agents/api/`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' });
+    expect(card.supportedInterfaces).toEqual([{ url: `http://127.0.0.1:${port}/p/team/agents/api/`, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }]);
+    expect(JSON.stringify(card)).not.toContain('mcp-tasks');
     expect(card.capabilities).toMatchObject({ streaming: true, pushNotifications: false, extendedAgentCard: false });
     expect(card.capabilities.extensions[0].uri).toBe(TEAM_EXTENSION_URI);
     expect(card.securitySchemes).toEqual({ bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } } });

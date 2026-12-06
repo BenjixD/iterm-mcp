@@ -4,34 +4,37 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { AddressInfo } from 'node:net';
 import { buildAgentCard, cardRelativePath, ORCHESTRATOR_LABEL } from '../AgentCard.js';
-import type { Caller } from '../TaskTools.js';
-import type TaskTools from '../TaskTools.js';
+import type TaskService from './TaskService.js';
+import type { Caller, NudgeResult } from './TaskService.js';
 import type { Project, ProjectSession } from '../ProjectStore.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, A2AErrorName, AgentCard, Part, Task, TaskState, TERMINAL_STATES, toShortState } from '../A2ATypes.js';
 import type { RemoteGateway } from './contracts.js';
 import { RPC_CODES, RpcError, RpcId, RpcRequest, a2aError, invalidParams, parseRequest, rpcFailure, rpcResult, toRpcError } from './jsonrpc.js';
 import { StreamDeps, holdUntilSettled, openSse, streamTask } from './sse.js';
 import { servedCard } from './servedCard.js';
-import { TokenStore, remoteSessionId } from './tokens.js';
-import { remoteCanSee, stripTask } from './visibility.js';
+import { TokenStore } from './tokens.js';
+import { isExecutorMethod, runExecutor } from './executor.js';
+import { stripTask } from './visibility.js';
 
 /**
  * The A2A JSON-RPC binding over HTTP (docs/a2a-phase2.md, section 2), on
  * node:http. One server serves every member of every project:
  *
  *   GET  /p/<projectId>/agents/<label>/.well-known/agent-card.json   public
- *   POST /p/<projectId>/agents/<label>/                              JSON-RPC, bearer token
+ *   POST /p/<projectId>/agents/<label>/                              A2A JSON-RPC, bearer token of any member
+ *   POST /_agent/p/<projectId>/<label>/                              executor API, bearer token of <label>
  *   POST /_admin/...                                                 daemon admin token
  *
- * The token decides the sender (tokens.ts); the URL's label is the recipient.
- * Tasks live in the TaskStore, and the task tools' rules (TaskTools) decide
- * who may do what, so a remote sender is held to the same rules as a pane.
+ * The token decides the sender (tokens.ts); on the A2A endpoint the URL's
+ * label is the recipient. Tasks live in the TaskStore, and the rules of
+ * TaskService decide who may do what, so every caller, a remote agent or a
+ * pane, is held to the same rules.
  */
 
 export interface A2AServerDeps {
   /** $ITERM_MCP_HOME */
   home: string;
-  tools: TaskTools;
+  service: TaskService;
   gateway?: RemoteGateway;
   /** Bearer token for /_admin/*. */
   adminToken: string;
@@ -65,6 +68,8 @@ type Params = Record<string, unknown>;
 interface Ctx {
   project: Project;
   caller: Caller;
+  /** The caller is a local member (orchestrator, agent or shell), not a remote agent. */
+  local: boolean;
   /** The member the URL names. */
   target: string;
   request: RpcRequest;
@@ -135,11 +140,11 @@ function readParts(value: unknown): Part[] {
 }
 
 export function createA2AServer(deps: A2AServerDeps): A2AServer {
-  const { tools } = deps;
+  const service = deps.service;
   const home = deps.home;
   const tokens = deps.tokens ?? new TokenStore(home);
   const holdMs = deps.holdMs ?? DEFAULT_HOLD_MS;
-  const streamDeps: StreamDeps = { store: tools.store, events: tools.events, home, pollMs: deps.pollMs ?? 500, keepAliveMs: deps.keepAliveMs ?? 15_000 };
+  const streamDeps: StreamDeps = { store: service.store, events: service.events, home, pollMs: deps.pollMs ?? 500, keepAliveMs: deps.keepAliveMs ?? 15_000 };
   const aborts = new Set<AbortController>();
   let port = 0;
 
@@ -154,6 +159,18 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const path = new URL(req.url ?? '/', `http://${HOST}`).pathname;
     if (path.startsWith('/_admin/')) return admin(req, res, path);
+    const agent = /^\/_agent\/p\/([^/]+)\/([^/]+)\/?$/.exec(path);
+    if (agent) {
+      let projectId: string;
+      let label: string;
+      try {
+        projectId = decodeURIComponent(agent[1]);
+        label = decodeURIComponent(agent[2]);
+      } catch {
+        return sendJson(res, 400, { error: 'Bad path' });
+      }
+      return executorRpc(req, res, projectId, label);
+    }
     const m = /^\/p\/([^/]+)\/agents\/([^/]+)(\/.*)?$/.exec(path);
     if (!m) return sendJson(res, 404, { error: 'Not found. Agent Cards are at /p/<projectId>/agents/<label>/.well-known/agent-card.json' });
     let projectId: string;
@@ -172,7 +189,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
 
   function card(req: IncomingMessage, res: ServerResponse, projectId: string, label: string): void {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Use GET' }, { Allow: 'GET, HEAD' });
-    const project = tools.projects.get(projectId);
+    const project = service.projects.get(projectId);
     const found = project && member(project, label);
     if (!project || !found) return sendJson(res, 404, { error: `No agent ${label} in project ${projectId}` });
     let stored: AgentCard;
@@ -194,12 +211,40 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST with a JSON-RPC 2.0 request' }, { Allow: 'POST' });
 
     const token = bearer(req);
-    const project = tools.projects.get(projectId);
+    const project = service.projects.get(projectId);
     const sender = token && project ? tokens.resolve(project.id, token) : undefined;
-    const senderMember = project?.sessions.find(s => s.label === sender && s.kind === 'remote');
+    const senderMember = sender && project ? member(project, sender) : undefined;
     if (!project || !sender || !senderMember) return unauthorized(res, token);
     if (!member(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
+    const local = typeof senderMember === 'string' || senderMember.kind !== 'remote';
 
+    return serveRpc(req, res, async (request, signal) => {
+      const ctx: Ctx = { project, caller: { project, label: sender }, local, target, request, params: request.params ?? {}, res, signal };
+      await dispatch(ctx);
+    });
+  }
+
+  /** The executor API: the token must be the one of the member the URL names. */
+  async function executorRpc(req: IncomingMessage, res: ServerResponse, projectId: string, label: string): Promise<void> {
+    if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST with a JSON-RPC 2.0 request' }, { Allow: 'POST' });
+
+    const token = bearer(req);
+    const project = service.projects.get(projectId);
+    if (!project || !token || !member(project, label)) return unauthorized(res, token);
+    if (!tokens.verify(project.id, label, token)) {
+      if (tokens.resolve(project.id, token)) return sendJson(res, 403, { error: `This token does not belong to ${label}` });
+      return unauthorized(res, token);
+    }
+
+    return serveRpc(req, res, async (request, signal) => {
+      if (!isExecutorMethod(request.method)) throw new RpcError(RPC_CODES.MethodNotFound, `Method not found: ${request.method}`);
+      const result = await runExecutor(service, { project, label }, request.method, request.params ?? {}, signal);
+      sendJson(res, 200, rpcResult(request.id, result));
+    });
+  }
+
+  /** Checks the content type, reads one JSON-RPC request and runs `run` on it, answering its failures as JSON-RPC errors. */
+  async function serveRpc(req: IncomingMessage, res: ServerResponse, run: (request: RpcRequest, signal: AbortSignal) => Promise<void>): Promise<void> {
     if (!/^application\/(json|[\w.+-]+\+json)\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
       return sendJson(res, 415, rpcFailure(null, a2aError('ContentTypeNotSupportedError', 'Content-Type must be application/json')));
     }
@@ -224,16 +269,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
       aborts.add(controller);
       res.on('close', () => controller.abort());
       try {
-        const ctx: Ctx = {
-          project,
-          caller: { project, label: sender, pane: remoteSessionId(sender) },
-          target,
-          request,
-          params: request.params ?? {},
-          res,
-          signal: controller.signal,
-        };
-        await dispatch(ctx);
+        await run(request, controller.signal);
       } finally {
         aborts.delete(controller);
       }
@@ -267,8 +303,8 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
 
   /** A task the caller may see, else TaskNotFoundError (the same answer for a task that exists but is not theirs). */
   function visibleTask(ctx: Ctx, taskId: string): Task {
-    const task = tools.store.get(ctx.project.id, taskId);
-    if (!task || !remoteCanSee(ctx.caller.label, task)) throw a2aError('TaskNotFoundError', `Task ${taskId} not found`, { taskId });
+    const task = service.store.get(ctx.project.id, taskId);
+    if (!task || !service.canSee(ctx.caller, task)) throw a2aError('TaskNotFoundError', `Task ${taskId} not found`, { taskId });
     return task;
   }
 
@@ -287,10 +323,11 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     const contextId = typeof message.contextId === 'string' && message.contextId !== '' ? message.contextId : undefined;
 
     let task: Task;
+    let nudge: NudgeResult = { nudged: false };
     if (typeof message.taskId === 'string' && message.taskId !== '') {
       const known = visibleTask(ctx, message.taskId);
       if (contextId && known.contextId && contextId !== known.contextId) throw invalidParams(`message.contextId ${contextId} does not match the task's context`);
-      task = (await tools.replyTo(caller, message.taskId, parts)).task;
+      ({ task, nudge } = await service.replyTo(caller, message.taskId, parts));
     } else {
       const to = member(project, target);
       if (typeof to === 'object' && to.kind === 'remote') {
@@ -298,13 +335,14 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
         const text = parts.filter(p => typeof p.text === 'string').map(p => p.text).join('\n');
         if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');
         const sent = await deps.gateway.send({ projectId: project.id, from: caller.label, to: target, message: text, ...(contextId ? { contextId } : {}) });
-        const mirrored = tools.store.get(project.id, sent.taskId);
+        const mirrored = service.store.get(project.id, sent.taskId);
         if (!mirrored) throw new RpcError(RPC_CODES.InternalError, 'Internal error');
         task = mirrored;
       } else {
-        const sent = await tools.sendOne(caller, target, parts, contextId);
+        const sent = await service.sendOne(caller, target, parts, contextId);
         if (!sent.task) throw invalidParams(sent.error ?? 'The task could not be created');
         task = sent.task;
+        nudge = { nudged: sent.nudged, ...(sent.error ? { error: sent.error } : {}), ...(sent.warning ? { warning: sent.warning } : {}) };
       }
     }
 
@@ -318,7 +356,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
       const settled = await holdUntilSettled(streamDeps, project.id, task.id, holdMs, signal);
       if (settled) task = settled;
     }
-    return { task: stripTask(task, historyLength) };
+    return { task: stripTask(task, historyLength), ...(ctx.local ? { nudge } : {}) };
   }
 
   function getTask(ctx: Ctx): Task {
@@ -338,7 +376,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     if (params.pageSize !== undefined && params.pageSize !== null && params.pageSize !== 0) args.pageSize = params.pageSize;
     const historyLength = countParam(params, 'historyLength');
     if (historyLength !== undefined) args.historyLength = historyLength;
-    const page = tools.listFor(ctx.caller, args);
+    const page = service.listFor(ctx.caller, args);
     return {
       tasks: page.tasks.map(t => {
         const { artifacts, ...rest } = stripTask(t, page.historyLength);
@@ -350,11 +388,13 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     };
   }
 
-  async function cancelTask(ctx: Ctx): Promise<Task> {
+  async function cancelTask(ctx: Ctx): Promise<Task & { nudge?: NudgeResult }> {
     const id = textParam(ctx.params, 'id');
     visibleTask(ctx, id);
-    const { task } = await tools.cancelAs(ctx.caller, id);
-    return stripTask(task);
+    const metadata = ctx.params.metadata;
+    const reason = metadata && typeof metadata === 'object' && typeof (metadata as Params).reason === 'string' && (metadata as Params).reason !== '' ? (metadata as Params).reason as string : undefined;
+    const { task, nudge } = await service.cancelAs(ctx.caller, id, reason);
+    return { ...stripTask(task), ...(ctx.local ? { nudge } : {}) };
   }
 
   async function subscribe(ctx: Ctx): Promise<void> {

@@ -756,3 +756,120 @@ describe('task_list', () => {
     expect((await byId({ to: 'api', historyLength: 10 }))['T-1']).toEqual(['one', 'on it']);
   });
 });
+
+describe('remote members', () => {
+  let calls, reply, gateway, nudges;
+  const card = { name: 'Remote Researcher', description: 'Looks things up', supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], version: '1.0.0', capabilities: {}, defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [{ id: 'r', name: 'R', description: 'R', tags: ['r'] }] };
+
+  beforeEach(() => {
+    process.env.ITERM_MCP_A2A = '1';
+    process.env.ITERM_MCP_A2A_HTTP = '1';
+    projects.addRemoteMember('team', { label: 'helper', role: 'Researcher', cardUrl: 'http://remote.example/helper/.well-known/agent-card.json', card });
+    calls = [];
+    nudges = [];
+    reply = {
+      send: (body) => {
+        const task = store.create('team', { from: body.from, to: body.to, message: body.message, idPrefix: 'R', contextId: body.contextId, remote: { label: body.to, taskId: 'rt-1', cardUrl: 'http://x' } });
+        return { taskId: task.id, remoteTaskId: 'rt-1' };
+      },
+      reply: () => undefined,
+      cancel: () => undefined,
+    };
+    gateway = {
+      send: async (body) => { calls.push(['send', body]); return reply.send(body); },
+      reply: async (body) => { calls.push(['reply', body]); return reply.reply(body); },
+      cancel: async (body) => { calls.push(['cancel', body]); return reply.cancel(body); },
+    };
+    service = new TaskService({ store, projects, events: log, gateway, send: async (messages) => { nudges.push(...messages); return messages.map(m => ({ sessionId: m.sessionId, ok: true })); } });
+  });
+
+  test('task_send goes to the gateway, creates R-1 and never nudges', async () => {
+    const result = await call('task_send', { to: 'helper', message: 'Find the capital of France' });
+    expect(result).toEqual([{ taskId: 'R-1', to: 'helper', nudged: false }]);
+    expect(calls).toEqual([['send', { projectId: 'team', from: 'orchestrator', to: 'helper', message: 'Find the capital of France', contextId: CONTEXT }]]);
+    expect(nudges).toEqual([]);
+  });
+
+  test('task_send to a pane and a remote member in one call', async () => {
+    const result = await call('task_send', { to: ['api', 'helper'], message: 'both' });
+    expect(result.map(r => [r.to, r.taskId])).toEqual([['api', 'T-1'], ['helper', 'R-1']]);
+    expect(nudges.map(n => n.sessionId)).toEqual([API]);
+  });
+
+  test("an error from the gateway is that recipient's error", async () => {
+    reply.send = () => { throw new Error('VersionNotSupportedError: nope'); };
+    expect(await call('task_send', { to: 'helper', message: 'x' })).toEqual([{ to: 'helper', nudged: false, error: 'VersionNotSupportedError: nope' }]);
+    expect(store.list('team')).toEqual([]);
+  });
+
+  test('refused without ITERM_MCP_A2A_HTTP=1, without a gateway, and for a remote with no card URL', async () => {
+    const saved = process.env.ITERM_MCP_A2A_HTTP;
+    delete process.env.ITERM_MCP_A2A_HTTP;
+    try {
+      expect((await call('task_send', { to: 'helper', message: 'x' }))[0].error).toMatch(/ITERM_MCP_A2A_HTTP=1/);
+    } finally {
+      process.env.ITERM_MCP_A2A_HTTP = saved;
+    }
+    const bare = new TaskService({ store, projects, events: log });
+    expect((await bare.sendMany(bare.caller('team', 'orchestrator'), { to: 'helper', message: 'x' }))[0].error).toMatch(/no remote gateway/);
+    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
+    expect((await call('task_send', { to: 'caller', message: 'x' }))[0].error).toMatch(/without a card URL/);
+    expect(calls).toEqual([]);
+  });
+
+  test('task_reply and task_cancel on an R-* task go to the gateway and report the stored state', async () => {
+    await call('task_send', { to: 'helper', message: 'x' });
+    store.update('team', 'R-1', { by: 'helper', state: 'TASK_STATE_INPUT_REQUIRED', message: 'Which?' });
+    calls.length = 0;
+    reply.reply = (body) => { store.update('team', body.taskId, { by: body.from, message: body.message, state: 'TASK_STATE_WORKING' }); };
+    expect(await call('task_reply', { taskId: 'R-1', message: 'France' })).toEqual({ taskId: 'R-1', state: 'working', nudged: false });
+    expect(calls).toEqual([['reply', { projectId: 'team', from: 'orchestrator', taskId: 'R-1', message: 'France' }]]);
+
+    calls.length = 0;
+    reply.cancel = (body) => { store.update('team', body.taskId, { by: body.from, state: 'TASK_STATE_CANCELED', message: body.reason }); };
+    expect(await call('task_cancel', { taskId: 'R-1', reason: 'not needed' })).toEqual({ taskId: 'R-1', state: 'canceled', nudged: false });
+    expect(calls).toEqual([['cancel', { projectId: 'team', from: 'orchestrator', taskId: 'R-1', reason: 'not needed' }]]);
+    expect(nudges).toEqual([]);
+  });
+
+  test('the local rules still apply before anything goes out', async () => {
+    await call('task_send', { to: 'helper', message: 'x' });
+    store.update('team', 'R-1', { by: 'helper', state: 'TASK_STATE_COMPLETED', message: 'done' });
+    calls.length = 0;
+    expect(await errorOf(call('task_reply', { taskId: 'R-1', message: 'more' }))).toMatch(/already completed/);
+    expect(await errorOf(call('task_cancel', { taskId: 'R-1' }))).toMatch(/TaskNotCancelableError/);
+    as('api');
+    expect(await errorOf(call('task_cancel', { taskId: 'R-1' }))).toMatch(/Not allowed/);
+    expect(calls).toEqual([]);
+  });
+
+  test('task_get, task_list and task_wait work on R-* tasks', async () => {
+    await call('task_send', { to: 'helper', message: 'Find it' });
+    const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
+    store.update('team', 'R-1', { by: 'helper', state: 'TASK_STATE_COMPLETED', message: 'Paris', artifacts: [{ name: 'answer', parts: [{ text: 'Paris' }] }] });
+    const waited = await call('task_wait', { cursor, timeoutSeconds: 0 });
+    expect(waited.changed).toEqual([expect.objectContaining({ id: 'R-1', to: 'helper', state: 'completed', lastMessage: 'Paris' })]);
+    const got = await call('task_get', { taskId: 'R-1' });
+    expect(got).toMatchObject({ id: 'R-1', from: 'orchestrator', to: 'helper', state: 'completed' });
+    expect(got.history.map(h => [h.from, h.text])).toEqual([['orchestrator', 'Find it'], ['helper', 'Paris']]);
+    expect((await call('task_list', { to: 'helper' })).tasks.map(t => t.id)).toEqual(['R-1']);
+  });
+
+  test('a stalled remote task shows in task_wait attention', async () => {
+    await call('task_send', { to: 'helper', message: 'Find it' });
+    const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
+    store.update('team', 'R-1', { by: 'system', stalled: true });
+    log.append('team', 'worker.attention', { projectId: 'team', label: 'helper', sessionId: 'remote:helper', kind: 'stalled', state: 'remote', reason: 'R-1', confidence: 'confirmed' });
+    const waited = await call('task_wait', { cursor, timeoutSeconds: 0 });
+    expect(waited.attention).toEqual([{ label: 'helper', kind: 'stalled', reason: 'R-1', tasks: ['R-1'] }]);
+  });
+});
+
+describe('cancelling a wait', () => {
+  test('an aborted signal ends a wait that would otherwise run to its timeout', async () => {
+    const ac = new AbortController();
+    service = new TaskService({ store, projects, events: log, now: () => clock, sleep: async ms => { clock += ms; ac.abort(); } });
+    await expect(service.wait(service.caller('team', 'orchestrator'), { timeoutSeconds: 30 }, ac.signal)).rejects.toThrow(/cancelled/);
+    expect(clock).toBeLessThan(5000);
+  });
+});

@@ -97,6 +97,11 @@ export class TokenStore {
     return this.read(projectId).tokens.find(t => t.sha256 === hash)?.label;
   }
 
+  /** True if `token` was issued for `label` in this project. */
+  verify(projectId: string, label: string, token: string): boolean {
+    return this.resolve(projectId, token) === label;
+  }
+
   has(projectId: string, label: string): boolean {
     return this.read(projectId).tokens.some(t => t.label === label);
   }

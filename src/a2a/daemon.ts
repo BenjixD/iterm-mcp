@@ -1,14 +1,16 @@
 #!/usr/bin/env node
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ProjectStore, { defaultHome } from '../ProjectStore.js';
 import TaskStore from '../TaskStore.js';
 import EventLog from '../EventLog.js';
-import TaskTools from '../TaskTools.js';
+import TaskService from './TaskService.js';
+import SessionIO from '../SessionIO.js';
 import SessionManager from '../SessionManager.js';
+import WorkerMonitor from '../WorkerMonitor.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
 import { createRemoteGateway } from './remote.js';
 import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
@@ -17,10 +19,11 @@ import type { A2AServer } from './server.js';
 import type { OutgoingMessage, SendResult } from '../SessionIO.js';
 
 /**
- * The A2A daemon (docs/a2a-phase2.md, section 1): one process per
- * $ITERM_MCP_HOME that serves the JSON-RPC binding and hosts the remote
- * gateway. Its state is in the project files; what it keeps in memory (open
- * streams, followed tasks) is rebuilt at start. It listens on loopback only,
+ * The A2A daemon (docs/a2a-phase2.md, section 1, and docs/a2a-local.md): one
+ * process per $ITERM_MCP_HOME. It serves the JSON-RPC binding and the
+ * executor API, hosts the remote gateway, runs the pane monitor, and is the
+ * only writer of tasks. Its state is in the project files; what it keeps in
+ * memory (open streams, followed tasks) is rebuilt at start. It listens on loopback only,
  * records itself in $ITERM_MCP_HOME/a2a/daemon.json (mode 0600), and exits
  * after IDLE_MS with nothing to do.
  *
@@ -45,6 +48,13 @@ export interface DaemonOptions {
   pollMs?: number;
   holdMs?: number;
   now?: () => number;
+  /**
+   * The pane monitor (WorkerMonitor), polled every monitorPollMs. Default: one
+   * reading the panes of iTerm; `false` runs none.
+   */
+  monitor?: Pick<WorkerMonitor, 'poll'> | false;
+  /** How often the monitor looks at the panes. Default ITERM_MCP_EVENT_POLL_MS, else 4000. */
+  monitorPollMs?: number;
 }
 
 export interface Daemon {
@@ -99,6 +109,27 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
   }
 }
 
+/**
+ * The monitor of the panes of every project. For end-to-end tests,
+ * ITERM_MCP_TEST_SCREENS names a directory whose files are the panes, named by
+ * session id.
+ */
+function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, send?: DaemonOptions['send']): WorkerMonitor {
+  const fake = process.env.ITERM_MCP_TEST_SCREENS;
+  return new WorkerMonitor({
+    store: projects,
+    log: events,
+    tasks,
+    livePanes: fake
+      ? async () => new Set(readdirSync(fake))
+      : async () => new Set((await new SessionManager().listSessions()).map(s => s.sessionId)),
+    readScreen: fake
+      ? async id => readFileSync(join(fake, id), 'utf8')
+      : id => new SessionIO().readContents(id),
+    ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
+  });
+}
+
 function preferredPort(home: string, options: DaemonOptions): { port: number; explicit: boolean } {
   const fromEnv = process.env.ITERM_MCP_A2A_PORT;
   const given = options.port ?? (fromEnv ? Number(fromEnv) : undefined);
@@ -130,18 +161,18 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   let gateway: RemoteGateway | undefined;
   let server: A2AServer | undefined;
   let timer: NodeJS.Timeout | undefined;
+  let monitorTimer: NodeJS.Timeout | undefined;
   try {
     const projects = new ProjectStore(home);
     const events = new EventLog(home);
     const store = new TaskStore(home);
-    const tools = new TaskTools({
-      store, projects, events,
-      ...(options.send ? { send: options.send } : {}),
-      self: () => undefined,
-    });
     gateway = (options.createGateway ?? createRemoteGateway)({ home, ...(options.now ? { now: options.now } : {}) });
+    const service = new TaskService({
+      store, projects, events, gateway,
+      ...(options.send ? { send: options.send } : {}),
+    });
     const adminToken = randomBytes(24).toString('hex');
-    server = createA2AServer({ home, tools, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
+    server = createA2AServer({ home, service, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
 
     const { port: wanted, explicit } = preferredPort(home, options);
     let port: number;
@@ -173,6 +204,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const stop = (): Promise<void> => {
       stopping ??= (async () => {
         if (timer) clearInterval(timer);
+        if (monitorTimer) clearInterval(monitorTimer);
         await gateway!.stop().catch(() => undefined);
         await server!.close();
         if (readDaemonInfo(home)?.pid === process.pid) rmSync(daemonInfoPath(home), { force: true });
@@ -182,6 +214,25 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       })();
       return stopping;
     };
+
+    if (options.monitor !== false) {
+      const monitor = options.monitor ?? defaultMonitor(projects, events, store, options.send);
+      let polling = false;
+      const tick = async () => {
+        if (polling) return;
+        polling = true;
+        try {
+          await monitor.poll();
+        } catch {
+          // A failed round (iTerm busy, a pane gone) is retried on the next tick.
+        } finally {
+          polling = false;
+        }
+      };
+      monitorTimer = setInterval(() => void tick(), options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || 4_000));
+      monitorTimer.unref();
+      void tick();
+    }
 
     let checking = false;
     timer = setInterval(async () => {
@@ -200,6 +251,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     return { info, server, gateway, done, stop };
   } catch (error) {
     if (timer) clearInterval(timer);
+    if (monitorTimer) clearInterval(monitorTimer);
     await gateway?.stop().catch(() => undefined);
     await server?.close().catch(() => undefined);
     rmSync(join(dir, 'daemon.lock'), { force: true });

@@ -65,12 +65,11 @@ describe('stripping', () => {
 describe('the served card', () => {
   const project = { id: 'team', name: 'Team', sessions: [{ sessionId: 'A', label: 'api', kind: 'agent' }] };
 
-  test('puts JSON-RPC first and keeps what was there', () => {
+  test('lists only the JSON-RPC interface, at the daemon address', () => {
     const stored = buildAgentCard(project, project.sessions[0]);
     const served = servedCard(stored, 4242, 'team', 'api');
-    expect(served.supportedInterfaces).toHaveLength(2);
-    expect(served.supportedInterfaces[0]).toEqual({ url: 'http://127.0.0.1:4242/p/team/agents/api/', protocolBinding: 'JSONRPC', protocolVersion: '1.0' });
-    expect(served.supportedInterfaces[1]).toEqual(stored.supportedInterfaces[0]);
+    expect(served.supportedInterfaces).toEqual([{ url: 'http://127.0.0.1:4242/p/team/agents/api/', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }]);
+    expect(stored.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
     expect(stored.capabilities.streaming).toBe(false);
     expect(served.capabilities.streaming).toBe(true);
     expect(served.skills).toEqual(stored.skills);

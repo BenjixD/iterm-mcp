@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
 import EventLog from '../../../src/EventLog.js';
 import TaskStore from '../../../src/TaskStore.js';
-import TaskTools from '../../../src/TaskTools.js';
+import TaskService from '../../../src/a2a/TaskService.js';
 import { TokenStore, issueRemoteToken } from '../../../src/a2a/tokens.js';
 import { createA2AServer } from '../../../src/a2a/server.js';
 
@@ -13,7 +13,7 @@ export const ORCH = 'ORCH-PANE';
 export const API = 'API-PANE';
 export const WEB = 'WEB-PANE';
 
-/** A temp ITERM_MCP_HOME with project "team": orchestrator, agents api and web, and remote members guest and other with tokens. */
+/** A temp ITERM_MCP_HOME with project "team": orchestrator, agents api and web (tokens in `local`), and remote members guest and other with tokens. */
 export function makeWorld(options = {}) {
   const home = mkdtempSync(join(tmpdir(), 'iterm-mcp-a2a-'));
   const projects = new ProjectStore(home);
@@ -25,12 +25,8 @@ export function makeWorld(options = {}) {
   const tokens = new TokenStore(home);
   const guest = issueRemoteToken(projects, tokens, 'team', 'guest', 'A remote reviewer').token;
   const other = issueRemoteToken(projects, tokens, 'team', 'other').token;
+  const local = Object.fromEntries(['orchestrator', 'api', 'web'].map(label => [label, tokens.issue('team', label)]));
   const sent = [];
-  const tools = new TaskTools({
-    store, projects, events,
-    self: () => undefined,
-    send: async (messages) => messages.map(m => { sent.push(m); return { sessionId: m.sessionId, ok: true }; }),
-  });
   const gatewayCalls = [];
   const gateway = {
     send: async (input) => { gatewayCalls.push(['send', input]); throw new Error('UnsupportedOperationError: fake gateway'); },
@@ -42,8 +38,12 @@ export function makeWorld(options = {}) {
     stop: async () => {},
     ...(options.gateway ?? {}),
   };
-  const server = createA2AServer({ home, tools, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens });
-  return { home, projects, events, store, tokens, tools, sent, gateway, gatewayCalls, server, guest, other };
+  const service = new TaskService({
+    store, projects, events, gateway,
+    send: async (messages) => messages.map(m => { sent.push(m); return { sessionId: m.sessionId, ok: true }; }),
+  });
+  const server = createA2AServer({ home, service, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens });
+  return { home, projects, events, store, tokens, service, sent, gateway, gatewayCalls, server, guest, other, local };
 }
 
 export function client(world, port) {

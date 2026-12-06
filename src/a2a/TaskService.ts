@@ -533,8 +533,8 @@ export default class TaskService {
     return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`) };
   }
 
-  /** task_wait: waits for changes to the tasks the caller sent or was assigned (the orchestrator: all), or to `taskIds`. */
-  async wait(caller: Caller, args: Args) {
+  /** task_wait: waits for changes to the tasks the caller sent or was assigned (the orchestrator: all), or to `taskIds`. A cancelled `signal` ends the wait. */
+  async wait(caller: Caller, args: Args, signal?: AbortSignal) {
     const { project, label } = caller;
     const isOrchestrator = label === 'orchestrator';
 
@@ -610,6 +610,7 @@ export default class TaskService {
         return { changed: tasks.map(compactTask), timedOut: true, ...this.pending(project.id, returnWhen, explicit, allSet, tasks), cursor: cursor(), ...extra };
       }
       if (fresh.length) seen = fresh[fresh.length - 1].seq;
+      if (signal?.aborted) throw new Error('The wait was cancelled.');
       await this.sleep(Math.min(this.pollMs, Math.max(0, deadline - this.now())));
     }
   }
