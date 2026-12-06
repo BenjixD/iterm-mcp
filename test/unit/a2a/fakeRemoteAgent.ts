@@ -1,4 +1,5 @@
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 
 /**
@@ -6,11 +7,22 @@ import { randomUUID } from 'node:crypto';
  * JSON-RPC (SendMessage, GetTask, CancelTask) and SubscribeToTask over SSE.
  * Tests drive the task with `update()`, which also feeds open streams.
  */
-export async function startFakeRemote(options = {}) {
+/** The JSON this fake sends and receives is whatever the test makes it; no schema is enforced. */
+type Json = Record<string, any>;
+
+export interface FakeRemoteOptions {
+  streaming?: boolean;
+  token?: string;
+  interfaces?: Json[];
+  wrapSendResult?: boolean;
+  card?: Json;
+}
+
+export async function startFakeRemote(options: FakeRemoteOptions = {}) {
   const opts = { streaming: false, token: undefined, interfaces: undefined, wrapSendResult: true, ...options };
-  const tasks = new Map();
-  const streams = new Set(); // { taskId, res }
-  const requests = [];
+  const tasks = new Map<string, Json>();
+  const streams = new Set<{ taskId: string; res: ServerResponse }>();
+  const requests: Json[] = [];
   const agent = {
     tasks,
     requests,
@@ -18,23 +30,25 @@ export async function startFakeRemote(options = {}) {
     /** Fail this many more calls, then work again. */
     failNext: 0,
     brokenStreams: false,
-    rpc: (method) => requests.filter(r => r.body?.method === method),
+    rpc: (method: string) => requests.filter(r => r.body?.method === method),
     url: '',
     cardUrl: '',
+    card: {} as Json,
+    messageOnly: false,
     close: async () => {
       for (const s of streams) s.res.end();
       streams.clear();
-      await new Promise(resolve => { server.close(resolve); server.closeAllConnections?.(); });
+      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections?.(); });
     },
     closeStreams: () => { for (const s of streams) s.res.end(); streams.clear(); },
     /** Changes a task and tells the streams: { state?, message?: string, artifacts?: [{artifactId,name,parts,...}], chunks?: boolean } */
-    update(taskId, change) {
-      const task = tasks.get(taskId);
+    update(taskId: string, change: { state?: string; message?: string; artifacts?: Json[]; inHistory?: boolean }) {
+      const task = tasks.get(taskId)!;
       const stamp = new Date().toISOString();
-      const send = (event) => {
+      const send = (event: Json) => {
         for (const s of [...streams]) if (s.taskId === taskId) { s.res.write(`data: ${JSON.stringify({ jsonrpc: '2.0', id: 1, result: event })}\n\n`); }
       };
-      let message;
+      let message: Json | undefined;
       if (change.message !== undefined) {
         message = { messageId: randomUUID(), taskId, contextId: task.contextId, role: 'ROLE_AGENT', parts: [{ text: change.message }] };
         if (change.inHistory !== false) task.history.push(message);
@@ -52,17 +66,17 @@ export async function startFakeRemote(options = {}) {
     },
   };
 
-  const json = (res, status, body, headers = {}) => {
+  const json = (res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) => {
     res.writeHead(status, { 'Content-Type': 'application/json', ...headers });
     res.end(JSON.stringify(body));
   };
-  const rpcError = (res, id, code, message) => json(res, 200, { jsonrpc: '2.0', id, error: { code, message } });
+  const rpcError = (res: ServerResponse, id: unknown, code: number, message: string) => json(res, 200, { jsonrpc: '2.0', id, error: { code, message } });
 
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', chunk => { raw += chunk; });
     req.on('end', () => {
-      const url = new URL(req.url, 'http://x');
+      const url = new URL(req.url!, 'http://x');
       if (req.method === 'GET' && url.pathname === '/.well-known/agent-card.json') {
         requests.push({ kind: 'card', headers: req.headers });
         return json(res, 200, agent.card);
@@ -75,10 +89,10 @@ export async function startFakeRemote(options = {}) {
       }
       if (agent.failNext > 0) { agent.failNext--; return json(res, 500, { error: 'boom' }); }
       if (agent.failing) return json(res, 500, { error: 'boom' });
-      const { id, method, params } = body;
+      const { id, method, params } = body!;
       if (method === 'SendMessage') {
         const message = params.message;
-        let task;
+        let task: Json | undefined;
         if (message.taskId) {
           task = tasks.get(message.taskId);
           if (!task) return rpcError(res, id, -32001, 'Task not found');
@@ -124,8 +138,8 @@ export async function startFakeRemote(options = {}) {
       return rpcError(res, id, -32601, 'Method not found');
     });
   });
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
-  const port = server.address().port;
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const port = (server.address() as AddressInfo).port;
   agent.url = `http://127.0.0.1:${port}`;
   agent.cardUrl = `${agent.url}/.well-known/agent-card.json`;
   agent.card = {
@@ -146,7 +160,7 @@ export async function startFakeRemote(options = {}) {
   return agent;
 }
 
-export const until = async (check, ms = 4000) => {
+export const until = async <T>(check: () => T | Promise<T>, ms = 4000) => {
   const end = Date.now() + ms;
   for (;;) {
     const v = await check();
