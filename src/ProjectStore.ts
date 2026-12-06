@@ -14,7 +14,21 @@ import { buildAgentCards, buildContextMessage, writeTeamArtifacts } from './Agen
  * that talks to this server — the orchestrator and the workers it launches.
  */
 
-export type SessionKind = 'agent' | 'shell';
+/**
+ * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
+ * its sessionId is a placeholder `remote:<label>` and is never typed into.
+ */
+export type SessionKind = 'agent' | 'shell' | 'remote';
+
+/** What iterm-mcp knows about a remote member. */
+export interface RemoteMember {
+  /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
+  cardUrl?: string;
+  /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
+  credentialRef?: string;
+  /** When its card was last fetched (ISO 8601). */
+  cardFetchedAt?: string;
+}
 
 /** A skill a member advertises in its Agent Card (A2A AgentSkill). Missing id and tags are filled in when the card is built. */
 export interface ProjectSkill {
@@ -29,6 +43,8 @@ export interface ProjectSession {
   sessionId: string;
   label: string;
   kind: SessionKind;
+  /** Only for kind 'remote'. */
+  remote?: RemoteMember;
   workingDirectory?: string;
   briefPath?: string;
   /** What this member is responsible for; shown in the team file. */

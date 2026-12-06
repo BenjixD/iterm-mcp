@@ -179,7 +179,76 @@ export interface AgentCard {
   defaultOutputModes: string[];
   skills: AgentSkill[];
   iconUrl?: string;
+  securitySchemes?: Record<string, SecurityScheme>;
+  securityRequirements?: SecurityRequirement[];
 }
+
+/** A2A 4.5.3 */
+export interface HTTPAuthSecurityScheme {
+  /** e.g. "Bearer". */
+  scheme: string;
+  bearerFormat?: string;
+  description?: string;
+}
+
+/** A2A 4.5.2 */
+export interface APIKeySecurityScheme {
+  location: 'query' | 'header' | 'cookie';
+  name: string;
+  description?: string;
+}
+
+/** A2A 4.5.1: exactly one member is set (only the schemes iterm-mcp uses are typed). */
+export interface SecurityScheme {
+  httpAuthSecurityScheme?: HTTPAuthSecurityScheme;
+  apiKeySecurityScheme?: APIKeySecurityScheme;
+}
+
+/** e.g. { schemes: { bearer: { list: [] } } } */
+export interface SecurityRequirement {
+  schemes: Record<string, { list: string[] }>;
+}
+
+/** The standard JSON-RPC binding's protocolBinding value (A2A 5.3, 9). */
+export const JSONRPC_BINDING = 'JSONRPC';
+
+/** A2A 3.2.2 */
+export interface SendMessageConfiguration {
+  acceptedOutputModes?: string[];
+  historyLength?: number;
+  /** Default false: wait until the task is terminal or interrupted. */
+  returnImmediately?: boolean;
+}
+
+/** A2A 3.2.1 */
+export interface SendMessageRequest {
+  tenant?: string;
+  message: Message;
+  configuration?: SendMessageConfiguration;
+  metadata?: Record<string, unknown>;
+}
+
+/** A2A 3.2.3: exactly one member is set. Also the shape of each SSE event's data. */
+export interface StreamResponse {
+  task?: Task;
+  message?: Message;
+  statusUpdate?: TaskStatusUpdateEvent;
+  artifactUpdate?: TaskArtifactUpdateEvent;
+}
+
+/** A2A 5.4: JSON-RPC error codes. */
+export const A2A_ERROR_CODES = {
+  TaskNotFoundError: -32001,
+  TaskNotCancelableError: -32002,
+  PushNotificationNotSupportedError: -32003,
+  UnsupportedOperationError: -32004,
+  ContentTypeNotSupportedError: -32005,
+  InvalidAgentResponseError: -32006,
+  ExtendedAgentCardNotConfiguredError: -32007,
+  ExtensionSupportRequiredError: -32008,
+  VersionNotSupportedError: -32009,
+} as const;
+export type A2AErrorName = keyof typeof A2A_ERROR_CODES;
 
 /** Key under Task/Message metadata for iterm-mcp's own fields: the team extension's URI. */
 export const ITERM_META = TEAM_EXTENSION_URI;
@@ -199,6 +268,8 @@ export interface ItermTaskMeta {
   stalled?: boolean;
   /** The monitor already nudged the assignee about it. Cleared by any update. */
   stallNudged?: boolean;
+  /** Set on a task mirrored from a remote A2A agent (local id R-<n>): where it lives there. */
+  remote?: { label: string; taskId: string; contextId?: string; cardUrl: string };
 }
 
 /** What iterm-mcp keeps in `message.metadata[ITERM_META]`. */
