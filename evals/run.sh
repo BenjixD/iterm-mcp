@@ -7,8 +7,14 @@
 # evals/runs/<scenario>-<timestamp>/: the transcript, the tool-call trace, the
 # project registry, the players' files, and the graded report.
 #
+# With --a2a the same scenario runs with A2A tasks instead of screen messages:
+# the orchestrator's server gets ITERM_MCP_A2A=1 (the players inherit it), the
+# orchestrator uses task_send and task_wait, and the players answer with
+# task_update. Use evals/compare.sh to run both modes and compare them.
+#
 # Usage: evals/run.sh [--scenario guess-game] [--players 3] [--max 10]
-#                     [--model <model>] [--repeat 1] [--time-limit 1800]
+#                     [--model <model>] [--repeat 1] [--time-limit 1800] [--a2a]
+# Set EVAL_RUN_LIST to a file to have each run folder appended to it.
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -18,6 +24,7 @@ max=10
 model=""
 repeat=1
 time_limit=1800
+a2a=false
 
 die() { echo "error: $*" >&2; exit 2; }
 
@@ -29,13 +36,17 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift 2 ;;
     --repeat) repeat="$2"; shift 2 ;;
     --time-limit) time_limit="$2"; shift 2 ;;
-    -h|--help) sed -n '2,11p' "$0"; exit 0 ;;
+    --a2a) a2a=true; shift ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
 done
 
 SCEN="$ROOT/evals/scenarios/$scenario"
 [ -d "$SCEN" ] || die "no scenario at $SCEN"
+suffix=""
+[ "$a2a" = true ] && suffix="-a2a"
+[ -f "$SCEN/prompt$suffix.md" ] && [ -f "$SCEN/worker-brief$suffix.md" ] || die "scenario $scenario has no prompt$suffix.md and worker-brief$suffix.md"
 [ -n "${ITERM_SESSION_ID:-}" ] || die "run this from an iTerm2 pane (ITERM_SESSION_ID is not set)"
 [ -f "$ROOT/build/index.js" ] && [ -f "$ROOT/build/eval/cli.js" ] || die "run 'npm run build' first"
 command -v claude >/dev/null || die "claude is not on PATH"
@@ -64,13 +75,25 @@ for run in $(seq 1 "$repeat"); do
   chmod +x "$EVAL_DIR/pick.sh"
   PICK="$EVAL_DIR/pick.sh"
   WORKER_ARGS="--permission-mode acceptEdits --allowedTools 'Bash($PICK:*)'"
+  a2a_env=""
+  orchestrator_tools=(mcp__iterm-mcp Skill Read)
+  if [ "$a2a" = true ]; then
+    # Players need the task tools, from the same build as the orchestrator's server.
+    cat > "$EVAL_DIR/player-mcp.json" <<JSON
+{ "mcpServers": { "iterm-mcp": { "command": "node", "args": ["$ROOT/build/index.js"] } } }
+JSON
+    WORKER_ARGS="$WORKER_ARGS 'mcp__iterm-mcp__task_get' 'mcp__iterm-mcp__task_update' --mcp-config $EVAL_DIR/player-mcp.json --strict-mcp-config"
+    a2a_env=',
+        "ITERM_MCP_A2A": "1"'
+    orchestrator_tools+=(mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_get mcp__iterm-mcp__task_list mcp__iterm-mcp__task_cancel)
+  fi
 
   render() {
     EVAL_DIR="$EVAL_DIR" PLAYERS_DIR="$WORKSPACE" PICK="$PICK" PLAYERS="$players" MAX="$max" WORKER_ARGS="$WORKER_ARGS" \
       perl -pe 's/\@\@(EVAL_DIR|PLAYERS_DIR|PICK|PLAYERS|MAX|WORKER_ARGS)\@\@/$ENV{$1}/g' "$1"
   }
-  render "$SCEN/worker-brief.md" > "$EVAL_DIR/worker-brief.md"
-  render "$SCEN/prompt.md" > "$EVAL_DIR/prompt.md"
+  render "$SCEN/worker-brief$suffix.md" > "$EVAL_DIR/worker-brief.md"
+  render "$SCEN/prompt$suffix.md" > "$EVAL_DIR/prompt.md"
 
   cat > "$EVAL_DIR/mcp.json" <<JSON
 {
@@ -80,20 +103,21 @@ for run in $(seq 1 "$repeat"); do
       "args": ["$ROOT/build/index.js"],
       "env": {
         "ITERM_MCP_HOME": "$EVAL_DIR/home",
-        "ITERM_MCP_TRACE": "$EVAL_DIR/trace.jsonl"
+        "ITERM_MCP_TRACE": "$EVAL_DIR/trace.jsonl"$a2a_env
       }
     }
   }
 }
 JSON
   cat > "$EVAL_DIR/meta.json" <<JSON
-{ "scenario": "$scenario", "players": $players, "max": $max, "model": "${model:-default}", "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
+{ "scenario": "$scenario", "players": $players, "max": $max, "model": "${model:-default}", "a2a": $a2a, "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
 JSON
 
-  echo "== run $run/$repeat: $EVAL_DIR"
+  echo "== run $run/$repeat ($([ "$a2a" = true ] && echo a2a || echo screen)): $EVAL_DIR"
+  [ -z "${EVAL_RUN_LIST:-}" ] || echo "$EVAL_DIR" >> "$EVAL_RUN_LIST"
   args=(-p "$(cat "$EVAL_DIR/prompt.md")"
         --mcp-config "$EVAL_DIR/mcp.json" --strict-mcp-config
-        --permission-mode acceptEdits --allowedTools "mcp__iterm-mcp" "Skill" "Read"
+        --permission-mode acceptEdits --allowedTools "${orchestrator_tools[@]}"
         --output-format stream-json --verbose)
   [ -n "$model" ] && args+=(--model "$model")
 
