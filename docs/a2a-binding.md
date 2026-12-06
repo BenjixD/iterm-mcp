@@ -242,8 +242,8 @@ result: results say whether it happened (`nudged`, `error?`, `warning?`).
 
 | Change | Made by | Nudge to | Text after the marker |
 | --- | --- | --- | --- |
-| A2A `SendMessage` (new task) | the sender | assignee | `T-7: <summary> (task_get "T-7" for the full task)` |
-| A2A `SendMessage` with `taskId` | the sender or the orchestrator | assignee | `T-7 reply: <summary> (task_get "T-7" for the full text)` |
+| A2A `SendMessage` (new task) | the sender | assignee | `T-7: <summary> (task_get T-7)` |
+| A2A `SendMessage` with `taskId` | the sender or the orchestrator | assignee | `T-7 reply: <summary> (task_get T-7)` |
 | A2A `CancelTask` | the sender or the orchestrator | assignee | `T-7 canceled: <reason or "no reason given">. Stop work on it.` |
 | `agent/updateTask` to `input-required`, `auth-required`, `completed`, `failed`, `rejected` | the assignee | sender, only if it is a worker | `T-7 <state>: <summary>` |
 | the daemon's monitor: the pane went quiet on an open task | the daemon | assignee | `[iterm-mcp] You stopped without updating task T-7. Call task_update …` |
