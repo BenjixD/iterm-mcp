@@ -8,11 +8,11 @@ import type { ProjectSession } from '../ProjectStore.js';
 import TaskStore from '../TaskStore.js';
 import { INTERRUPTED_STATES, TERMINAL_STATES, TEAM_EXTENSION_URI, itermMeta, messageText } from '../A2ATypes.js';
 import type { ItermTaskMeta, Message, Part, Task } from '../A2ATypes.js';
-import { A2AClient, A2AClientError } from './client.js';
+import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
 import type { SendMessageResult } from './client.js';
 import type { CreateRemoteGateway, RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
 import { TaskFollower, TaskMirror, isTerminal, mapState } from './follower.js';
-import { createKeychain } from './keychain.js';
+import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 
 /**
@@ -49,6 +49,65 @@ const OPEN = (task: Task) => !TERMINAL_STATES.includes(task.status.state);
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+export interface AddRemoteAgentInput {
+  projectId: string;
+  label: string;
+  cardUrl: string;
+  role?: string;
+  /** Bearer token or API key for the agent. Goes to the Keychain; never returned or logged. */
+  credential?: string;
+}
+
+export interface AddRemoteAgentDeps {
+  projects?: ProjectStore;
+  keychain?: Keychain;
+  fetch?: typeof fetch;
+}
+
+/**
+ * add_remote_agent: fetches and checks the agent's card, puts the credential
+ * in the Keychain and stores the member with the card as its agent-card.json.
+ * The result never holds the credential.
+ */
+export async function addRemoteAgent(input: AddRemoteAgentInput, deps: AddRemoteAgentDeps = {}) {
+  const projects = deps.projects ?? new ProjectStore();
+  const keychain = deps.keychain ?? createKeychain();
+  const label = input.label?.trim();
+  if (!label) throw new Error('label is required');
+  if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+  const project = projects.requireProject(input.projectId);
+  const clash = project.sessions.find(s => s.label === label && s.kind !== 'remote');
+  if (clash) throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);
+
+  const card = await fetchAgentCard(input.cardUrl, { fetch: deps.fetch });
+  const existing = project.sessions.find(s => s.label === label)?.remote?.credentialRef;
+  let credentialRef = existing;
+  if (input.credential) {
+    credentialRef = credentialRefFor(project.id, label);
+    await keychain.store(credentialRef, input.credential);
+  }
+  const member = projects.addRemoteMember(project.id, {
+    label,
+    cardUrl: input.cardUrl,
+    card,
+    ...(input.role ? { role: input.role } : {}),
+    ...(credentialRef ? { credentialRef } : {}),
+  });
+  const needsAuth = (card.securityRequirements?.length ?? 0) > 0 && !credentialRef;
+  return {
+    projectId: project.id,
+    label,
+    sessionId: member.sessionId,
+    cardUrl: input.cardUrl,
+    agent: card.name,
+    description: card.description,
+    skills: (card.skills ?? []).map(s => s.name),
+    streaming: card.capabilities?.streaming === true,
+    credentialStored: Boolean(credentialRef),
+    ...(needsAuth ? { warning: `${card.name} declares security requirements but no credential was given; calls may be refused. Run add_remote_agent again with credential.` } : {}),
+  };
 }
 
 export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtras): RemoteGateway {

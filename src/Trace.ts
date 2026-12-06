@@ -32,6 +32,12 @@ function resultText(result: unknown): string | undefined {
   return truncate(content.map(c => c.text ?? '').join('\n'));
 }
 
+/** Secrets passed as tool arguments (add_remote_agent's credential) never go into the trace. */
+function redact(args: unknown): unknown {
+  if (typeof args !== 'object' || args === null || Array.isArray(args) || !('credential' in args)) return args ?? {};
+  return { ...args, credential: '(redacted)' };
+}
+
 export function buildTraceEntry(
   tool: string,
   args: unknown,
@@ -45,7 +51,7 @@ export function buildTraceEntry(
     ts: new Date(now).toISOString(),
     self,
     tool,
-    args: args ?? {},
+    args: redact(args),
     ok: error === undefined,
     ms: now - startedAt,
     ...(error === undefined
