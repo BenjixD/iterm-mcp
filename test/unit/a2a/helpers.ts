@@ -16,7 +16,7 @@ export const API = 'API-PANE';
 export const WEB = 'WEB-PANE';
 
 /** A temp ITERM_MCP_HOME with project "team": orchestrator, agents api and web (tokens in `local`), and remote members guest and other with tokens. */
-export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: number } = {}) {
+export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: number; maxOpen?: number } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'iterm-mcp-a2a-'));
   const projects = new ProjectStore(home);
   const events = new EventLog(home);
