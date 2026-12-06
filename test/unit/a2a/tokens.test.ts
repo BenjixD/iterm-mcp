@@ -63,6 +63,12 @@ describe('issuing', () => {
     expect(second.previousValidUntil).toBeUndefined();
   });
 
+  test('the grace window defaults to 15 minutes', () => {
+    const second = (issueRemoteToken(projects, tokens, 'team', 'guest'), issueRemoteToken(projects, tokens, 'team', 'guest'));
+    expect(Date.parse(second.previousValidUntil) - Date.now()).toBeGreaterThan(14.9 * 60e3);
+    expect(Date.parse(second.previousValidUntil) - Date.now()).toBeLessThanOrEqual(15 * 60e3);
+  });
+
   test('ttlDays and graceMinutes are checked', () => {
     for (const ttlDays of [0, -1, 366, '30', NaN]) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { ttlDays })).toThrow(/ttlDays/);
     for (const graceMinutes of [-1, 1441, '5']) expect(() => issueRemoteToken(projects, tokens, 'team', 'g', undefined, { graceMinutes })).toThrow(/graceMinutes/);
@@ -166,7 +172,7 @@ describe('the tools', () => {
     expect(byLabel.api).toMatchObject({ kind: 'member', graceOpen: false, expired: false });
     expect(byLabel.guest).toMatchObject({ kind: 'remote', graceOpen: true });
     expect(byLabel.solo).toMatchObject({ kind: 'remote', graceOpen: false });
-    expect(Date.parse(byLabel.api.expiresAt) - Date.parse(byLabel.api.createdAt)).toBe(7 * 24 * 3600e3);
+    expect(byLabel.api.expiresAt).toBeNull();
     expect(Date.parse(byLabel.solo.expiresAt) - Date.parse(byLabel.solo.createdAt)).toBe(30 * 24 * 3600e3);
     const text = JSON.stringify(listed);
     expect(text).not.toContain(issued.token);

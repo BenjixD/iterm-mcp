@@ -13,8 +13,10 @@ import { ensureDaemon } from './daemonClient.js';
  * $ITERM_MCP_HOME/projects/<id>/a2a/tokens.json (mode 0600). The token decides
  * who the sender is: the label it was issued for.
  *
- * Every entry expires. A remote label that is issued a token again keeps its
- * old token for a grace window, so a caller can switch without downtime.
+ * A remote token expires; a member token (a local pane's) does not, and is
+ * rotated on every launch instead. A remote label that is issued a token again
+ * keeps its old token for a grace window, so a caller can switch without
+ * downtime.
  * Callers use only issue, resolve, lookup, revoke and list; how a token is
  * made and checked stays inside this class.
  */
@@ -27,8 +29,8 @@ interface TokenEntry {
   sha256: string;
   /** ISO 8601. */
   createdAt: string;
-  /** ISO 8601. Entries saved before expiry existed get createdAt + 30 days when read (now, if createdAt is missing). */
-  expiresAt: string;
+  /** ISO 8601, or null for a token that never expires. Entries saved before expiry existed get createdAt + 30 days when read (now, if createdAt is missing). */
+  expiresAt: string | null;
   kind?: TokenKind;
   /** ISO 8601. Set on a token that was rotated out: it works until then, and is dropped after. */
   graceUntil?: string;
@@ -41,22 +43,23 @@ interface TokenFile {
 
 export interface IssueOptions {
   kind?: TokenKind;
-  /** Lifetime in days. Default: 7 for a member, 30 for a remote. */
+  /** Lifetime in days. Default: none for a member (it never expires), 30 for a remote. */
   ttlDays?: number;
-  /** How long the label's old token keeps working. Default: 0 for a member (revoked at once), 10 for a remote. */
+  /** How long the label's old token keeps working. Default: 0 for a member (revoked at once), 15 for a remote. */
   graceMinutes?: number;
 }
 
 export interface IssuedToken {
   token: string;
   createdAt: string;
-  expiresAt: string;
+  /** Null: never. */
+  expiresAt: string | null;
   /** Set when the label had a token that stays valid until then. */
   previousValidUntil?: string;
 }
 
 export type TokenCheck =
-  | { status: 'valid'; label: string; expiresAt: string }
+  | { status: 'valid'; label: string; expiresAt: string | null }
   | { status: 'expired'; label: string }
   | { status: 'unknown' };
 
@@ -65,7 +68,8 @@ export interface TokenInfo {
   label: string;
   kind?: TokenKind;
   createdAt: string;
-  expiresAt: string;
+  /** Null: never. */
+  expiresAt: string | null;
   expired: boolean;
   /** An older token of the label still works. */
   graceOpen: boolean;
@@ -77,13 +81,10 @@ const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
-export const MEMBER_TOKEN_TTL_DAYS = 7;
 export const REMOTE_TOKEN_TTL_DAYS = 30;
 export const MAX_TOKEN_TTL_DAYS = 365;
-export const DEFAULT_GRACE_MINUTES = 10;
+export const DEFAULT_GRACE_MINUTES = 15;
 export const MAX_GRACE_MINUTES = 1440;
-/** ensureMemberToken issues a new token when less than this is left. */
-export const MEMBER_RENEW_BEFORE_MS = DAY_MS;
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -92,6 +93,8 @@ export function remoteSessionId(label: string): string {
 }
 
 const time = (iso: string | undefined): number => (iso === undefined ? NaN : Date.parse(iso));
+/** When the entry stops working: never (Infinity) for a member token. */
+const endOf = (entry: TokenEntry): number => (entry.expiresAt === null ? Infinity : time(entry.expiresAt));
 
 export class TokenStore {
   private readonly home: string;
@@ -118,8 +121,8 @@ export class TokenStore {
         .filter((t: TokenEntry) => typeof t?.label === 'string' && typeof t?.sha256 === 'string')
         .map((t: Partial<TokenEntry> & { label: string; sha256: string }) => {
           const created = time(t.createdAt);
-          const expires = time(t.expiresAt);
-          const expiresAt = Number.isNaN(expires) ? new Date(Number.isNaN(created) ? now : created + REMOTE_TOKEN_TTL_DAYS * DAY_MS).toISOString() : (t.expiresAt as string);
+          const expires = t.expiresAt === null ? Infinity : time(t.expiresAt);
+          const expiresAt = Number.isNaN(expires) ? new Date(Number.isNaN(created) ? now : created + REMOTE_TOKEN_TTL_DAYS * DAY_MS).toISOString() : (t.expiresAt as string | null);
           return { ...t, createdAt: Number.isNaN(created) ? new Date(now).toISOString() : (t.createdAt as string), expiresAt } as TokenEntry;
         });
       return { version: 1, tokens };
@@ -149,16 +152,16 @@ export class TokenStore {
    */
   issueDetailed(projectId: string, label: string, options: IssueOptions = {}): IssuedToken {
     const kind = options.kind ?? 'member';
-    const ttlDays = options.ttlDays ?? (kind === 'remote' ? REMOTE_TOKEN_TTL_DAYS : MEMBER_TOKEN_TTL_DAYS);
+    const ttlDays = options.ttlDays ?? (kind === 'remote' ? REMOTE_TOKEN_TTL_DAYS : undefined);
     const graceMinutes = options.graceMinutes ?? (kind === 'remote' ? DEFAULT_GRACE_MINUTES : 0);
-    if (!(ttlDays > 0) || !Number.isFinite(ttlDays)) throw new Error('ttlDays must be a positive number');
+    if (ttlDays !== undefined && (!(ttlDays > 0) || !Number.isFinite(ttlDays))) throw new Error('ttlDays must be a positive number');
     if (!(graceMinutes >= 0) || !Number.isFinite(graceMinutes)) throw new Error('graceMinutes must be 0 or more');
     const token = TOKEN_PREFIX + randomBytes(32).toString('base64url');
     return withProjectLock(this.dir(projectId), () => {
       const data = this.read(projectId);
       const now = this.clock();
       const createdAt = new Date(now).toISOString();
-      const expiresAt = new Date(now + ttlDays * DAY_MS).toISOString();
+      const expiresAt = ttlDays === undefined ? null : new Date(now + ttlDays * DAY_MS).toISOString();
       const graceUntil = now + graceMinutes * MINUTE_MS;
       let previousValidUntil: number | undefined;
       const kept: TokenEntry[] = [];
@@ -168,10 +171,10 @@ export class TokenStore {
           kept.push(t);
           continue;
         }
-        if (graceMinutes === 0 || !(now < time(t.expiresAt))) continue;
+        if (graceMinutes === 0 || !(now < endOf(t))) continue;
         const until = Math.min(t.graceUntil !== undefined ? time(t.graceUntil) : graceUntil, graceUntil);
         kept.push({ ...t, graceUntil: new Date(until).toISOString() });
-        previousValidUntil = Math.max(previousValidUntil ?? 0, Math.min(until, time(t.expiresAt)));
+        previousValidUntil = Math.max(previousValidUntil ?? 0, Math.min(until, endOf(t)));
       }
       kept.push({ label, sha256: hashToken(token), createdAt, expiresAt, kind });
       this.write(projectId, { version: 1, tokens: kept });
@@ -201,7 +204,7 @@ export class TokenStore {
     const now = this.clock();
     const entry = this.read(projectId).tokens.find(t => t.sha256 === hash);
     if (!entry || this.dropped(entry, now)) return { status: 'unknown' };
-    if (!(now < time(entry.expiresAt))) return { status: 'expired', label: entry.label };
+    if (!(now < endOf(entry))) return { status: 'expired', label: entry.label };
     return { status: 'valid', label: entry.label, expiresAt: entry.expiresAt };
   }
 
@@ -229,14 +232,14 @@ export class TokenStore {
     return labels.map(label => {
       const mine = live.filter(t => t.label === label);
       const current = mine.filter(t => t.graceUntil === undefined).sort((a, b) => time(b.createdAt) - time(a.createdAt))[0] ?? mine.sort((a, b) => time(b.createdAt) - time(a.createdAt))[0];
-      const open = mine.filter(t => t !== current && t.graceUntil !== undefined && now < time(t.expiresAt));
-      const graceEnds = Math.max(0, ...open.map(t => Math.min(time(t.graceUntil), time(t.expiresAt))));
+      const open = mine.filter(t => t !== current && t.graceUntil !== undefined && now < endOf(t));
+      const graceEnds = Math.max(0, ...open.map(t => Math.min(time(t.graceUntil), endOf(t))));
       return {
         label,
         ...(current.kind ? { kind: current.kind } : {}),
         createdAt: current.createdAt,
         expiresAt: current.expiresAt,
-        expired: !(now < time(current.expiresAt)),
+        expired: !(now < endOf(current)),
         graceOpen: open.length > 0,
         ...(open.length > 0 ? { graceEndsAt: new Date(graceEnds).toISOString() } : {}),
       };
@@ -261,7 +264,7 @@ function checkNumber(value: unknown, name: string, min: number, max: number, fal
 export interface RemoteTokenOptions {
   /** Days the token lasts. Default 30, up to 365. */
   ttlDays?: number;
-  /** Minutes the label's old token keeps working. Default 10, 0 to 1440. */
+  /** Minutes the label's old token keeps working. Default 15, 0 to 1440. */
   graceMinutes?: number;
 }
 

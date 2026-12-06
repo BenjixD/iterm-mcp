@@ -289,7 +289,7 @@ const tokenToolSchemas = (): ListToolsResult["tools"] => [
         label: { type: "string", description: "The remote member's name, e.g. 'adk-reviewer'. Letters, digits, '.', '_', '-'. Not 'orchestrator'." },
         role: { type: "string", description: "One line on what this remote agent does. Listed in the team file." },
         ttlDays: { type: "number", description: "Days the token is valid (default 30, max 365)." },
-        graceMinutes: { type: "number", description: "When rotating: minutes the label's previous token keeps working (default 10, max 1440; 0 revokes it at once)." }
+        graceMinutes: { type: "number", description: "When rotating: minutes the label's previous token keeps working (default 15, max 1440; 0 revokes it at once)." }
       },
       required: ["projectId", "label"]
     }

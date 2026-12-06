@@ -24,31 +24,27 @@ const setExpiry = (label, expiresAt) => {
 };
 
 describe('member token lifetime', () => {
-  test('lasts 7 days and is kept while more than a day is left', () => {
+  test('has no expiry, and ensureMemberToken keeps it however old it is', () => {
     const token = ensureMemberToken('team', 'api', home);
     const [entry] = JSON.parse(readFileSync(tokensFile(), 'utf8')).tokens;
-    expect(entry.kind).toBe('member');
-    expect(Date.parse(entry.expiresAt) - Date.parse(entry.createdAt)).toBe(7 * 24 * 3600e3);
-    setExpiry('api', new Date(Date.now() + 2 * 24 * 3600e3).toISOString());
+    expect(entry).toMatchObject({ kind: 'member', expiresAt: null });
+    const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
+    data.tokens[0].createdAt = '2020-01-01T00:00:00.000Z';
+    writeFileSync(tokensFile(), JSON.stringify(data));
+    expect(tokens.resolve('team', token)).toBe('api');
     expect(ensureMemberToken('team', 'api', home)).toBe(token);
+    expect(tokens.list('team')).toEqual([expect.objectContaining({ label: 'api', kind: 'member', expiresAt: null, expired: false })]);
   });
 
-  test('is renewed silently when less than a day is left, and the old token stops working', () => {
+  test('a token that was revoked or expired (from an older entry) is replaced', () => {
     const token = ensureMemberToken('team', 'api', home);
-    setExpiry('api', new Date(Date.now() + 12 * 3600e3).toISOString());
+    const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
+    data.tokens[0].expiresAt = new Date(Date.now() - 1000).toISOString();
+    writeFileSync(tokensFile(), JSON.stringify(data));
+    expect(tokens.resolve('team', token)).toBeUndefined();
     const renewed = ensureMemberToken('team', 'api', home);
     expect(renewed).not.toBe(token);
-    expect(memberToken('team', 'api', home)).toBe(renewed);
-    expect(tokens.resolve('team', token)).toBeUndefined();
     expect(tokens.resolve('team', renewed)).toBe('api');
-    expect(Date.parse(tokens.list('team')[0].expiresAt) - Date.now()).toBeGreaterThan(6.9 * 24 * 3600e3);
-  });
-
-  test('an expired token is replaced too', () => {
-    const token = ensureMemberToken('team', 'api', home);
-    setExpiry('api', new Date(Date.now() - 1000).toISOString());
-    expect(tokens.resolve('team', token)).toBeUndefined();
-    expect(tokens.resolve('team', ensureMemberToken('team', 'api', home))).toBe('api');
   });
 });
 

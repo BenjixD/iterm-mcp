@@ -106,18 +106,18 @@ daemon (single writer of the task store) ── nudges panes, runs the pane moni
 
 All tokens live in `projects/<id>/a2a/tokens.json` (sha256 only, mode 0600),
 behind `TokenStore` (`issue`, `resolve`, `lookup`, `revoke`, `list`), so the
-token format can change without touching callers. Every entry has an
-`expiresAt`; entries from before expiry existed expire 30 days after
+token format can change without touching callers. Remote entries have an
+`expiresAt` (`null` for a member token, which never expires); entries from before expiry existed expire 30 days after
 `createdAt` (at once if that is missing).
 
-- **Member tokens** (local panes, also in `members.json`): last 7 days. A launch
+- **Member tokens** (local panes, also in `members.json`): no expiry. A launch
   or relaunch of the member rotates the token: a new one in `members.json`, the
-  old one revoked at once. `ensureMemberToken` renews it silently when it has
-  less than a day left, so an active member never notices.
+  old one revoked at once. `ensureMemberToken` only mints one if the member has
+  none or its token was revoked.
 - **Remote tokens** (`a2a_issue_token`): `ttlDays`, default 30, max 365; the
   result shows `expiresAt`. Issuing again for the same label rotates without
   downtime: the new token works at once, the old one for `graceMinutes`
-  (default 10, max 1440; 0 revokes it at once), then it is dropped.
+  (default 15, max 1440; 0 revokes it at once), then it is dropped.
 - **Revocation:** `a2a_revoke_token` removes every token of the label, those in a
   grace window too. A member that leaves loses its token.
 - **List:** `a2a_list_tokens { projectId }` (orchestrator only) shows each label's
