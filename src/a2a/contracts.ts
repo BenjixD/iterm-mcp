@@ -103,3 +103,48 @@ export interface RemoteGatewayDeps {
 }
 
 export type CreateRemoteGateway = (deps: RemoteGatewayDeps) => RemoteGateway;
+
+/* ---- Every member speaks A2A (docs/a2a-local.md) ---- */
+
+/** The executor API endpoint of a member: JSON-RPC 2.0, Bearer <member token>. */
+export function memberExecutorUrl(port: number, projectId: string, label: string): string {
+  return `http://127.0.0.1:${port}/_agent/p/${encodeURIComponent(projectId)}/${encodeURIComponent(label)}/`;
+}
+
+export const EXECUTOR_METHODS = ['agent/getTask', 'agent/listTasks', 'agent/updateTask', 'agent/wait'] as const;
+export type ExecutorMethod = (typeof EXECUTOR_METHODS)[number];
+
+/** Short state names, as the task_* tools use them. */
+export type ExecutorState = 'submitted' | 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'canceled' | 'rejected';
+
+export interface ExecutorGetTaskParams { id: string; historyLength?: number }
+
+/** Same filters and paging as task_list (docs/a2a-binding.md). */
+export interface ExecutorListTasksParams {
+  contextId?: string;
+  state?: ExecutorState;
+  from?: string;
+  to?: string;
+  statusTimestampAfter?: string;
+  pageSize?: number;
+  pageToken?: string;
+  historyLength?: number;
+  includeArtifacts?: boolean;
+}
+
+export interface ExecutorUpdateTaskParams {
+  id: string;
+  state?: Extract<ExecutorState, 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'rejected'>;
+  message?: string;
+  artifacts?: Array<{ name: string; description?: string; text?: string; url?: string; data?: unknown }>;
+}
+
+export interface ExecutorWaitParams {
+  taskIds?: string[];
+  returnWhen?: 'any' | 'all';
+  timeoutSeconds?: number;
+  cursor?: string;
+}
+/* Results: agent/getTask returns the task_get view, agent/listTasks the
+   task_list result, agent/updateTask the task_update result and agent/wait
+   the task_wait result, all exactly as the task_* tools return them today. */
