@@ -26,10 +26,28 @@ const MAX_TEXT = 4000;
 const truncate = (value: string) =>
   value.length > MAX_TEXT ? `${value.slice(0, MAX_TEXT)}… (${value.length - MAX_TEXT} more chars)` : value;
 
-function resultText(result: unknown): string | undefined {
+const REDACTED = '[redacted]';
+
+/** Tools whose result holds a secret, and the JSON field to hide. */
+const SECRET_RESULT_FIELDS: Record<string, string> = { a2a_issue_token: 'token' };
+
+/** The result text with the tool's secret field replaced; the whole text if it is not the JSON we expect. */
+function redact(tool: string, text: string): string {
+  const field = SECRET_RESULT_FIELDS[tool];
+  if (!field) return text;
+  try {
+    const parsed = JSON.parse(text);
+    if (parsed && typeof parsed === 'object' && field in parsed) return JSON.stringify({ ...parsed, [field]: REDACTED });
+    return JSON.stringify(parsed);
+  } catch {
+    return REDACTED;
+  }
+}
+
+function resultText(tool: string, result: unknown): string | undefined {
   const content = (result as { content?: Array<{ type: string; text?: string }> } | undefined)?.content;
   if (!Array.isArray(content)) return undefined;
-  return truncate(content.map(c => c.text ?? '').join('\n'));
+  return truncate(redact(tool, content.map(c => c.text ?? '').join('\n')));
 }
 
 export function buildTraceEntry(
@@ -49,7 +67,7 @@ export function buildTraceEntry(
     ok: error === undefined,
     ms: now - startedAt,
     ...(error === undefined
-      ? { result: resultText(result) }
+      ? { result: resultText(tool, result) }
       : { error: truncate(error instanceof Error ? error.message : String(error)) }),
   };
 }
