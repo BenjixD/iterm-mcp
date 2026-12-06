@@ -313,6 +313,14 @@ which Claude Code and opencode put in the system prompt: when to use iTerm
 workers instead of built-in subagents. Set `ITERM_MCP_NO_INSTRUCTIONS=1` to
 leave them out.
 
+Measure what agents pay for (tools/list, server instructions, skill
+descriptions every turn; skill files, team-file rules and sample tool replies
+when used), in bytes and ~tokens (bytes / 4). It runs offline, without iTerm,
+and gives the same yardstick before and after a change:
+```bash
+yarn measure             # builds first; --no-build to skip, --json for scripts
+```
+
 Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
 started with `launch_agent(s)` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and
 `ITERM_MCP_WORKER_MODEL` from the server that launched them.

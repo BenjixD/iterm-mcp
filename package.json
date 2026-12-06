@@ -29,7 +29,8 @@
     "e2e": "ts-node --esm test/e2e/CommandExecutor.test.ts",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --watch",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --coverage",
-    "install-skills": "bash scripts/install-skills.sh"
+    "install-skills": "bash scripts/install-skills.sh",
+    "measure": "node scripts/measure-tokens.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/server": "2.4.0",
