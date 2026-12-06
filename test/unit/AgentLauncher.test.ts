@@ -1,9 +1,11 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AgentLauncher from '../../src/AgentLauncher.js';
 import ProjectStore from '../../src/ProjectStore.js';
+
+const fixture = (name: string) => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), 'utf8');
 
 const build = (dir: string, cmd: string, extra?: string, brief?: string, name?: string, addDir?: string) =>
   new AgentLauncher(new ProjectStore('/nonexistent'), async () => '').buildCommandLine(dir, cmd, extra, brief, name, addDir, {});
@@ -150,6 +152,14 @@ describe('claudeReadyForInput', () => {
   });
   test('true at the Claude input box', () => {
     expect(claudeReadyForInput('╭──────╮\n│ > │\n╰──────╯\n  ? for shortcuts')).toBe(true);
+  });
+  test('true at the real Claude Code 2.1.337 input box (accept edits footer, effort line)', () => {
+    expect(claudeReadyForInput(fixture('claude-2.1.337-ready-accept-edits'))).toBe(true);
+    expect(claudeReadyForInput('  ▝▝   ▝▝   ~/repo\n                  ◐ medium · /effort\n────── name ─\n❯ Try "x"\n──────')).toBe(true);
+  });
+  test('false at the real 2.1.337 trust question and at a permission prompt', () => {
+    expect(claudeReadyForInput(fixture('claude-2.1.337-trust-prompt'))).toBe(false);
+    expect(claudeReadyForInput(fixture('claude-2.1.337-permission-read'))).toBe(false);
   });
   test('brief message points at the file', () => {
     expect(briefMessage('/b.md')).toContain('/b.md');

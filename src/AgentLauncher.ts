@@ -174,6 +174,8 @@ export interface BriefDeliveryOptions {
   pollMs?: number;
   /** The input box must look ready for this long before typing, so late dialogs are caught. */
   stableMs?: number;
+  /** Claude: how long launch watches for the brief to go in before reporting it unsent (default 20 s, or timeoutMs if smaller). */
+  claudeStartMs?: number;
   /** opencode: how long to watch for the brief to be taken (default 45 s, or timeoutMs if smaller). */
   submitTimeoutMs?: number;
   /** opencode: a brief left in the input box this long is reported as unsent (default 8 s). */
@@ -250,6 +252,39 @@ export default class AgentLauncher {
     }
     if (last?.state === 'unsent') return { submitted: false, problem: { state: 'unsent', reason: last.reason! } };
     return { submitted: false, note: last?.ui ? 'opencode started, but it was not seen taking its brief yet.' : 'opencode was not seen starting.' };
+  }
+
+  /**
+   * Watches a freshly started Claude for a short while after launch, so a brief
+   * that is not going in is not reported as a good launch. The brief itself is
+   * typed by deliverBrief, which keeps waiting after this returns. A trust or
+   * permission prompt is a note (the brief follows once someone answers it); a
+   * pane that shows neither the input box nor a prompt we know is `unsent`.
+   */
+  private async checkClaudeStart(sessionId: string, delivered: Promise<boolean>): Promise<StartCheck> {
+    const timeoutMs = Math.min(this.delivery.claudeStartMs ?? 20_000, this.delivery.timeoutMs ?? Infinity);
+    const pollMs = this.delivery.pollMs ?? 1_000;
+    let result: boolean | undefined;
+    void delivered.then(r => { result = r; });
+    const start = Date.now();
+    let screen = '';
+    while (Date.now() - start < timeoutMs) {
+      await sleep(pollMs);
+      if (result !== undefined) return result ? { submitted: true } : { submitted: false, problem: { state: 'unsent', reason: 'The brief could not be typed: the pane is gone or the agent never reached its input box.' } };
+      try {
+        screen = await this.io.readContents(sessionId, READY_TAIL_LINES);
+      } catch {
+        return { submitted: false, note: 'The pane could not be read.' };
+      }
+      const prompt = detectApprovalPrompt(screen);
+      if (prompt) {
+        const lines = prompt.split('\n').filter(l => l.trim());
+        const first = lines.find(l => /\?|trust|permission|proceed/i.test(l)) ?? lines[0] ?? 'a prompt';
+        return { submitted: false, note: `Claude is waiting on a prompt in the pane ("${first.trim().slice(0, 80)}"). The user has to answer it there; the brief is typed once the input box is ready.` };
+      }
+    }
+    if (result === true) return { submitted: true };
+    return { submitted: false, problem: { state: 'unsent', reason: `Claude showed neither its input box nor a prompt it knows within ${Math.round(timeoutMs / 1000)} s, so its brief has not been typed. Read the pane: an unrecognised dialog may be waiting for an answer (the brief is typed automatically once the input box shows).` } };
   }
 
   /**
@@ -570,16 +605,25 @@ export default class AgentLauncher {
       rotateMemberToken(project.id, label, this.store.home);
     }
 
+    let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
       const p = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
+      delivery = p;
       this.pendingDeliveries.add(p);
       void p.finally(() => this.pendingDeliveries.delete(p));
     }
 
-    // opencode takes the brief on its command line; check that it went in.
+    // opencode takes the brief on its command line, Claude has it typed in; check that it went in.
     let briefSubmitted: boolean | undefined;
     let problem: LaunchAgentResult['problem'];
-    if (kind === 'opencode' && briefPath) {
+    if (delivery) {
+      const check = await this.checkClaudeStart(options.sessionId, delivery);
+      briefSubmitted = check.submitted;
+      if (!check.submitted) {
+        problem = check.problem;
+        if (!problem && check.note) warning = `${warning ? warning + ' ' : ''}${check.note}`;
+      }
+    } else if (kind === 'opencode' && briefPath) {
       const check = await this.checkOpencodeStart(options.sessionId);
       briefSubmitted = check.submitted;
       if (!check.submitted) {
