@@ -1,7 +1,7 @@
 {
   "name": "iterm-mcp",
   "version": "1.2.6",
-  "description": "A Model Context Protocol server that provides access to the currently active tab of iTerm",
+  "description": "MCP server for iTerm: run commands in panes, and run teams of parallel agent workers (Claude Code, opencode) that coordinate through A2A tasks",
   "homepage": "https://github.com/BenjixD/iterm-mcp#readme",
   "repository": {
     "type": "git",
@@ -16,6 +16,9 @@
   "bin": {
     "iterm-mcp": "./build/index.js",
     "iterm-mcp-a2a": "./build/a2a/daemon.js"
+  },
+  "engines": {
+    "node": ">=20"
   },
   "files": [
     "build"

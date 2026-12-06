@@ -1,25 +1,17 @@
 # iterm-mcp
-A Model Context Protocol server that gives the model access to your iTerm sessions: it can run commands, read output, and open new windows, tabs and split-pane grids.
+An MCP server that lets AI agents work in your iTerm: run commands and read output in any pane, open windows, tabs and split-pane grids, and run a team of parallel agent workers, each in its own pane, that you can watch and steer. Orchestrator and workers hand each other work as [A2A](https://a2a-protocol.org/v1.0.0/specification) tasks, and remote A2A agents can join the team.
 
-> **This is a fork.** It adds window, tab and pane management (`create_session`, `list_sessions`, `close_session`) and per-pane targeting to the original [iterm-mcp](https://github.com/ferrislucas/iterm-mcp). The npm package and Smithery listing install the original, so build this fork from source to get these features (see [Installation](#installation)).
+> **This is a fork** of [ferrislucas/iterm-mcp](https://github.com/ferrislucas/iterm-mcp). It adds window, tab and pane management, projects, agent fan-out and A2A tasks. The npm package and Smithery listing install the original, so build this fork from source (see [Installation](#installation)).
 
 ![Main Image](.github/images/demo.gif)
 
 ### Features
 
-**Efficient Token Use:** iterm-mcp gives the model the ability to inspect only the output that the model is interested in. The model typically only wants to see the last few lines of output even for long running commands.
-
-**Natural Integration:** You share iTerm with the model. You can ask questions about what's on the screen, or delegate a task to the model and watch as it performs each step.
-
-**Full Terminal Control and REPL support:** The model can start and interact with REPL's as well as send control characters like ctrl-c, ctrl-z, etc.
-
-**Multiple Sessions and Split Panes:** The model can open a new window or tab, split it into a grid of up to 3 rows x 4 columns, and run commands in, read from, or close any pane by its session id.
-
-**Projects and Agent Fan-out:** Sessions can be grouped into projects, and the model can start new Claude Code agents in any pane with a starting brief. Bundled skills turn a design doc into a team of parallel workers you drive alongside the orchestrator (see [Skills](#skills)).
-
-**Agents Talk A2A:** Every member of a project, the orchestrator and pane workers alike, works through [A2A](https://a2a-protocol.org/v1.0.0/specification) tasks, and remote A2A agents can join the team too (see [A2A tasks](#a2a-tasks)). Reading the screen is only a health check.
-
-**Easy on the Dependencies:** iterm-mcp is built with minimal dependencies. It's designed to be easy to add to Claude Code, Claude Desktop and other MCP clients.
+* **Terminal control:** run commands, read only the last few lines of output (cheap on tokens), drive REPLs, send control characters and named keys.
+* **Sessions and split panes:** open a window or tab, split it into a grid, and run commands in, read from or close any pane by session id.
+* **Projects and agent fan-out:** group panes into a project and start Claude Code or opencode agents in them with a starting brief. Bundled [skills](#skills) turn a design doc into parallel workers you drive from the orchestrator.
+* **A2A tasks:** every member works through tasks (states, history, artifacts), never by typing work into panes. Reading the screen is only a health check ([A2A tasks](#a2a-tasks)).
+* **Few dependencies:** easy to add to Claude Code, opencode, Claude Desktop and other MCP clients.
 
 
 ## Safety Considerations
@@ -88,13 +80,11 @@ Example `create_session` result for `rows: 1, columns: 2`, splitting the current
 
 Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member (remote A2A members too) with their role, repo and pane, who is talking to you, and the task rules: work arrives as a task, you report only through `task_update`, requests to the orchestrator or a peer are `task_send`. The server rewrites it whenever the project changes.
 
-When a task tool nudges an agent in a project, or `send_to_sessions` or `write_to_terminal` types into one, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]`. A task nudge looks like `[from orchestrator] T-7: <summary>`. Each Claude session runs its own copy of the server, which knows its own pane, so the sender comes from the project registry, not from the model. Text you type yourself has no marker, so agents can tell the orchestrator, other agents and you apart. Shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
+When a task tool nudges an agent in a project, or `send_to_sessions` or `write_to_terminal` types into one, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]` (a task nudge looks like `[from orchestrator] T-7: <summary>`). The sender comes from the project registry, not from the model; text you type has no marker, and shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
 
 Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder.
 
-Workers run the same agent CLI as the orchestrator: if the server was started by Claude Code they run `claude`, and if it was started by opencode they run `opencode`. The server finds out by looking for the nearest `claude` or `opencode` process above it, then at the `CLAUDECODE` / `OPENCODE` environment variables, and falls back to `claude`. opencode workers get their brief with `opencode --prompt "<brief>"` (opencode has no trust prompt to wait for) and don't get `--name` or `--add-dir`, which opencode doesn't have. `ITERM_MCP_AGENT_COMMAND`, or `command` on a single launch, overrides the choice. `launch_agent` assumes the pane's shell is bash or zsh.
-
-Workers run Claude Sonnet 5.5 (`claude-sonnet-5-5`) by default, whichever CLI they use. Set `ITERM_MCP_WORKER_MODEL` to change the default for every launch, or pass `model` to `launch_agent(s)` for one worker. `default` leaves the model to the CLI, and a `--model` in `extraArgs` wins. The same value works for both CLIs: Claude Code gets `--model <name>` (any `provider/` prefix dropped), and opencode, whose TUI has no `--model` flag, gets its session created with that model before it starts (`anthropic` is assumed when no provider is given; use `provider/model` for others). If opencode can't set the model, the worker starts with opencode's default and the launch result says so. Before starting an opencode worker, the server checks the model against `opencode models` run in its working directory, which applies that repo's config and `policies`: if the same model is only available through another provider (say `openrouter/anthropic/claude-opus-5.5` for `claude-opus-5-5`), that one is used and the result has a warning; if it isn't available at all, the entry fails before anything is typed, listing models of the same family to pick from. After starting it, the server watches the pane until opencode takes the brief (a few seconds). If opencode shows the model as "(unavailable)" or leaves the brief sitting in its input box, the entry comes back `ok: false` with `launched: true`, a `state` (`model-unavailable` or `unsent`) and the reason; the agent is running and registered, so fix it in place with `relaunch_agent`.
+Workers run the same agent CLI as the orchestrator (`claude` or `opencode`, overridable with `ITERM_MCP_AGENT_COMMAND` or `command`) on Claude Sonnet 5.5 by default (`ITERM_MCP_WORKER_MODEL` or `model` to change it). How the CLI and model are chosen, and how an opencode launch is checked and watched: [docs/launching-agents.md](docs/launching-agents.md).
 
 > **Pane sizes:** iTerm halves a pane on every split. Grids with 1, 2 or 4 columns and 1 or 2 rows come out even; 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* to even them out.
 
@@ -116,9 +106,9 @@ The server implements the [MCP Events extension](https://modelcontextprotocol.io
 
 Arguments: `projectId?` (default every project) and `labels?` (a worker's label; for `task.updated`, the sender or assignee). A `worker.attention` event's `data` has `projectId`, `label`, `sessionId`, `kind`, `state`, `reason?` and `confidence: "confirmed"`.
 
-- **Confirmed states only.** A monitor reads the agent panes every 4 seconds and reports a state only after seeing it on two polls in a row. `unsent` and `starting`, which are guesses, never produce events.
-- **Durable.** Every event is appended to `$ITERM_MCP_HOME/projects/<id>/events.jsonl` and every delivery carries a cursor (heartbeats too). A client that resubscribes with its cursor after a restart gets what it missed. What the monitor last reported per pane is kept in `monitor.json` next to it, so a change made while no server was running is reported on the next poll. If the events after a cursor are gone (the log is trimmed past 5,000 entries, or they are older than `maxAgeMs`), the stream starts with `truncated: true`.
-- **One monitor.** The monitor runs in the A2A daemon (below), so it doesn't depend on which MCP processes are alive. It only watches pane health and stalled tasks.
+- **Confirmed states only.** A monitor reads the agent panes every 4 seconds and reports a state after two polls in a row. `unsent` and `starting` are guesses and never produce events.
+- **Durable.** Events are appended to `$ITERM_MCP_HOME/projects/<id>/events.jsonl`, and every delivery (heartbeats too) carries a cursor, so a client that resubscribes with its cursor gets what it missed. If those events are gone (log trimmed past 5,000 entries, or older than `maxAgeMs`), the stream starts with `truncated: true`.
+- **One monitor,** in the A2A daemon (below), watching pane health and stalled tasks.
 
 In opencode: `tools.opencode.list_mcp_events({ server: "iterm-mcp" })`, then `tools.automation.create({ trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId } }, action: ... })`. The `iterm-project-status` skill has ready-made automations for `task.updated` and `worker.attention`, plus a 10-minute timer that warns when iterm-mcp itself is down.
 
@@ -130,11 +120,11 @@ Agents never hand each other work by typing into panes. Every member of a projec
 pane (model) ──MCP task_* tool──▶ iterm-mcp process ──A2A JSON-RPC / executor API──▶ daemon
 ```
 
-* **The daemon is required.** `iterm-mcp-a2a` (`build/a2a/daemon.js`) is started by iterm-mcp on the first project and checked on every task tool call. It is the only writer of the task store, nudges the panes, runs the pane monitor, and follows tasks given to remote agents. Port: `ITERM_MCP_A2A_PORT`, else a free loopback port. It listens on loopback only.
-* **Every member has a bearer token**, minted when it joins (`create_project`, `launch_agent(s)`, `relaunch_agent`), rotated on every launch and relaunch (it has no expiry), and dropped when it leaves. The task tools read the caller's token (file `projects/<id>/a2a/members.json`, mode 0600) and call the daemon with it, so the sender is always the caller's own label, never a tool argument.
-* **Clients speak standard A2A.** Sending, replying, cancelling and reading tasks are JSON-RPC calls (`SendMessage`, `GetTask`, `ListTasks`, `CancelTask`, `SubscribeToTask`) at the assignee's endpoint, `http://127.0.0.1:<port>/p/<projectId>/agents/<label>/`. Each member has an Agent Card at `.well-known/agent-card.json` under it, so an agent built on any A2A SDK can find it.
-* **Remote agents** (headless agents or services outside iTerm, on any A2A SDK) join the team in both directions. `a2a_issue_token` lets a remote agent send tasks to members, with a token that decides who the sender is. `add_remote_agent` registers a remote agent by its Agent Card URL, so members give it work with the same `task_send`, and follow it with the same `task_wait` and events. Remote members appear in the roster with `remote` as their session.
-* **The executor API covers what A2A doesn't define.** A2A defines client ↔ agent, not how an agent reports to the server hosting it. A pane worker's side of a task (my assigned tasks, `task_update`, waiting for new work) goes through a small JSON-RPC API on the daemon at `/_agent/p/<projectId>/<label>/`, authenticated with the member's token. Its spec is [docs/a2a-binding.md](docs/a2a-binding.md).
+* **The daemon is required.** `iterm-mcp-a2a` (`build/a2a/daemon.js`) is started by iterm-mcp on the first project. It is the only writer of the task store, nudges panes, runs the pane monitor and follows tasks given to remote agents. Port: `ITERM_MCP_A2A_PORT`, else a free loopback port; it listens on loopback only.
+* **Every member has a bearer token,** minted when it joins, rotated on every launch and relaunch, dropped when it leaves. The task tools call the daemon with the caller's own token, so the sender is always the caller's label, never a tool argument ([Tokens](docs/a2a-local.md#tokens)).
+* **Clients speak standard A2A:** `SendMessage`, `GetTask`, `ListTasks`, `CancelTask` and `SubscribeToTask` at `http://127.0.0.1:<port>/p/<projectId>/agents/<label>/`, with an Agent Card at `.well-known/agent-card.json` under it.
+* **Remote agents** (any A2A SDK) join in both directions: `a2a_issue_token` lets one send tasks to members, `add_remote_agent` lets members give it work with the same `task_send`, `task_wait` and events.
+* **The executor API** covers the assignee side that A2A doesn't define (my tasks, `task_update`, waiting for work), at `/_agent/p/<projectId>/<label>/`. Spec: [docs/a2a-binding.md](docs/a2a-binding.md).
 
 A new task or a reply types one short line (`[from orchestrator] T-7: <summary>`) into the assignee's pane to wake it; the orchestrator's pane is never typed into. It learns of changes through `task_wait` or the `task.updated` event. `projects/<id>/a2a-log.md` has one line per change: the `iterm-fanout` skill offers a pane that runs `tail -f` on it, so you can follow the team without expanding tool results.
 
@@ -157,7 +147,7 @@ Tasks keep a project `contextId` unless you pass another, and a task to a remote
 ## Requirements
 
 * macOS with iTerm2 running
-* Node version 18 or greater
+* Node 20 or newer
 * The first time the server drives iTerm, macOS asks whether the app running your MCP client (your terminal, or Claude Desktop) may control iTerm. Allow it. To change it later, go to System Settings → Privacy & Security → Automation.
 
 
@@ -258,64 +248,30 @@ Add the server to `~/Library/Application Support/Claude/claude_desktop_config.js
 
 ### Original package (without the fork's features)
 
-The original server is on npm and can be run with `npx -y iterm-mcp`. It does not have the session management tools or `sessionId` support.
-
-#### Installing via Smithery
-
-To install the original package for Claude Desktop automatically via [Smithery](https://smithery.ai/server/iterm-mcp):
-
-```bash
-npx -y @smithery/cli install iterm-mcp --client claude
-```
-[![smithery badge](https://smithery.ai/badge/iterm-mcp)](https://smithery.ai/server/iterm-mcp)
+The original server is on npm (`npx -y iterm-mcp`, or [Smithery](https://smithery.ai/server/iterm-mcp)). It has no session management tools or `sessionId` support.
 
 ## Development
 
-Install dependencies:
 ```bash
 yarn install
-```
-
-Build the server:
-```bash
-yarn run build
-```
-
-For development with auto-rebuild:
-```bash
-yarn run watch
-```
-
-Run the unit tests:
-```bash
+yarn run build   # tsc; `yarn run watch` rebuilds on change
 yarn test
 ```
 
-Run the end-to-end evals (on a Mac, from an iTerm2 pane). A headless
-orchestrator plays a multi-agent guessing game in real panes, and a grader
-scores the run. See [evals/README.md](evals/README.md).
+End-to-end evals (on a Mac, from an iTerm2 pane): a headless orchestrator plays a multi-agent guessing game in real panes and a grader scores the run. See [evals/README.md](evals/README.md).
 ```bash
 evals/run.sh --players 3
 ```
 
-Run the routing evals: realistic prompts, run headless in Claude Code and
-opencode with the server in dry-run mode (`ITERM_MCP_DRY_RUN=1`, so no panes
-open), checking whether the agent picks iTerm workers or a subagent, and how
-many workers it proposes for a plan. See
-[evals/routing/RESULTS.md](evals/routing/RESULTS.md).
+Routing evals run realistic prompts headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open), checking whether the agent picks iTerm workers or a subagent and how many workers it proposes. See [evals/routing/RESULTS.md](evals/routing/RESULTS.md).
 ```bash
 node evals/routing/run.mjs --cli opencode --repeat 3
 node evals/routing/run.mjs --cli opencode --sizing
 ```
 
-The server sends instructions in its initialize result (`src/instructions.ts`),
-which Claude Code and opencode put in the system prompt: when to use iTerm
-workers instead of built-in subagents. Set `ITERM_MCP_NO_INSTRUCTIONS=1` to
-leave them out.
+The server sends instructions in its initialize result (`src/instructions.ts`) that Claude Code and opencode put in the system prompt: when to use iTerm workers instead of built-in subagents. `ITERM_MCP_NO_INSTRUCTIONS=1` leaves them out.
 
-Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
-started with `launch_agent(s)` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and
-`ITERM_MCP_WORKER_MODEL` from the server that launched them.
+`ITERM_MCP_TRACE=<file>` logs every tool call as one JSON line. Agents started with `launch_agent(s)` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and `ITERM_MCP_WORKER_MODEL`.
 
 ### Debugging
 
