@@ -5,19 +5,28 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
 import TaskStore from '../../../src/TaskStore.js';
 import EventLog from '../../../src/EventLog.js';
-import { ITERM_META, messageText } from '../../../src/A2ATypes.js';
-import { addRemoteAgent, createRemoteGateway } from '../../../src/a2a/remote.js';
-import { createKeychain } from '../../../src/a2a/keychain.js';
-import { startFakeRemote, until } from './fakeRemoteAgent.js';
+import { ITERM_META, messageText, type Message, type Task } from '../../../src/A2ATypes.js';
+import { addRemoteAgent, createRemoteGateway, type AddRemoteAgentInput, type RemoteGatewayExtras } from '../../../src/a2a/remote.js';
+import type { RemoteGateway, RemoteGatewayDeps } from '../../../src/a2a/contracts.js';
+import { createKeychain, type Keychain } from '../../../src/a2a/keychain.js';
+import { startFakeRemote, until, type FakeRemoteOptions } from './fakeRemoteAgent.js';
 
-let home, projects, store, events, agent, gateway, keychain, items;
+let home: string;
+let projects: ProjectStore;
+let store: TaskStore;
+let events: EventLog;
+// Set by the test (addHelper, make) and cleared after it.
+let agent: Awaited<ReturnType<typeof startFakeRemote>>;
+let gateway: RemoteGateway;
+let keychain: Keychain;
+let items: Map<string, string>;
 
 const fakeKeychain = () => {
   items = new Map();
-  return createKeychain(async (argv, input) => {
+  return createKeychain(async (argv: string[], input?: string) => {
     // add goes through `security -i` (stdin: add-generic-password ... -a "<ref>" -w "<secret>")
     if (argv[0] === '-i') {
-      const m = /^add-generic-password -U -s \S+ -a "((?:[^"\\]|\\.)*)" -w "((?:[^"\\]|\\.)*)"\n$/.exec(input);
+      const m = /^add-generic-password -U -s \S+ -a "((?:[^"\\]|\\.)*)" -w "((?:[^"\\]|\\.)*)"\n$/.exec(input!)!;
       items.set(m[1].replace(/\\(.)/g, '$1'), m[2].replace(/\\(.)/g, '$1'));
       return { code: 0, stdout: '', stderr: '' };
     }
@@ -28,15 +37,18 @@ const fakeKeychain = () => {
 };
 
 const FAST = { pollMinMs: 10, pollMaxMs: 40 };
-const make = (extra = {}) => createRemoteGateway({ home, projects, store, events, keychain, ...FAST, ...extra });
-const task = (id = 'R-1') => store.get('team', id);
-const state = (id) => task(id).status.state;
-const agentTexts = (id = 'R-1') => task(id).history.filter(m => m.metadata[ITERM_META].from === 'helper').map(messageText);
+const make = (extra: Partial<RemoteGatewayDeps & RemoteGatewayExtras> = {}) => createRemoteGateway({ home, projects, store, events, keychain, ...FAST, ...extra });
+const task = (id = 'R-1') => store.get('team', id)!;
+const history = (id = 'R-1') => task(id).history!;
+/** The iterm-mcp metadata of a task or message. */
+const itermMeta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as { from: string; [key: string]: unknown };
+const state = (id?: string) => task(id).status.state;
+const agentTexts = (id = 'R-1') => history(id).filter(m => itermMeta(m).from === 'helper').map(messageText);
 const remoteEvents = () => events.entries('team').filter(e => e.name === 'task.updated' && e.data.by === 'helper');
-const errorOf = async (promise) => { try { await promise; } catch (e) { return e; } throw new Error('expected an error'); };
-const send = (message = 'Find the capital of France', extra = {}) => gateway.send({ projectId: 'team', from: 'orchestrator', to: 'helper', message, ...extra });
+const errorOf = async (promise: Promise<unknown>) => { try { await promise; } catch (e) { return e as Error; } throw new Error('expected an error'); };
+const send = (message = 'Find the capital of France', extra: Record<string, unknown> = {}) => gateway.send({ projectId: 'team', from: 'orchestrator', to: 'helper', message, ...extra });
 
-async function addHelper(options = {}, input = {}) {
+async function addHelper(options: FakeRemoteOptions = {}, input: Partial<AddRemoteAgentInput> = {}) {
   agent = await startFakeRemote(options);
   return addRemoteAgent({ projectId: 'team', label: 'helper', cardUrl: agent.cardUrl, role: 'Researcher', ...input }, { projects, keychain });
 }
@@ -52,9 +64,9 @@ beforeEach(() => {
 
 afterEach(async () => {
   await gateway?.stop();
-  gateway = undefined;
+  gateway = undefined as unknown as RemoteGateway;
   await agent?.close();
-  agent = undefined;
+  agent = undefined as unknown as typeof agent;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -109,7 +121,7 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     expect(itermMeta(t)).toMatchObject({ from: 'orchestrator', to: 'helper', remote: { label: 'helper', taskId: 'rt-1', contextId: 'rc-1', cardUrl: agent.cardUrl } });
     expect(itermMeta(t).toSessionId).toBeUndefined();
     expect(t.contextId).toBe(projects.get('team')!.contextId);
-    expect(messageText(t.history[0])).toBe('Find the capital of France');
+    expect(messageText(t.history![0])).toBe('Find the capital of France');
     expect(t.status.state).toBe('TASK_STATE_WORKING');
     expect(gateway.following()).toBe(1);
     expect(agent.rpc('SendMessage')[0].body.params.configuration.returnImmediately).toBe(true);
@@ -120,11 +132,11 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     await until(() => state('R-1') === 'TASK_STATE_COMPLETED');
     const done = task();
     expect(agentTexts()).toEqual(['Looking it up', 'Paris']);
-    expect(done.history.at(-1).role).toBe('ROLE_AGENT');
-    expect(done.status.message.metadata[ITERM_META].from).toBe('helper');
+    expect(done.history!.at(-1)!.role).toBe('ROLE_AGENT');
+    expect(itermMeta(done.status.message).from).toBe('helper');
     expect(done.artifacts).toEqual([expect.objectContaining({ artifactId: 'a1', name: 'answer', parts: [{ text: 'Paris' }] })]);
     await until(() => gateway.following() === 0);
-    expect(remoteEvents().map(e => e.data.status.state)).toContain('TASK_STATE_COMPLETED');
+    expect(remoteEvents().map(e => (e.data.status as { state: string }).state)).toContain('TASK_STATE_COMPLETED');
     expect(projects.get('team')!.sessions[0].kind).toBe('remote');
   });
 
@@ -146,20 +158,20 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     const reply = agent.rpc('SendMessage')[1].body.params.message;
     expect(reply).toMatchObject({ taskId: 'rt-1', contextId: 'rc-1', role: 'ROLE_USER', parts: [{ text: 'France' }] });
     expect(state('R-1')).toBe('TASK_STATE_WORKING');
-    const last = task().history.at(-1);
+    const last = history().at(-1)!;
     expect(last.role).toBe('ROLE_USER');
     expect(messageText(last)).toBe('France');
 
     agent.update('rt-1', { state: 'TASK_STATE_COMPLETED', message: 'Paris' });
     await until(() => state('R-1') === 'TASK_STATE_COMPLETED');
-    expect(task().history.map(messageText)).toEqual(['Find the capital of France', 'Which country?', 'France', 'Paris']);
+    expect(history().map(messageText)).toEqual(['Find the capital of France', 'Which country?', 'France', 'Paris']);
   });
 
   test('cancel goes out as CancelTask and cancels the mirror', async () => {
     await send();
     await gateway.cancel({ projectId: 'team', from: 'orchestrator', taskId: 'R-1', reason: 'not needed' });
     expect(agent.rpc('CancelTask')[0].body.params.id).toBe('rt-1');
-    expect(agent.tasks.get('rt-1').status.state).toBe('TASK_STATE_CANCELED');
+    expect(agent.tasks.get('rt-1')!.status.state).toBe('TASK_STATE_CANCELED');
     expect(state('R-1')).toBe('TASK_STATE_CANCELED');
     expect(messageText(task().status.message)).toBe('not needed');
     await until(() => gateway.following() === 0);
@@ -171,7 +183,7 @@ describe.each([['polling', false], ['streaming', true]])('mirroring and followin
     agent.update('rt-1', { state: 'TASK_STATE_COMPLETED', message: 'done already' });
     const e = await errorOf(gateway.cancel({ projectId: 'team', from: 'orchestrator', taskId: 'R-1' }));
     expect(e.message).toMatch(/TaskNotCancelableError/);
-    expect(task().history.find(m => /cancel request to helper failed/.test(messageText(m))).metadata[ITERM_META].from).toBe('system');
+    expect(itermMeta(history().find(m => /cancel request to helper failed/.test(messageText(m)))).from).toBe('system');
     await until(() => state('R-1') === 'TASK_STATE_COMPLETED');
   });
 });
@@ -189,13 +201,13 @@ describe('contexts (D6)', () => {
     const sent = agent.rpc('SendMessage').map(r => r.body.params.message);
     expect(sent[0].parts[0]).toEqual({ text: 'first' });
     expect(sent[0].parts.length).toBeGreaterThan(1);
-    expect(sent[0].parts.some(p => p.text === 'We build a thing.')).toBe(true);
-    expect(sent[0].parts.some(p => p.data?.project?.id === 'team')).toBe(true);
+    expect(sent[0].parts.some((p: { text?: string }) => p.text === 'We build a thing.')).toBe(true);
+    expect(sent[0].parts.some((p: { data?: { project?: { id?: string } } }) => p.data?.project?.id === 'team')).toBe(true);
     expect(sent[1].parts).toEqual([{ text: 'second' }]);
     expect(sent[2].parts.length).toBeGreaterThan(1);
     expect(sent[2].contextId).toBe('other-context');
     expect(store.list('team').map(t => t.id).sort()).toEqual(['R-1', 'R-2', 'R-3']);
-    expect(messageText(task('R-1').history[0])).toBe('first');
+    expect(messageText(task('R-1').history![0])).toBe('first');
   });
 
   test('ids: R-<n> counts apart from T-<n>', async () => {
@@ -240,8 +252,8 @@ describe('failures and stalled', () => {
   test('after 3 failures in a row: a system message, the stalled flag and a worker.attention event; a good poll clears it', async () => {
     agent.failing = true;
     await until(() => itermMeta(task()).stalled === true);
-    const last = task().history.at(-1);
-    expect(last.metadata[ITERM_META].from).toBe('system');
+    const last = history().at(-1);
+    expect(itermMeta(last).from).toBe('system');
     expect(messageText(last)).toMatch(/Lost contact with helper after 3 failed attempts/);
     const attention = events.entries('team').filter(e => e.name === 'worker.attention');
     expect(attention).toHaveLength(1);
@@ -271,15 +283,15 @@ describe('failures and stalled', () => {
     agent.failing = true;
     const e = await errorOf(gateway.reply({ projectId: 'team', from: 'orchestrator', taskId: 'R-1', message: 'hello?' }));
     expect(e.message).toMatch(/HttpError/);
-    const note = task().history.at(-1);
-    expect(note.metadata[ITERM_META].from).toBe('system');
+    const note = history().at(-1);
+    expect(itermMeta(note).from).toBe('system');
     expect(messageText(note)).toMatch(/The reply to helper failed/);
   });
 
   test('a task that vanished on the remote end keeps failing visibly', async () => {
     agent.tasks.delete('rt-1');
     await until(() => itermMeta(task()).stalled === true);
-    expect(messageText(task().history.at(-1))).toMatch(/TaskNotFoundError/);
+    expect(messageText(history().at(-1)!)).toMatch(/TaskNotFoundError/);
   });
 });
 
@@ -332,7 +344,7 @@ describe('refreshCard', () => {
     gateway = make({ now: () => clock });
     await send('again');
     expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe('Now with more research');
-    expect(projects.get('team')!.sessions[0].remote.cardFetchedAt).toBe(new Date(clock).toISOString());
+    expect(projects.get('team')!.sessions[0].remote!.cardFetchedAt).toBe(new Date(clock).toISOString());
 
     agent.card = { ...agent.card, description: 'Forced' };
     await gateway.refreshCard('team', 'helper');
@@ -341,4 +353,3 @@ describe('refreshCard', () => {
   });
 });
 
-function itermMeta(t) { return t.metadata[ITERM_META]; }
