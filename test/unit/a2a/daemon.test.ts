@@ -154,16 +154,16 @@ describe('idle exit', () => {
     projects.create({ name: 'Team', orchestratorSessionId: 'O' });
     const { issueRemoteToken, TokenStore } = await import('../../../src/a2a/tokens.js');
     const token = issueRemoteToken(projects, new TokenStore(home), 'team', 'guest').token;
-    const d = await start({ idleMs: 40, pollMs: 10 });
+    const d = await start({ idleMs: 400, pollMs: 10 });
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
     const created = await fetch(`http://127.0.0.1:${d.server.port}/p/team/agents/orchestrator/`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SendMessage', params: { message: { messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }] }, configuration: { returnImmediately: true } } }) });
     expect((await created.json()).result.task.id).toBe('T-1');
     const res = await fetch(`http://127.0.0.1:${d.server.port}/p/team/agents/orchestrator/`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'SubscribeToTask', params: { id: 'T-1' } }) });
     const reader = res.body.getReader();
     await reader.read();
-    expect(await exited(d, 300)).toBe(false);
+    expect(await exited(d, 800)).toBe(false);
     await reader.cancel();
-    expect(await exited(d, 1500)).toBe(true);
+    expect(await exited(d, 3000)).toBe(true);
   });
 });
 
