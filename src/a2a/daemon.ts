@@ -9,6 +9,7 @@ import TaskStore from '../TaskStore.js';
 import EventLog from '../EventLog.js';
 import TaskService from './TaskService.js';
 import SessionIO from '../SessionIO.js';
+import AgentPanes from '../AgentPanes.js';
 import SessionManager from '../SessionManager.js';
 import WorkerMonitor from '../WorkerMonitor.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
@@ -116,6 +117,7 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
  */
 function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, send?: DaemonOptions['send']): WorkerMonitor {
   const fake = process.env.ITERM_MCP_TEST_SCREENS;
+  const agentPanes = new AgentPanes();
   return new WorkerMonitor({
     store: projects,
     log: events,
@@ -126,6 +128,7 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
     readScreen: fake
       ? async id => readFileSync(join(fake, id), 'utf8')
       : id => new SessionIO().readContents(id),
+    ...(fake ? {} : { agentExited: (id: string) => agentPanes.exited(id) }),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
   });
 }

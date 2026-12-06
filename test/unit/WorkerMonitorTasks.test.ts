@@ -85,10 +85,8 @@ beforeEach(() => {
   sent = [];
   sendOk = true;
   t = 0;
-  process.env.ITERM_MCP_A2A = '1';
 });
 afterEach(() => {
-  delete process.env.ITERM_MCP_A2A;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -140,19 +138,6 @@ describe('cost of a poll', () => {
 });
 
 describe('stalled tasks', () => {
-  test('nothing happens when ITERM_MCP_A2A is off', async () => {
-    delete process.env.ITERM_MCP_A2A;
-    tasks.add('T-1', 'api');
-    const m = monitor();
-    await poll(m, 0);
-    await poll(m, 10 * 60_000);
-    await poll(m, 20 * 60_000);
-    expect(sent).toEqual([]);
-    expect(tasks.listCalls).toBe(0);
-    expect(tasks.log).toEqual([]);
-    expect(attention()).toEqual([]);
-  });
-
   test('an idle agent with an open task is nudged once after the idle time, with the exact text', async () => {
     tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED');
     const m = monitor();

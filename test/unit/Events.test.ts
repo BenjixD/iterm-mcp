@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
 import WorkerMonitor from '../../src/WorkerMonitor.js';
+import { ITERM_META } from '../../src/A2ATypes.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -34,6 +35,8 @@ const monitor = (opts = {}) => new WorkerMonitor({
   livePanes: async () => live,
   readScreen: async id => screens[id],
   now: opts.now,
+  tasks: opts.tasks,
+  agentExited: opts.agentExited,
 }, opts);
 const names = (projectId = 'team') => log.entries(projectId).map(e => `${e.name}:${e.data.kind}`);
 
@@ -51,8 +54,8 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 describe('EventLog', () => {
   test('appends with growing seq and reads after a position', () => {
-    log.append('team', 'worker.done', { label: 'a' });
-    log.append('team', 'worker.status', { label: 'b' });
+    log.append('team', 'worker.attention', { label: 'a' });
+    log.append('team', 'worker.attention', { label: 'b' });
     expect(log.lastSeq('team')).toBe(2);
     expect(log.after('team', 1).map(e => e.seq)).toEqual([2]);
     expect(log.entries('team')[0].eventId).toBe('team:1');
@@ -63,7 +66,7 @@ describe('EventLog', () => {
   });
   test('resume reports a gap when events were trimmed, the log was reset, or they are older than maxAgeMs', () => {
     const small = new EventLog(home, { max: 5, keep: 3 });
-    for (let i = 0; i < 6; i++) small.append('team', 'worker.status', { i });
+    for (let i = 0; i < 6; i++) small.append('team', 'worker.attention', { i });
     expect(small.firstSeq('team')).toBe(4);
     expect(small.resume(['team'], { team: 1 })).toEqual({ start: { team: 3 }, truncated: true });
     expect(small.resume(['team'], { team: 5 })).toEqual({ start: { team: 5 }, truncated: false });
@@ -77,12 +80,12 @@ describe('EventLog', () => {
 describe('EventLog incremental reads', () => {
   test('after() returns only what was appended since, however often it is called', () => {
     expect(log.after('team', 0)).toEqual([]);
-    log.append('team', 'worker.status', { n: 1 });
+    log.append('team', 'worker.attention', { n: 1 });
     expect(log.after('team', 0).map(e => e.seq)).toEqual([1]);
     expect(log.after('team', 1)).toEqual([]);
     expect(log.after('team', 1)).toEqual([]);
-    log.append('team', 'worker.status', { n: 2 });
-    log.append('team', 'worker.status', { n: 3 });
+    log.append('team', 'worker.attention', { n: 2 });
+    log.append('team', 'worker.attention', { n: 3 });
     expect(log.after('team', 1).map(e => e.seq)).toEqual([2, 3]);
     // A reader that is behind the others still gets everything it has not seen.
     expect(log.after('team', 0).map(e => e.seq)).toEqual([1, 2, 3]);
@@ -91,11 +94,11 @@ describe('EventLog incremental reads', () => {
 
   test('another process appending is seen, and its seq numbers continue', () => {
     const other = new EventLog(home);
-    log.append('team', 'worker.status', { by: 'a' });
+    log.append('team', 'worker.attention', { by: 'a' });
     expect(log.after('team', 0)).toHaveLength(1);
-    other.append('team', 'worker.status', { by: 'b' });
-    log.append('team', 'worker.status', { by: 'a' });
-    other.append('team', 'worker.status', { by: 'b' });
+    other.append('team', 'worker.attention', { by: 'b' });
+    log.append('team', 'worker.attention', { by: 'a' });
+    other.append('team', 'worker.attention', { by: 'b' });
     expect(log.lastSeq('team')).toBe(4);
     expect(log.after('team', 1).map(e => [e.seq, e.data.by])).toEqual([[2, 'b'], [3, 'a'], [4, 'b']]);
     expect(other.after('team', 3).map(e => e.seq)).toEqual([4]);
@@ -104,20 +107,20 @@ describe('EventLog incremental reads', () => {
   test('a trim by another process does not lose or repeat events for a reader', () => {
     const reader = new EventLog(home);
     const writer = new EventLog(home, { max: 5, keep: 3 });
-    for (let i = 0; i < 5; i++) writer.append('team', 'worker.status', { i });
+    for (let i = 0; i < 5; i++) writer.append('team', 'worker.attention', { i });
     expect(reader.after('team', 0).map(e => e.seq)).toEqual([1, 2, 3, 4, 5]);
-    writer.append('team', 'worker.status', { i: 5 }); // trims to seq 4..6
+    writer.append('team', 'worker.attention', { i: 5 }); // trims to seq 4..6
     expect(writer.firstSeq('team')).toBe(4);
     expect(reader.after('team', 5).map(e => e.seq)).toEqual([6]);
     expect(reader.lastSeq('team')).toBe(6);
-    writer.append('team', 'worker.status', { i: 6 });
+    writer.append('team', 'worker.attention', { i: 6 });
     expect(reader.after('team', 6).map(e => e.seq)).toEqual([7]);
     expect(reader.after('team', 0).map(e => e.seq)).toEqual([4, 5, 6, 7]);
   });
 
   test('the writer\'s own trim keeps counting right', () => {
     const small = new EventLog(home, { max: 5, keep: 3 });
-    for (let i = 0; i < 12; i++) small.append('team', 'worker.status', { i });
+    for (let i = 0; i < 12; i++) small.append('team', 'worker.attention', { i });
     const seqs = small.entries('team').map(e => e.seq);
     expect(seqs[seqs.length - 1]).toBe(12);
     expect(seqs.length).toBeLessThanOrEqual(5);
@@ -126,22 +129,22 @@ describe('EventLog incremental reads', () => {
   });
 
   test('a log that was deleted starts over', () => {
-    log.append('team', 'worker.status', {});
-    log.append('team', 'worker.status', {});
+    log.append('team', 'worker.attention', {});
+    log.append('team', 'worker.attention', {});
     expect(log.lastSeq('team')).toBe(2);
     rmSync(log.file('team'));
     expect(log.after('team', 0)).toEqual([]);
     expect(log.lastSeq('team')).toBe(0);
-    expect(log.append('team', 'worker.status', {}).seq).toBe(1);
+    expect(log.append('team', 'worker.attention', {}).seq).toBe(1);
     expect(log.after('team', 0).map(e => e.seq)).toEqual([1]);
   });
 
   test('a torn line is skipped, and a half-written last line waits for its newline', () => {
-    log.append('team', 'worker.status', {});
+    log.append('team', 'worker.attention', {});
     fs.appendFileSync(log.file('team'), '{"seq":2,"eventId":"team:2",\n');
-    log.append('team', 'worker.status', {});
+    log.append('team', 'worker.attention', {});
     expect(log.after('team', 0).map(e => e.seq)).toEqual([1, 2]);
-    const entry = JSON.stringify({ seq: 3, eventId: 'team:3', name: 'worker.status', timestamp: 't', projectId: 'team', data: {} });
+    const entry = JSON.stringify({ seq: 3, eventId: 'team:3', name: 'worker.attention', timestamp: 't', projectId: 'team', data: {} });
     fs.appendFileSync(log.file('team'), entry.slice(0, 20));
     expect(log.after('team', 2)).toEqual([]);
     fs.appendFileSync(log.file('team'), entry.slice(20) + '\n');
@@ -150,44 +153,30 @@ describe('EventLog incremental reads', () => {
 });
 
 describe('WorkerMonitor', () => {
-  test('a STATUS line becomes worker.status + worker.done once it is confirmed, and only once', async () => {
+  test('STATUS lines mean nothing: a finished-looking worker produces no event', async () => {
     const m = monitor();
     await m.poll();
     await m.poll();
     screens.W1 = box(['Done.', 'STATUS: done — api ready']);
-    await m.poll();
-    expect(names()).toEqual([]); // seen once: not confirmed yet
-    await m.poll();
-    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
-    expect(log.entries('team')[1].data).toMatchObject({ projectId: 'team', label: 'api', sessionId: 'W1', status: 'STATUS: done — api ready', confidence: 'confirmed' });
-    await m.poll();
-    await m.poll();
-    expect(names()).toHaveLength(2);
+    await m.poll(); await m.poll(); await m.poll();
+    expect(names()).toEqual([]);
   });
 
   test('a restarted monitor neither repeats old events nor misses a change made while it was down', async () => {
-    screens.W1 = box(['STATUS: done — v1']);
+    screens.W1 = approvalScreen;
     let m = monitor();
     await m.poll(); await m.poll();
-    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
+    expect(names()).toEqual(['worker.attention:approval']);
     m = monitor(); // restart
     await m.poll(); await m.poll();
-    expect(names()).toHaveLength(2);
-    screens.W1 = box(['STATUS: done — v1', 'more work', 'STATUS: needs-input — which port?']);
+    expect(names()).toHaveLength(1);
+    screens.W1 = box(['more work'], { busy: true });
+    await m.poll(); await m.poll(); // working clears it
+    screens.W1 = approvalScreen.replace('git push origin feature', 'rm -rf build');
     m = monitor();
     await m.poll(); await m.poll();
-    expect(names().slice(2)).toEqual(['worker.status:needs-input', 'worker.attention:needs-input']);
-  });
-
-  test('the same STATUS line after more work is new', async () => {
-    const m = monitor();
-    screens.W1 = box(['STATUS: done — ready']);
-    await m.poll(); await m.poll();
-    screens.W1 = box(['STATUS: done — ready', 'working'], { busy: true });
-    await m.poll(); await m.poll();
-    screens.W1 = box(['STATUS: done — ready', 'STATUS: done — ready']);
-    await m.poll(); await m.poll();
-    expect(names().filter(n => n === 'worker.done:done')).toHaveLength(2);
+    expect(names()).toEqual(['worker.attention:approval', 'worker.attention:approval']);
+    expect(log.entries('team')[1].data.reason).toMatch(/rm -rf build/);
   });
 
   test('approval prompts and unusable models are attention; unsent and starting never are', async () => {
@@ -204,20 +193,56 @@ describe('WorkerMonitor', () => {
     expect(names()).toEqual(['worker.attention:approval', 'worker.attention:model-unavailable']);
   });
 
-  test('an agent that stops working without a STATUS line is reported after stoppedMs', async () => {
+  test('an agent that stops working with its task still open is reported after stoppedMs', async () => {
     let t = 0;
-    const m = monitor({ stoppedMs: 1_000, now: () => t });
+    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+    const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [ITERM_META]: { to: 'api', toSessionId: 'W1' } } }];
+    const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } });
     await m.poll(); await m.poll(); // W1 working
     screens.W1 = box(['I made the change.']);
     await m.poll(); await m.poll();
     t = 2_000;
     await m.poll();
     expect(names()).toEqual(['worker.attention:stopped']);
+    expect(log.entries('team')[0].data.reason).toMatch(/task is still open/);
+  });
+
+  test('an agent that stops working with no open task is not news', async () => {
+    let t = 0;
+    const m = monitor({ stoppedMs: 1_000, now: () => t });
+    await m.poll(); await m.poll();
+    screens.W1 = box(['I made the change.']);
+    await m.poll(); await m.poll();
+    t = 5_000;
+    await m.poll();
+    expect(names()).toEqual([]);
+  });
+
+  test('an agent that has exited (a shell runs in its pane) is attention once, and again after it came back and quit again', async () => {
+    let exited = false;
+    screens.W1 = '$ ls\nfile\n$ ';
+    const m = monitor({ agentExited: async id => id === 'W1' && exited });
+    await m.poll(); await m.poll();
+    expect(names()).toEqual([]);
+    exited = true;
+    await m.poll();
+    expect(names()).toEqual([]); // seen once: not confirmed yet
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.attention:exited']);
+    expect(log.entries('team')[0].data).toMatchObject({ label: 'api', sessionId: 'W1', state: 'exited', confidence: 'confirmed' });
+    expect(log.entries('team')[0].data.reason).toMatch(/relaunch_agent/);
+    exited = false;
+    screens.W1 = box(['Hi, on it.']);
+    await m.poll(); await m.poll();
+    exited = true;
+    screens.W1 = '$ ';
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.attention:exited', 'worker.attention:exited']);
   });
 
   test('closed panes are skipped', async () => {
     live = new Set();
-    screens.W1 = box(['STATUS: done — x']);
+    screens.W1 = approvalScreen;
     const m = monitor();
     await m.poll(); await m.poll();
     expect(names()).toEqual([]);
@@ -234,7 +259,7 @@ describe('events/stream', () => {
   const until = async (f, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
 
   test('lists push-only event types', () => {
-    expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['worker.done', ['push']], ['worker.status', ['push']], ['task.updated', ['push']]]);
+    expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['task.updated', ['push']]]);
   });
 
   test('task.updated has a payload schema for TaskEventData and takes projectId and labels', () => {
@@ -243,7 +268,9 @@ describe('events/stream', () => {
     expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled']);
     expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
     expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
-    expect(eventTypeList().find(e => e.name === 'worker.attention').payloadSchema.properties.kind.enum).toContain('stalled');
+    const attention = eventTypeList().find(e => e.name === 'worker.attention').payloadSchema.properties;
+    expect(attention.kind.enum).toEqual(['approval', 'model-unavailable', 'exited', 'stopped', 'stalled']);
+    expect(attention).not.toHaveProperty('status');
   });
 
   test('task.updated events match labels against the task\'s from or to, and carry a cursor', async () => {
@@ -253,7 +280,7 @@ describe('events/stream', () => {
     await until(() => s.got.length >= 1);
     log.append('team', 'task.updated', task('T-1', 'orchestrator', 'api')); // to
     log.append('team', 'task.updated', task('T-2', 'web', 'orchestrator')); // neither
-    log.append('team', 'worker.done', { label: 'api', kind: 'done' }); // other type
+    log.append('team', 'worker.attention', { label: 'api', kind: 'approval' }); // other type
     log.append('team', 'task.updated', task('T-3', 'api', 'orchestrator')); // from
     await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= 2);
     await s.stop();
@@ -271,23 +298,23 @@ describe('events/stream', () => {
 
   test('confirms, delivers matching events with a cursor each, and resumes from that cursor', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
-    log.append('team', 'worker.done', { label: 'old', kind: 'done' }); // before the subscription: not replayed
-    const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
+    log.append('team', 'worker.attention', { label: 'old', kind: 'approval' }); // before the subscription: not replayed
+    const s = run(hub, { name: 'worker.attention', arguments: { projectId: 'team' }, cursor: null });
     await until(() => s.got.length >= 1);
     expect(s.got[0]).toMatchObject({ method: 'notifications/events/active', params: { truncated: false, heartbeatMs: 30_000, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } } });
-    log.append('team', 'worker.status', { label: 'api', kind: 'done' });
-    log.append('team', 'worker.done', { label: 'api', kind: 'done' });
+    log.append('team', 'task.updated', { label: 'api', kind: 'approval' }); // other type
+    log.append('team', 'worker.attention', { label: 'api', kind: 'approval' });
     await until(() => s.got.length >= 2);
     await s.stop();
     const ev = s.got.filter(n => n.method === 'notifications/events/event');
     expect(ev.map(n => n.params.eventId)).toEqual(['team:3']);
-    expect(ev[0].params).toMatchObject({ name: 'worker.done', data: { label: 'api' }, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } });
+    expect(ev[0].params).toMatchObject({ name: 'worker.attention', data: { label: 'api' }, _meta: { 'io.modelcontextprotocol/subscriptionId': 7 } });
     expect(decodeCursor(ev[0].params.cursor)).toEqual({ team: 3 });
     expect(hub.streams).toBe(0);
 
     // Events written while nobody was subscribed arrive on resume.
-    log.append('team', 'worker.done', { label: 'web', kind: 'done' });
-    const r = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, cursor: ev[0].params.cursor });
+    log.append('team', 'worker.attention', { label: 'web', kind: 'approval' });
+    const r = run(hub, { name: 'worker.attention', arguments: { projectId: 'team' }, cursor: ev[0].params.cursor });
     await until(() => r.got.length >= 2);
     await r.stop();
     expect(r.got[0].params.truncated).toBe(false);
@@ -297,8 +324,8 @@ describe('events/stream', () => {
   test('unknown names and projects are rejected; a foreign cursor starts from now with truncated', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
     await expect(run(hub, { name: 'nope' }).stop()).rejects.toMatchObject({ code: -32023 });
-    await expect(run(hub, { name: 'worker.done', arguments: { projectId: 'ghost' } }).stop()).rejects.toMatchObject({ code: -32602 });
-    const s = run(hub, { name: 'worker.done', cursor: 'garbage' });
+    await expect(run(hub, { name: 'worker.attention', arguments: { projectId: 'ghost' } }).stop()).rejects.toMatchObject({ code: -32602 });
+    const s = run(hub, { name: 'worker.attention', cursor: 'garbage' });
     await until(() => s.got.length >= 1);
     await s.stop();
     expect(s.got[0].params.truncated).toBe(true);
@@ -309,13 +336,13 @@ describe('events/stream', () => {
     let lists = 0;
     const realList = store.list.bind(store);
     store.list = () => { lists++; return realList(); };
-    const s = run(hub, { name: 'worker.done' });
+    const s = run(hub, { name: 'worker.attention' });
     await until(() => s.got.length >= 1);
     await new Promise(r => setTimeout(r, 100));
     expect(lists).toBe(1);
     // A project created later is picked up once the list is refreshed, with all its events.
     store.create({ name: 'Late' });
-    log.append('late', 'worker.done', { label: 'x', kind: 'done' });
+    log.append('late', 'worker.attention', { label: 'x', kind: 'approval' });
     await until(() => s.got.some(n => n.method === 'notifications/events/event'));
     await s.stop();
     expect(s.got.find(n => n.method === 'notifications/events/event').params.eventId).toBe('late:1');
@@ -324,26 +351,13 @@ describe('events/stream', () => {
 
   test('heartbeats carry the cursor, which moves past events of other types', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
-    const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
+    const s = run(hub, { name: 'worker.attention', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
     await until(() => s.got.length >= 1);
     expect(s.got[0].params.heartbeatMs).toBe(5_000);
-    log.append('team', 'worker.attention', { label: 'api', kind: 'approval' });
+    log.append('team', 'task.updated', { projectId: 'team' });
     await until(() => s.got.some(n => n.method === 'notifications/events/heartbeat'), 7_000);
     await s.stop();
     const hb = s.got.find(n => n.method === 'notifications/events/heartbeat');
     expect(decodeCursor(hb.params.cursor)).toEqual({ team: 1 });
   }, 10_000);
-});
-
-describe('retired STATUS lines (retask_agent)', () => {
-  test('the old STATUS line is not reported again, a new one is', async () => {
-    screens.W1 = box(['STATUS: done — plan is final']);
-    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent', retiredStatus: 'STATUS: done — plan is final' });
-    const m = monitor();
-    await m.poll(); await m.poll();
-    expect(names()).toEqual([]);
-    screens.W1 = box(['STATUS: done — plan is final', 'Implementing.', 'STATUS: done — implemented, PR #12']);
-    await m.poll(); await m.poll();
-    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
-  });
 });
