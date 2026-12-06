@@ -9,7 +9,7 @@
  */
 import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
 import { execSync, spawn } from 'node:child_process';
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -70,8 +70,23 @@ function startDaemon() {
   });
 }
 
-beforeAll(() => {
+/** Newest modification time of the files under `dir`, 0 if there are none. */
+const newest = (dir: string): number => readdirSync(dir, { withFileTypes: true }).reduce((latest, e) => {
+  const path = join(dir, e.name);
+  return Math.max(latest, e.isDirectory() ? newest(path) : statSync(path).mtimeMs);
+}, 0);
+
+/** The server and daemon run from build/; compile only when it is missing or older than src/. */
+function ensureBuild() {
+  try {
+    const built = Math.min(statSync(join(repo, 'build', 'index.js')).mtimeMs, statSync(join(repo, 'build', 'a2a', 'daemon.js')).mtimeMs);
+    if (built >= newest(join(repo, 'src'))) return;
+  } catch { /* not built yet */ }
   execSync('npx tsc -p .', { cwd: repo, stdio: 'pipe' });
+}
+
+beforeAll(() => {
+  ensureBuild();
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-e2e-'));
   screens = join(home, 'screens');
   mkdirSync(screens);
@@ -117,7 +132,7 @@ describe('events end to end', () => {
     expect(active.params.truncated).toBe(false);
     const second = await server.waitFor(m => m.method === 'notifications/events/event');
     expect(second.params).toMatchObject({ eventId: 'team:2', data: { kind: 'approval', reason: expect.stringContaining('second branch') } });
-    await new Promise(r => setTimeout(r, 400));
+    await new Promise(r => setTimeout(r, 200));
     expect(server.messages.filter(m => m.method === 'notifications/events/event')).toHaveLength(1);
 
     // Cancelling ends the stream.

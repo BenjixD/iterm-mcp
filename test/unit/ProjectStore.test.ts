@@ -173,6 +173,8 @@ describe('AgentLauncher', () => {
     const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
     expect(result.briefPath).toBe(shared);
     expect(result.briefDelivery).toBe('when-ready');
+    expect(launcher.briefDelivery('A')).toBeInstanceOf(Promise);
+    expect(launcher.briefDelivery('nobody')).toBeUndefined();
     expect(result.commandLine).not.toContain('$(cat');
     await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
       .rejects.toThrow('promptFile does not exist');
@@ -269,7 +271,7 @@ describe('AgentLauncher', () => {
     const unavailable = readFileSync(new URL('../fixtures/opencode-model-unavailable.txt', import.meta.url), 'utf8');
     const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
     store.create({ name: 'Team' });
-    const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
+    const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20, quitWaitMs: 20 };
     let screen = unavailable;
     const scripts = [];
     const runner = jest.fn(async (script) => { scripts.push(script); return /return (my tailText\()?contents/.test(script) ? screen : ''; });

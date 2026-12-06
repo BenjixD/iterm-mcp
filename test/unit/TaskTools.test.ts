@@ -407,14 +407,27 @@ describe('the executor tools', () => {
     expect(lastRequest().params).toEqual({ id: 'T-1' });
   });
 
-  test('task_list: agent/listTasks with the filters as given; the result is passed through', async () => {
-    const page = { tasks: [{ id: 'T-2' }], nextPageToken: '', pageSize: 50, totalSize: 1 };
+  test('task_list: agent/listTasks with the filters as given and the last message of each task by default; no createdAt, pageSize or empty nextPageToken', async () => {
+    const page = { tasks: [{ id: 'T-2', createdAt: 't' }], nextPageToken: '', pageSize: 50, totalSize: 1 };
     answer = () => rpcResult(page);
-    expect(await call('task_list', { state: 'working', from: 'orchestrator', pageSize: 10, includeArtifacts: true, pageToken: undefined, projectId: 'team' })).toEqual(page);
-    expect(lastRequest()).toMatchObject({ method: 'agent/listTasks', params: { state: 'working', from: 'orchestrator', pageSize: 10, includeArtifacts: true } });
-    expect(Object.keys(lastRequest().params).sort()).toEqual(['from', 'includeArtifacts', 'pageSize', 'state']);
+    expect(await call('task_list', { state: 'working', from: 'orchestrator', pageSize: 10, includeArtifacts: true, pageToken: undefined, projectId: 'team' })).toEqual({ tasks: [{ id: 'T-2' }], totalSize: 1 });
+    expect(lastRequest()).toMatchObject({ method: 'agent/listTasks', params: { state: 'working', from: 'orchestrator', pageSize: 10, includeArtifacts: true, historyLength: 1 } });
+    expect(Object.keys(lastRequest().params).sort()).toEqual(['from', 'historyLength', 'includeArtifacts', 'pageSize', 'state']);
     await call('task_list');
-    expect(lastRequest().params).toEqual({});
+    expect(lastRequest().params).toEqual({ historyLength: 1 });
+    await call('task_list', { historyLength: 0 });
+    expect(lastRequest().params).toEqual({ historyLength: 0 });
+  });
+
+  test('task_list keeps nextPageToken when there is another page', async () => {
+    answer = () => rpcResult({ tasks: [], nextPageToken: 'abc', pageSize: 1, totalSize: 3 });
+    expect(await call('task_list')).toEqual({ tasks: [], totalSize: 3, nextPageToken: 'abc' });
+  });
+
+  test('task_update leaves out nudged: false', async () => {
+    answer = () => rpcResult({ taskId: 'T-1', state: 'working', nudged: false });
+    as(API);
+    expect(await call('task_update', { taskId: 'T-1', state: 'working' })).toEqual({ taskId: 'T-1', state: 'working' });
   });
 
   test('task_update: agent/updateTask with id, state, message and artifacts; the result is passed through', async () => {

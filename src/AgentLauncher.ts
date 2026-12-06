@@ -178,6 +178,8 @@ export interface BriefDeliveryOptions {
   submitTimeoutMs?: number;
   /** opencode: a brief left in the input box this long is reported as unsent (default 8 s). */
   unsentMs?: number;
+  /** relaunch: how long each Ctrl-C gets to quit the old agent (default 2.5 s). */
+  quitWaitMs?: number;
 }
 
 /** What the launcher asks of opencode's service and the OS; replaceable in tests. */
@@ -201,6 +203,12 @@ export default class AgentLauncher {
   private opencode: OpencodeOps;
   /** Pending brief deliveries, so callers (and tests) can wait for them. */
   readonly pendingDeliveries = new Set<Promise<boolean>>();
+  private readonly deliveries = new Map<string, Promise<boolean>>();
+
+  /** The pending brief delivery of a Claude agent started by this launcher: true once typed. */
+  briefDelivery(sessionId: string): Promise<boolean> | undefined {
+    return this.deliveries.get(sessionId);
+  }
 
   constructor(
     store: ProjectStore = new ProjectStore(),
@@ -405,7 +413,7 @@ export default class AgentLauncher {
     const neverReplied = ui ? !hasAgentReply(contentLines(before, ui), ui) : false;
     const running = await this.opencode.agentRunning(options.sessionId).catch(() => undefined);
     if (running ?? Boolean(ui || detectApprovalPrompt(before))) {
-      if (!(await this.quitAgent(options.sessionId))) {
+      if (!(await this.quitAgent(options.sessionId, { waitMs: this.delivery.quitWaitMs, pollMs: this.delivery.pollMs }))) {
         throw new Error(`Could not quit the agent in ${options.sessionId}: it still shows its UI after several Ctrl-C. Read the pane.`);
       }
     }
@@ -573,6 +581,7 @@ export default class AgentLauncher {
     if (deferBrief) {
       const p = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
       this.pendingDeliveries.add(p);
+      this.deliveries.set(options.sessionId, p);
       void p.finally(() => this.pendingDeliveries.delete(p));
     }
 

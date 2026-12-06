@@ -1,17 +1,17 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
-import ModelSwitcher, { cancelScheduledSwitch, cancelScheduledSwitches, scheduledSwitches } from '../../src/ModelSwitcher.js';
+import ModelSwitcher, { type ModelSwitchDeps, cancelScheduledSwitch, cancelScheduledSwitches, scheduledSwitches } from '../../src/ModelSwitcher.js';
 
 const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
-const claude = (body, busy = false) => [...body, '─'.repeat(74), '❯ ', '─'.repeat(74), busy ? '  esc to interrupt' : '  ? for shortcuts'].join('\n');
+const claude = (body: string[], busy = false) => [...body, '─'.repeat(74), '❯ ', '─'.repeat(74), busy ? '  esc to interrupt' : '  ? for shortcuts'].join('\n');
 const working = done.replace('ctrl+p commands', 'esc interrupt  ctrl+p commands').replace('  …/iterm-mcp', '   ⬝■■■⬝ esc interrupt');
 
-let home, store;
+let home: string;
+let store: ProjectStore;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-ms-'));
   store = new ProjectStore(home);
@@ -27,7 +27,7 @@ const available = async () => ['google/gemini-3.8-flash', 'openrouter/anthropic/
 
 describe('set_agent_model', () => {
   test('opencode: checks the model against the directory, then switches through the API', async () => {
-    const switched = [];
+    const switched: unknown[] = [];
     let current = { id: 'claude-opus-5-5', providerID: 'anthropic' };
     const io = new SessionIO(async () => done);
     const ms = new ModelSwitcher(store, io, {
@@ -44,8 +44,8 @@ describe('set_agent_model', () => {
 
   test('claude: types /model when idle, refuses while working', async () => {
     let screen = claude(['⏺ Done.'], true);
-    const typed = [];
-    const io = new SessionIO(async (script) => { if (script.includes('write text "')) typed.push(script.match(/write text "([^"]*)"/)[1]); return script.includes('return contents') ? screen : ''; });
+    const typed: string[] = [];
+    const io = new SessionIO(async (script: string) => { if (script.includes('write text "')) typed.push(script.match(/write text "([^"]*)"/)![1]); return script.includes('return contents') ? screen : ''; });
     const ms = new ModelSwitcher(store, io);
     await expect(ms.setModel({ sessionId: 'CL', model: 'claude-sonnet-5-5' })).rejects.toThrow(/is working/);
     screen = claude(['⏺ Done.']);
@@ -55,10 +55,11 @@ describe('set_agent_model', () => {
   });
 
   /** The task tools as a worker's tasks in the daemon: `tasks` maps id -> { to, state }. */
-  const fakeTasks = (tasks) => {
-    const calls = [];
+  type FakeTasks = Record<string, { to: string; state: string }>;
+  const fakeTasks = (tasks: FakeTasks) => {
+    const calls: Array<[string, Record<string, string>]> = [];
     const api = {
-      call: async (name, args) => {
+      call: async (name: string, args: Record<string, string>) => {
         calls.push([name, args]);
         if (name === 'task_list') return { tasks: Object.entries(tasks).filter(([, t]) => t.to === args.to && t.state === args.state).map(([id]) => ({ id })) };
         if (name === 'task_get') return { id: args.taskId, state: tasks[args.taskId].state };
@@ -67,11 +68,11 @@ describe('set_agent_model', () => {
     };
     return { api, calls };
   };
-  const wire = (tasks, extra = {}) => {
-    const switched = [];
+  const wire = (tasks: FakeTasks, extra: Partial<ModelSwitchDeps> = {}) => {
+    const switched: string[] = [];
     const fake = fakeTasks(tasks);
     let reads = 0;
-    const io = new SessionIO(async (script) => { if (script.includes('return contents')) reads++; return done; });
+    const io = new SessionIO(async (script: string) => { if (script.includes('return contents')) reads++; return done; });
     const ms = new ModelSwitcher(store, io, {
       listModels: async () => [],
       switchModel: async (id, model) => { switched.push(model.id); },
@@ -81,7 +82,7 @@ describe('set_agent_model', () => {
     }, { pollMs: 10 });
     return { ms, switched, fake, reads: () => reads };
   };
-  const until = async (f) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 10)); };
+  const until = async (f: () => unknown) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 10)); };
 
   test('after-task waits for the worker\'s open task to finish, reading it from the daemon, then switches', async () => {
     const tasks = { 'T-1': { to: 'proxy', state: 'working' }, 'T-2': { to: 'docs', state: 'working' } };
@@ -125,7 +126,7 @@ describe('set_agent_model', () => {
     const tasks = { 'T-1': { to: 'proxy', state: 'working' } };
     let down = false;
     const fake = fakeTasks(tasks);
-    const flaky = { call: async (name, args) => { if (down) throw new Error('Could not reach the A2A daemon'); return fake.api.call(name, args); } };
+    const flaky = { call: async (name: string, args: Record<string, string>) => { if (down) throw new Error('Could not reach the A2A daemon'); return fake.api.call(name, args); } };
     const { ms, switched } = wire(tasks, { tasks: () => flaky });
     await ms.setModel({ sessionId: 'OC', model: 'google/gemini-3.8-flash', when: 'after-task' });
     down = true;
@@ -157,8 +158,8 @@ describe('set_agent_model', () => {
   test('claude: after-task also waits until the pane is not working, then types /model', async () => {
     const tasks = { 'T-1': { to: 'docs', state: 'working' } };
     let screen = claude(['⏺ Done.'], true);
-    const typed = [];
-    const io = new SessionIO(async (script) => { if (script.includes('write text "')) typed.push(script.match(/write text "([^"]*)"/)[1]); return script.includes('return contents') ? screen : ''; });
+    const typed: string[] = [];
+    const io = new SessionIO(async (script: string) => { if (script.includes('write text "')) typed.push(script.match(/write text "([^"]*)"/)![1]); return script.includes('return contents') ? screen : ''; });
     const ms = new ModelSwitcher(store, io, { tasks: () => fakeTasks(tasks).api }, { pollMs: 10 });
     const r = await ms.setModel({ sessionId: 'CL', model: 'claude-sonnet-5-5', when: 'after-task' });
     expect(r.scheduled).toBe(true);
@@ -186,10 +187,10 @@ describe('set_agent_model', () => {
 
   test('cancelling while the daemon is being asked still stops the switch', async () => {
     const tasks = { 'T-1': { to: 'proxy', state: 'working' } };
-    let release;
+    let release!: () => void;
     let gate = Promise.resolve();
     const fake = fakeTasks(tasks);
-    const gated = { call: async (name, args) => { const out = await fake.api.call(name, args); await gate; return out; } };
+    const gated = { call: async (name: string, args: Record<string, string>) => { const out = await fake.api.call(name, args); await gate; return out; } };
     const { ms, switched } = wire(tasks, { tasks: () => gated });
     await ms.setModel({ sessionId: 'OC', model: 'google/gemini-3.8-flash', when: 'after-task' });
     gate = new Promise(r => { release = r; });

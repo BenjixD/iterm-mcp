@@ -1,11 +1,10 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { planLayout } from '../../src/Layout.js';
 import SessionManager from '../../src/SessionManager.js';
 
 describe('planLayout', () => {
   // A full-screen window on a laptop: 245 x 63 characters.
-  const at = (w, prefer?) => planLayout(w, 245, 63, prefer);
+  const at = (w: number, prefer?: 'side' | 'bottom' | 'window') => planLayout(w, 245, 63, prefer);
 
   test('keeps up to four workers beside the orchestrator, stacked', () => {
     expect(at(1)).toMatchObject({ layout: 'side', strips: [1], workerColumns: 122, readable: true });
@@ -40,8 +39,8 @@ describe('planLayout', () => {
 
 describe('createWorkerPanes', () => {
   test('splits the orchestrator once, then strips, then cells, and reports sizes', async () => {
-    const scripts = [];
-    const runner = async (script) => {
+    const scripts: string[] = [];
+    const runner = async (script: string) => {
       scripts.push(script);
       if (script.includes('columns of targetSession')) return 'ORCH|245|63\n';
       return 'W1|ORCH\nA|0|0|80x14\nB|0|1|80x14\nC|1|0|80x14\nD|1|1|80x14\nE|2|0|80x30\n';
@@ -60,9 +59,9 @@ describe('createWorkerPanes', () => {
 
 describe('createWorkerPanes in a new window', () => {
   test('plans inside the new window once its size settles, not from the small pane', async () => {
-    const scripts = [];
+    const scripts: string[] = [];
     let sizeReads = 0;
-    const runner = async (script) => {
+    const runner = async (script: string) => {
       scripts.push(script);
       if (script.includes('create window')) return 'NEW\n';
       if (script.includes('columns of targetSession')) {

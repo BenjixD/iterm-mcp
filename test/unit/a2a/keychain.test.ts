@@ -1,11 +1,10 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { KEYCHAIN_SERVICE, createKeychain, credentialRefFor } from '../../../src/a2a/keychain.js';
 
 /** Parses one `security -i` line the way security does: words split on spaces, double quotes group, backslash escapes. */
-const parseLine = (line) => {
-  const words = [];
-  let cur = null;
+const parseLine = (line: string) => {
+  const words: string[] = [];
+  let cur: string | null = null;
   let quoted = false;
   for (let i = 0; i < line.length; i++) {
     const c = line[i];
@@ -16,16 +15,16 @@ const parseLine = (line) => {
 };
 
 const fake = () => {
-  const calls = [];
-  const stdin = [];
-  const items = new Map();
-  const run = async (argv, input) => {
+  const calls: string[][] = [];
+  const stdin: string[] = [];
+  const items = new Map<string, string>();
+  const run = async (argv: string[], input?: string) => {
     let args = argv;
     if (argv[0] === '-i') {
-      stdin.push(input);
-      expect(input.endsWith('\n')).toBe(true);
-      expect(input.slice(0, -1)).not.toMatch(/\n/);
-      args = parseLine(input.slice(0, -1));
+      stdin.push(input!);
+      expect(input!.endsWith('\n')).toBe(true);
+      expect(input!.slice(0, -1)).not.toMatch(/\n/);
+      args = parseLine(input!.slice(0, -1));
     }
     calls.push(argv);
     const account = args[args.indexOf('-a') + 1];

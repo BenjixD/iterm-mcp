@@ -1,11 +1,15 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
+    "rootDir": "..",
+    "noEmit": true,
     "types": ["node", "jest"],
     "esModuleInterop": true,
     "isolatedModules": true
   },
   "include": [
-    "**/*.ts"
-  ]
+    "**/*.ts",
+    "../src/**/*"
+  ],
+  "exclude": ["../node_modules"]
 }

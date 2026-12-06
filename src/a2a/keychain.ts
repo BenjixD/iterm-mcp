@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 
 export const KEYCHAIN_SERVICE = 'iterm-mcp-a2a';
 
-export interface RunResult {
+interface RunResult {
   code: number;
   stdout: string;
   stderr: string;
@@ -20,7 +20,7 @@ export interface RunResult {
 /** Runs `security` with these arguments, writing `input` to its stdin if given. Tests inject a fake. */
 export type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
 
-export const runSecurity: SecurityRunner = (args, input) =>
+const runSecurity: SecurityRunner = (args, input) =>
   new Promise(resolve => {
     const child = spawn('security', args, { stdio: ['pipe', 'pipe', 'pipe'] });
     let stdout = '';

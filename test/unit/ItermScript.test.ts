@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, expect, test, jest } from '@jest/globals';
-import { parsePaneReads, readContentsScript, readPanes, readPanesScript } from '../../src/ItermScript.js';
+import { PaneReadBatcher, parsePaneReads, readContentsScript, readPaneTtys, readPanes, readPanesScript } from '../../src/ItermScript.js';
 
 const FS = '\u001f';
 const RS = '\u001e';
@@ -53,6 +53,17 @@ describe('parsePaneReads', () => {
   });
 });
 
+describe('readPaneTtys', () => {
+  test('one script that reads each pane tty instead of its screen', async () => {
+    const run = jest.fn(async () => `A${FS}ok${FS}/dev/ttys001${RS}${FS}lookup${FS}${RS}\n`);
+    const reads = await readPaneTtys(run, ['A', 'A']);
+    expect(reads.get('A')).toEqual({ contents: '/dev/ttys001' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0]).toContain('to set paneText to tty');
+    expect(readPanesScript(['A'])).toContain('to set paneText to contents');
+  });
+});
+
 describe('readPanes', () => {
   test('one script for all panes, one entry per pane', async () => {
     const run = jest.fn(async () => `A${FS}ok${FS}a${RS}B${FS}ok${FS}b${RS}${FS}lookup${FS}${RS}\n`);
@@ -67,5 +78,53 @@ describe('readPanes', () => {
       .mockResolvedValue(`A${FS}ok${FS}a${RS}${FS}lookup${FS}${RS}\n`);
     expect((await readPanes(run, ['A'])).get('A')).toEqual({ contents: 'a' });
     expect(run).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('PaneReadBatcher', () => {
+  const reply = (...panes) => `${panes.map(([id, text]) => `${id}${FS}ok${FS}${text}${RS}`).join('')}${FS}lookup${FS}${RS}\n`;
+
+  test('reads that come close together share one script', async () => {
+    const run = jest.fn(async () => reply(['A', 'a'], ['B', 'b'], ['C', 'c']));
+    const batcher = new PaneReadBatcher(run, 20);
+    const texts = await Promise.all([batcher.read('A', 40), batcher.read('B', 40), batcher.read('C', 40)]);
+    expect(texts).toEqual(['a', 'b', 'c']);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  test('a lone read runs the single-pane script', async () => {
+    const run = jest.fn(async () => 'screen\n');
+    expect(await new PaneReadBatcher(run, 5).read('A', 40)).toBe('screen\n');
+    expect(run).toHaveBeenCalledWith(readContentsScript('A', 40));
+  });
+
+  test('reads with different tails, and reads far apart, are separate scripts', async () => {
+    const run = jest.fn(async () => reply(['A', 'a'], ['B', 'b']));
+    const batcher = new PaneReadBatcher(run, 5);
+    await Promise.all([batcher.read('A', 10), batcher.read('B', 20)]);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('two reads of the same pane share one answer', async () => {
+    const run = jest.fn(async () => 'screen\n');
+    const batcher = new PaneReadBatcher(run, 5);
+    expect(await Promise.all([batcher.read('A'), batcher.read('A')])).toEqual(['screen\n', 'screen\n']);
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
+  test('a pane that is gone rejects only its own read', async () => {
+    const run = jest.fn(async () => reply(['A', 'a']));
+    const batcher = new PaneReadBatcher(run, 5);
+    const [a, b] = await Promise.allSettled([batcher.read('A'), batcher.read('B')]);
+    expect(a).toEqual({ status: 'fulfilled', value: 'a' });
+    expect(b.status).toBe('rejected');
+    expect(String(b.reason.message)).toContain('iTerm session not found');
+  });
+
+  test('a failing script rejects every read in the batch', async () => {
+    const run = jest.fn(async () => { throw new Error('iTerm is not running'); });
+    const batcher = new PaneReadBatcher(run, 5);
+    const results = await Promise.allSettled([batcher.read('A'), batcher.read('B')]);
+    expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
   });
 });

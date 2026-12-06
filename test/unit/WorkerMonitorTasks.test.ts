@@ -1,13 +1,18 @@
-// @ts-nocheck
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog from '../../src/EventLog.js';
-import WorkerMonitor, { stallNudgeText } from '../../src/WorkerMonitor.js';
+import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../src/WorkerMonitor.js';
 import TaskStore from '../../src/TaskStore.js';
-import { ITERM_META } from '../../src/A2ATypes.js';
+import { ITERM_META, type Task, type TaskState } from '../../src/A2ATypes.js';
+import type { TaskFilter, UpdateTaskInput } from '../../src/TaskStore.js';
+import type { PaneRead } from '../../src/ItermScript.js';
+
+/** The iterm-mcp metadata of a task. */
+type Meta = { to: string; stalled?: boolean; stallNudged?: boolean; [key: string]: unknown };
+const metaOf = (task: Task | undefined) => task!.metadata![ITERM_META] as Meta;
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
   ...body.map(l => `     ${l}`),
@@ -30,47 +35,56 @@ const approvalScreen = [
 
 /** A fake of TaskStore with the semantics the monitor relies on: any update clears the flags unless it sets them. */
 class FakeTasks {
-  tasks = [];
+  tasks: Task[] = [];
   listCalls = 0;
-  add(id, to, state = 'TASK_STATE_WORKING', toSessionId?: string) {
+  add(id: string, to: string, state: TaskState = 'TASK_STATE_WORKING', toSessionId?: string) {
     this.tasks.push({
-      id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm' }],
+      id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm', role: 'ROLE_USER', parts: [] }],
       metadata: { [ITERM_META]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
     });
   }
-  list(_projectId, filter = {}) {
+  list(_projectId: string, filter: TaskFilter = {}) {
     this.listCalls++;
-    return this.tasks.filter(t => (!filter.to || t.metadata[ITERM_META].to === filter.to) && (!filter.states || filter.states.includes(t.status.state)));
+    return this.tasks.filter(t => (!filter.to || metaOf(t).to === filter.to) && (!filter.states || filter.states.includes(t.status.state)));
   }
-  update(_projectId, id, input) {
-    const t = this.tasks.find(x => x.id === id);
-    const meta = t.metadata[ITERM_META];
+  update(_projectId: string, id: string, input: UpdateTaskInput) {
+    const t = this.tasks.find(x => x.id === id)!;
+    const meta = metaOf(t);
     delete meta.stalled; delete meta.stallNudged;
     if (input.stalled) meta.stalled = true;
     if (input.stallNudged) meta.stallNudged = true;
     if (input.by !== 'system') {
-      t.history.push({ messageId: `m${t.history.length}` });
+      t.history!.push({ messageId: `m${t.history!.length}`, role: 'ROLE_USER', parts: [] });
       if (input.state) t.status = { state: input.state, timestamp: new Date(this.now).toISOString() };
     }
     this.log.push({ id, ...input });
     return t;
   }
   now = 0;
-  log = [];
-  meta = id => this.tasks.find(t => t.id === id).metadata[ITERM_META];
+  log: unknown[] = [];
+  meta = (id: string) => metaOf(this.tasks.find(t => t.id === id));
 }
 
-let home, store, log, screens, live, tasks, sent, t, sendOk;
-const fakeReads = async ids => new Map(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
-const monitor = (opts = {}) => new WorkerMonitor({
+let home: string;
+let store: ProjectStore;
+let log: EventLog;
+let screens: Record<string, string>;
+let live: Set<string>;
+let tasks: FakeTasks;
+let taskStore: Pick<TaskStore, 'list' | 'update'>;
+let sent: Array<{ sessionId: string; text: string }>;
+let t: number;
+let sendOk: boolean;
+const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
+const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   store, log,
   livePanes: async () => live,
   readScreens: fakeReads,
   now: () => t,
-  tasks,
-  send: async (sessionId, text) => { sent.push({ sessionId, text }); return sendOk; },
+  tasks: taskStore,
+  send: async (sessionId: string, text: string) => { sent.push({ sessionId, text }); return sendOk; },
 }, { taskIdleMs: 60_000, stallMs: 120_000, ...opts });
-const poll = async (m, at) => { t = at; tasks.now = at; await m.poll(); await m.poll(); };
+const poll = async (m: WorkerMonitor, at: number) => { t = at; tasks.now = at; await m.poll(); await m.poll(); };
 const attention = () => log.entries('team').filter(e => e.name === 'worker.attention').map(e => e.data);
 
 beforeEach(() => {
@@ -83,6 +97,7 @@ beforeEach(() => {
   screens = { W1: box(['I read the files.']), W2: box(['Hi, on it.']) };
   live = new Set(['W1', 'W2']);
   tasks = new FakeTasks();
+  taskStore = tasks;
   sent = [];
   sendOk = true;
   t = 0;
@@ -302,10 +317,10 @@ describe('with the real TaskStore', () => {
   test('nudge, stall and update round trip through the task files and events', async () => {
     const real = new TaskStore(home);
     const task = real.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'Add retries' });
-    tasks = real;
+    taskStore = real;
     const m = monitor();
-    const round = async at => { t = at; await m.poll(); await m.poll(); };
-    const flags = () => real.get('team', task.id).metadata[ITERM_META];
+    const round = async (at: number) => { t = at; await m.poll(); await m.poll(); };
+    const flags = () => metaOf(real.get('team', task.id));
     await round(0);
     await round(60_000);
     expect(sent).toHaveLength(1);
