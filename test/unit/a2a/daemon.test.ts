@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -6,13 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
 import { EventEmitter } from 'node:events';
+import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import { AlreadyRunningError, guardAgainstCrashes, startDaemon } from '../../../src/a2a/daemon.js';
 import { daemonInfoPath, daemonRequest, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
 
-let home, daemons, gatewayState;
+let home: string;
+let daemons: Array<Awaited<ReturnType<typeof startDaemon>>>;
+let gatewayState: { resumed: number; stopped: number; following: number };
 
-const fakeGateway = () => ({
-  send: async input => { if (input.to === 'bad') throw new Error('TaskNotFoundError: no such remote'); return { taskId: 'R-1', remoteTaskId: 'x' }; },
+const fakeGateway = (): RemoteGateway => ({
+  send: async (input: { to: string }) => { if (input.to === 'bad') throw new Error('TaskNotFoundError: no such remote'); return { taskId: 'R-1', remoteTaskId: 'x' }; },
   reply: async () => {},
   cancel: async () => {},
   refreshCard: async () => {},
@@ -21,7 +23,7 @@ const fakeGateway = () => ({
   stop: async () => { gatewayState.stopped++; },
 });
 
-const start = async (options = {}) => {
+const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) => {
   const d = await startDaemon({ home, port: 0, createGateway: fakeGateway, liveMembers: async () => false, monitor: false, idleCheckMs: 5, idleMs: 60_000, ...options });
   daemons.push(d);
   return d;
@@ -46,7 +48,7 @@ afterEach(async () => {
 describe('daemon.json', () => {
   test('is written with mode 0600 once the daemon listens, and answers ping', async () => {
     const d = await start();
-    const info = readDaemonInfo(home);
+    const info = readDaemonInfo(home)!;
     expect(info).toEqual(d.info);
     expect(info).toMatchObject({ pid: process.pid, port: d.server.port });
     expect(info.adminToken).toMatch(/^[0-9a-f]{48}$/);
@@ -76,7 +78,7 @@ describe('daemon.json', () => {
   test('a second daemon for the same home refuses to start', async () => {
     await start();
     await expect(start()).rejects.toBeInstanceOf(AlreadyRunningError);
-    expect(readDaemonInfo(home).pid).toBe(process.pid);
+    expect(readDaemonInfo(home)!.pid).toBe(process.pid);
   });
 
   test('a stale daemon.json and lock from a dead pid are replaced', async () => {
@@ -87,7 +89,7 @@ describe('daemon.json', () => {
     writeFileSync(join(home, 'a2a', 'daemon.lock'), String(pid));
     const d = await start();
     expect(readDaemonInfo(home)).toMatchObject({ pid: process.pid, port: d.server.port });
-    expect(readDaemonInfo(home).adminToken).not.toBe('old');
+    expect(readDaemonInfo(home)!.adminToken).not.toBe('old');
   });
 
   test('a lock held by a live process stops a second start', async () => {
@@ -121,9 +123,9 @@ describe('daemon.json', () => {
 });
 
 describe('idle exit', () => {
-  const exited = async (d, ms) => {
-    let timer;
-    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(false), ms); });
+  const exited = async (d: { done: Promise<unknown> }, ms: number) => {
+    let timer: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), ms); });
     return Promise.race([d.done.then(() => true), timeout]).finally(() => clearTimeout(timer));
   };
 
@@ -159,7 +161,7 @@ describe('idle exit', () => {
     const created = await fetch(`http://127.0.0.1:${d.server.port}/p/team/agents/orchestrator/`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SendMessage', params: { message: { messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }] }, configuration: { returnImmediately: true } } }) });
     expect((await created.json()).result.task.id).toBe('T-1');
     const res = await fetch(`http://127.0.0.1:${d.server.port}/p/team/agents/orchestrator/`, { method: 'POST', headers, body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'SubscribeToTask', params: { id: 'T-1' } }) });
-    const reader = res.body.getReader();
+    const reader = res.body!.getReader();
     await reader.read();
     expect(await exited(d, 800)).toBe(false);
     await reader.cancel();
@@ -168,14 +170,14 @@ describe('idle exit', () => {
 });
 
 describe('daemonClient', () => {
-  const spawnInProcess = (calls) => async (h) => {
+  const spawnInProcess = (calls: string[]) => async (h: string) => {
     calls.push(h);
     await start({ home: h });
   };
 
   test('starts the daemon when daemon.json is missing, and reuses it afterwards', async () => {
-    const calls = [];
-    const options = { home, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
+    const calls: string[] = [];
+    const options = { home, spawnDaemon: (h: string) => void spawnInProcess(calls)(h) };
     const info = await ensureDaemon(options);
     expect(info.pid).toBe(process.pid);
     expect(calls).toHaveLength(1);
@@ -188,8 +190,8 @@ describe('daemonClient', () => {
     const pid = deadPid();
     mkdirSync(join(home, 'a2a'), { recursive: true });
     writeFileSync(daemonInfoPath(home), JSON.stringify({ pid, port: 9, startedAt: 'x', adminToken: 'old' }));
-    const calls = [];
-    const info = await ensureDaemon({ home, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
+    const calls: string[] = [];
+    const info = await ensureDaemon({ home, spawnDaemon: (h: string) => void spawnInProcess(calls)(h) });
     expect(calls).toHaveLength(1);
     expect(info.pid).toBe(process.pid);
     expect(info.adminToken).not.toBe('old');
@@ -198,15 +200,15 @@ describe('daemonClient', () => {
   test('starts a new daemon when the pid is alive but does not answer', async () => {
     mkdirSync(join(home, 'a2a'), { recursive: true });
     writeFileSync(daemonInfoPath(home), JSON.stringify({ pid: process.pid, port: 9, startedAt: 'x', adminToken: 'old' }));
-    const calls = [];
-    const info = await ensureDaemon({ home, spawnDaemon: (h) => void spawnInProcess(calls)(h) });
+    const calls: string[] = [];
+    const info = await ensureDaemon({ home, spawnDaemon: (h: string) => void spawnInProcess(calls)(h) });
     expect(calls).toHaveLength(1);
     expect(info.port).not.toBe(9);
   });
 
   test('concurrent callers start one daemon', async () => {
-    const calls = [];
-    const options = { home, spawnDaemon: (h) => void spawnInProcess(calls)(h) };
+    const calls: string[] = [];
+    const options = { home, spawnDaemon: (h: string) => void spawnInProcess(calls)(h) };
     const infos = await Promise.all([ensureDaemon(options), ensureDaemon(options), ensureDaemon(options)]);
     expect(calls).toHaveLength(1);
     expect(new Set(infos.map(i => i.port)).size).toBe(1);
@@ -217,7 +219,7 @@ describe('daemonClient', () => {
   });
 
   test('daemonRequest returns the JSON answer, and throws "<a2aError>: <message>" on failure', async () => {
-    const options = { home, spawnDaemon: (h) => void spawnInProcess([])(h) };
+    const options = { home, spawnDaemon: (h: string) => void spawnInProcess([])(h) };
     expect(await daemonRequest('/_admin/ping', {}, options)).toEqual({ ok: true, pid: process.pid });
     expect(await daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'c', message: 'hi' }, options)).toEqual({ taskId: 'R-1', remoteTaskId: 'x' });
     await expect(daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'bad', message: 'hi' }, options)).rejects.toThrow('TaskNotFoundError: no such remote');

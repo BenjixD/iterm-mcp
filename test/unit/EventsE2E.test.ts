@@ -1,4 +1,3 @@
-// @ts-nocheck
 /**
  * End to end over stdio against the built server and the built daemon: a
  * modern (2026-07-28) client discovers the events extension, subscribes with
@@ -8,7 +7,7 @@
  * gets the missed event and nothing twice.
  */
 import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
-import { execSync, spawn } from 'node:child_process';
+import { execSync, spawn, type ChildProcess } from 'node:child_process';
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -29,14 +28,19 @@ const screen = (body: string[]) => [
 ].join('\n');
 const approval = (what: string) => screen([what, '△ Permission required', '  $ git push origin feature', '  Allow once   Always allow   Reject']);
 
-let home, screens, daemon;
+let home: string;
+let screens: string;
+let daemon: ChildProcess | undefined;
+
+/** A JSON-RPC message from the server; the shape is what each step checks. */
+type Message = Record<string, any>;
 
 function startServer() {
   const child = spawn(process.execPath, [join(repo, 'build', 'index.js')], {
     env: { ...process.env, ITERM_MCP_HOME: home, ITERM_MCP_EVENT_TAIL_MS: '50', ITERM_MCP_NO_INSTRUCTIONS: '1', ITERM_SESSION_ID: '' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
-  const messages = [];
+  const messages: Message[] = [];
   let buf = '';
   child.stdout.on('data', d => {
     buf += d;
@@ -47,8 +51,8 @@ function startServer() {
     }
   });
   let nextId = 1;
-  const send = (method, params, id = nextId++) => { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } }) + '\n'); return id; };
-  const waitFor = async (pred, ms = 8_000) => {
+  const send = (method: string, params: Record<string, unknown>, id = nextId++) => { child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params: { ...params, _meta: meta } }) + '\n'); return id; };
+  const waitFor = async (pred: (m: Message) => boolean, ms = 8_000): Promise<Message> => {
     const end = Date.now() + ms;
     while (Date.now() < end) {
       const hit = messages.find(pred);
@@ -57,8 +61,8 @@ function startServer() {
     }
     throw new Error(`timed out; got ${JSON.stringify(messages).slice(0, 2000)}`);
   };
-  const request = async (method, params) => { const id = send(method, params); return waitFor(m => m.id === id); };
-  const stop = () => new Promise(resolve => { child.on('exit', resolve); child.kill('SIGKILL'); });
+  const request = async (method: string, params: Record<string, unknown>) => { const id = send(method, params); return waitFor(m => m.id === id); };
+  const stop = () => new Promise<void>(resolve => { child.on('exit', () => resolve()); child.kill('SIGKILL'); });
   return { messages, send, request, waitFor, stop };
 }
 
@@ -107,7 +111,7 @@ describe('events end to end', () => {
     const discover = await server.request('server/discover', {});
     expect(discover.result.capabilities.extensions).toHaveProperty(['io.modelcontextprotocol/events']);
     const list = await server.request('events/list', {});
-    expect(list.result.events.map(e => e.name)).toEqual(['worker.attention', 'task.updated']);
+    expect(list.result.events.map((e: { name: string }) => e.name)).toEqual(['worker.attention', 'task.updated']);
 
     const sub = server.send('events/stream', { name: 'worker.attention', arguments: { projectId: 'team' }, cursor: null });
     await server.waitFor(m => m.method === 'notifications/events/active' && m.params._meta['io.modelcontextprotocol/subscriptionId'] === sub);

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { countSpawns, recordSpawn, totalSpawns } from '../../src/Spawns.js';
 import { buildTraceEntry } from '../../src/Trace.js';

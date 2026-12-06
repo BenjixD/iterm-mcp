@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { formatWaitResults } from '../../src/WaitFormat.js';
 

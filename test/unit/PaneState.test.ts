@@ -1,8 +1,8 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import { compactOutput, tidyOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../src/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
 import { paneRunner } from './paneRunner.js';
+import type { RunAppleScript } from '../../src/ItermScript.js';
 
 const SIDEBAR = ' '.repeat(120);
 /** An opencode screen shaped like a real capture: conversation, sidebar, padding, input box, footer. */
@@ -125,7 +125,7 @@ describe('SessionIO.wait on agent panes', () => {
     const [fast, slow] = results;
     expect(fast).toMatchObject({ settled: true, state: 'idle' });
     expect(slow).toMatchObject({ settled: false, interrupted: true, state: 'working' });
-    expect(slow.output.split('\n').length).toBeLessThanOrEqual(5);
+    expect(slow.output!.split('\n').length).toBeLessThanOrEqual(5);
   });
 
   test('the next wait returns only new lines, and quiet panes do not end an "any" wait', async () => {
@@ -163,7 +163,7 @@ describe('SessionIO.wait on agent panes', () => {
   });
 
   test('right after a send, an idle screen is not taken as the reply until the agent has started', async () => {
-    const io = new SessionIO(jest.fn().mockResolvedValue(''));
+    const io = new SessionIO(jest.fn<RunAppleScript>().mockResolvedValue(''));
     await io.send([{ sessionId: 'S', text: 'hello there' }], { verify: false });
     const idle = claude(['⏺ previous answer']);
     const waiting = await new SessionIO(paneRunner(() => idle)).wait({ sessionIds: ['S'], idleMs: 10, pollMs: 10, timeoutMs: 300 });
@@ -243,7 +243,7 @@ describe('real opencode captures', () => {
   test('model unavailable, brief left in the input box', () => {
     const screen = fixture('opencode-model-unavailable.txt');
     expect(opencodeUnavailableModel(screen)).toBe('anthropic/claude-opus-5-5');
-    expect(opencodeInputBox(screen).text).toEqual(['Reply with exactly: hello there. Then STATUS: done — said hi']);
+    expect(opencodeInputBox(screen)!.text).toEqual(['Reply with exactly: hello there. Then STATUS: done — said hi']);
     const r = readPane(screen, false);
     expect(r.state).toBe('model-unavailable');
     expect(r.reason).toMatch(/anthropic\/claude-opus-5-5 as unavailable.*brief is still sitting unsent.*relaunch_agent/);
@@ -329,11 +329,11 @@ describe('reflowed opencode panes', () => {
   test('a finished worker on a reflowed pane is idle, not unsent, and the reading is low confidence', () => {
     const r = readPane(fixture('opencode-reflowed-done.txt'), false);
     expect(r).toMatchObject({ state: 'idle', confidence: 'low' });
-    expect(opencodeInputBox(fixture('opencode-reflowed-done.txt')).text).toEqual([]);
+    expect(opencodeInputBox(fixture('opencode-reflowed-done.txt'))!.text).toEqual([]);
   });
   test('gutter-only rows in the input box are not unsent text', () => {
     const screen = ['     hi', '', '  ┃', '  ┃      ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
-    expect(opencodeInputBox(screen).text).toEqual([]);
+    expect(opencodeInputBox(screen)!.text).toEqual([]);
     expect(readPane(screen, false).state).toBe('idle');
   });
   test('unsent and starting are always low confidence', () => {

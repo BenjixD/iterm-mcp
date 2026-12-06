@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { describe, expect, test, jest } from '@jest/globals';
+import type { RunAppleScript } from '../../src/ItermScript.js';
 import TtyOutputReader from '../../src/TtyOutputReader.js';
 
 const FS = '\u001f';
@@ -24,7 +24,7 @@ describe('TtyOutputReader.callMany', () => {
   });
 
   test('no panes, no script', async () => {
-    const run = jest.fn();
+    const run = jest.fn<RunAppleScript>();
     expect((await TtyOutputReader.callMany([], 5, run)).size).toBe(0);
     expect(run).not.toHaveBeenCalled();
   });

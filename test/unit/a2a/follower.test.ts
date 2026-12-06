@@ -1,12 +1,12 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
-import { TaskFollower } from '../../../src/a2a/follower.js';
+import { TaskFollower, type FollowerOptions } from '../../../src/a2a/follower.js';
 
 describe('TaskFollower', () => {
   test('keeps following when reporting a failure itself throws, and done does not reject', async () => {
     let attempts = 0;
     let failures = 0;
-    const mirror = { localTerminal: () => attempts >= 3 };
+    // A test double: the follower only asks whether the local task is finished.
+    const mirror = { localTerminal: () => attempts >= 3 } as unknown as FollowerOptions['mirror'];
     const follower = new TaskFollower({
       mirror,
       remoteTaskId: 'r1',

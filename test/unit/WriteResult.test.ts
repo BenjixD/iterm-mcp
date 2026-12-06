@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { TIMEOUT_NOTE_PREFIX } from '../../src/CommandExecutor.js';
 import { writeToTerminalReply } from '../../src/WriteResult.js';
