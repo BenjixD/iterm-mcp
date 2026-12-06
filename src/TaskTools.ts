@@ -107,8 +107,8 @@ export default class TaskTools {
     switch (name) {
       case 'task_send': return this.taskSend(args);
       case 'task_get': return this.executor(args, 'agent/getTask', params(args, { taskId: 'id' }), ['taskId']);
-      case 'task_list': return this.executor(args, 'agent/listTasks', params(args));
-      case 'task_update': return this.executor(args, 'agent/updateTask', params(args, { taskId: 'id' }), ['taskId']);
+      case 'task_list': return listView(await this.executor(args, 'agent/listTasks', { historyLength: 1, ...params(args) }));
+      case 'task_update': return updateView(await this.executor(args, 'agent/updateTask', params(args, { taskId: 'id' }), ['taskId']));
       case 'task_reply': return this.taskReply(args);
       case 'task_cancel': return this.taskCancel(args);
       case 'task_wait': return this.executor(args, 'agent/wait', params(args));
@@ -266,6 +266,26 @@ export default class TaskTools {
     const result = await this.rpc(memberHttpUrl(port, caller.project.id, to), token, 'CancelTask', { id: taskId, ...(reason ? { metadata: { reason } } : {}) });
     return { taskId, state: stateOf(result.task ?? result, taskId), ...nudgeOf(result) };
   }
+}
+
+/**
+ * task_list as the model sees it: each task with its last message unless
+ * historyLength says otherwise (task_get has the whole conversation), no
+ * createdAt, no pageSize, and nextPageToken only when there is another page.
+ */
+function listView(page: Json): Json {
+  const { pageSize, nextPageToken, tasks, ...rest } = page;
+  return {
+    ...(Array.isArray(tasks) ? { tasks: tasks.map(({ createdAt, ...task }: Json) => task) } : {}),
+    ...rest,
+    ...(nextPageToken ? { nextPageToken } : {}),
+  };
+}
+
+/** task_update: `nudged` only when the sender was told. */
+function updateView(result: Json): Json {
+  const { nudged, ...rest } = result;
+  return nudged === false ? rest : result;
 }
 
 /** The nudge outcome the daemon reports next to a task. */

@@ -14,6 +14,7 @@ We use Jest as our testing framework with TypeScript support via ts-jest. This g
 ## Directory Structure
 
 - `test/unit/`: Contains unit tests for individual components
+- `test/fixtures/`: Captured pane screens and team-file text the tests compare against
 - `test/tsconfig.json`: TypeScript configuration specific to tests
 
 ## Running Tests
@@ -29,9 +30,6 @@ yarn test:watch
 
 # Run tests with coverage report
 yarn test:coverage
-
-# Run e2e tests
-yarn e2e
 ```
 
 ## Writing Tests
@@ -62,6 +60,14 @@ jest.mock('node:util', () => ({
 // Later in your test...
 mockExecPromise.mockResolvedValue({ stdout: 'example output', stderr: '' });
 ```
+
+### Keep tests fast
+
+Don't wait on real time. Use `jest.useFakeTimers()` with
+`await jest.advanceTimersByTimeAsync(ms)` for sleeps and polling, shrink the
+timing options the code takes (`pollMs`, `timeoutMs`, `quitWaitMs`, ...), or
+skew `Date.now` with `jest.spyOn`. Set `ITERM_MCP_AGENT_COMMAND` in tests that
+launch agents, or the launcher runs a real `ps` to find the orchestrator's CLI.
 
 ## Test Coverage
 
