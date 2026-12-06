@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, expect, test, afterEach } from '@jest/globals';
-import { A2AClient, A2AClientError, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, sseData, validateCard } from '../../../src/a2a/client.js';
+import { A2AClient, A2AClientError, MAX_RESPONSE_BYTES, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, readJson, sseData, validateCard } from '../../../src/a2a/client.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';
 
 let agent;
@@ -185,5 +185,64 @@ describe('sseData', () => {
   test('a lone CR at the end of a chunk is not an extra blank line', async () => {
     const out = await collect(sseData(stream('data: a\r', '\n\r\ndata: b\r\n\r\n')));
     expect(out).toEqual(['a', 'b']);
+  });
+});
+
+describe('safety against the remote agent', () => {
+  const card = (url) => ({
+    name: 'x',
+    capabilities: {},
+    supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+    securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } } },
+    securityRequirements: [{ schemes: { bearer: { list: [] } } }],
+  });
+
+  test('a credential is not sent over plain http to another machine', () => {
+    const e = (() => { try { new A2AClient({ card: card('http://agent.example.com/rpc'), credential: 'secret' }); } catch (err) { return err; } })();
+    expect(e).toBeInstanceOf(A2AClientError);
+    expect(e.name).toBe('AuthenticationError');
+    expect(e.message).toContain('agent.example.com');
+    expect(e.message).not.toContain('secret');
+    expect(() => new A2AClient({ card: card('https://agent.example.com/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://127.0.0.1:9/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://localhost:9/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://agent.example.com/rpc') })).not.toThrow();
+    // the interface URL decides, not the card URL
+    expect(() => new A2AClient({ card: card('http://agent.example.com/rpc'), cardUrl: 'https://agent.example.com/card.json', credential: 'secret' })).toThrow(/plain http/);
+  });
+
+  test('an authenticated call does not follow a redirect', async () => {
+    const seen = [];
+    const fetchFn = async (url, init) => {
+      seen.push({ url, redirect: init.redirect });
+      return new Response('', { status: 307, headers: { location: 'https://elsewhere.example.com/rpc' } });
+    };
+    const client = new A2AClient({ card: card('https://agent.example.com/rpc'), credential: 'secret', fetch: fetchFn });
+    const e = await errorOf(client.getTask('t1'));
+    expect(e.message).toMatch(/redirected us \(HTTP 307\)/);
+    expect(seen).toEqual([{ url: 'https://agent.example.com/rpc', redirect: 'manual' }]);
+    const s = await errorOf(collect(client.subscribeToTask('t1')));
+    expect(s.message).toMatch(/redirected us/);
+  });
+
+  test('a response over the size limit is refused, declared or not', async () => {
+    await expect(readJson(new Response('{"a":1}'))).resolves.toEqual({ a: 1 });
+    await expect(readJson(new Response('{"a":"' + 'x'.repeat(100) + '"}'), 50)).rejects.toThrow(/larger than 50 bytes/);
+    await expect(readJson(new Response('{}', { headers: { 'content-length': '999999999' } }), 50)).rejects.toThrow(/larger than 50 bytes/);
+    const fetchFn = async () => new Response('{"jsonrpc":"2.0","id":1,"result":{}}', { status: 200, headers: { 'content-length': String(MAX_RESPONSE_BYTES + 1) } });
+    const client = new A2AClient({ card: card('https://agent.example.com/rpc'), fetch: fetchFn });
+    expect((await errorOf(client.getTask('t1'))).message).toMatch(/larger than/);
+  });
+
+  test('an event stream line or event that never ends is refused', async () => {
+    const chunk = 'x'.repeat(1024 * 1024);
+    const endless = (prefix) => new ReadableStream({
+      start(c) { for (let i = 0; i < 12; i++) c.enqueue(new TextEncoder().encode(prefix + chunk)); c.close(); },
+    });
+    expect((await errorOf(collect(sseData(endless(''))))).message).toMatch(/line in the event stream is too long/);
+    const manyLines = new ReadableStream({
+      start(c) { for (let i = 0; i < 12; i++) c.enqueue(new TextEncoder().encode(`data: ${chunk}\n`)); c.close(); },
+    });
+    expect((await errorOf(collect(sseData(manyLines)))).message).toMatch(/event in the stream is too large/);
   });
 });
