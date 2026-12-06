@@ -133,7 +133,7 @@ Handle every change in the same turn. Go by task `state`, then by attention
   task, reassign, or report it to the user. `task_cancel` stops an open task.
 - **A finished worker should take the next phase** (e.g. plan → implement): if
   the rules change for everyone, update the context with `set_project_context`
-  first, then `task_send` the new brief to it. Never use `retask_agent`.
+  first, then `task_send` the new brief to it.
 - **A task from a worker to you** (it asked you for something): answer with
   `task_reply` or `task_send` if the plan or user instructions settle it; if it
   is a project-wide change, check with the user first, then update the context
