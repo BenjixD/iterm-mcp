@@ -156,6 +156,7 @@ export default class WorkerMonitor {
   }
 
   private async pollProject(project: Project, live: Set<string>): Promise<number> {
+    // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
     const agents = project.sessions.filter(s => s.kind === 'agent' && live.has(s.sessionId));
     if (agents.length === 0) return 0;
     const memory = this.load(project.id);

@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { a2aEnabled } from './TaskStore.js';
 import { AgentCard, messageText } from './A2ATypes.js';
-import { buildAgentCards, buildContextMessage, writeTeamArtifacts } from './AgentCard.js';
+import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifacts } from './AgentCard.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -185,9 +185,9 @@ export default class ProjectStore {
       if (!project) throw new Error(`Unknown project: ${projectId}`);
       touch(project.id);
 
-      // A pane belongs to at most one project.
+      // A pane belongs to at most one project. A remote member has no pane: the same remote:<label> may be in several.
       for (const other of data.projects) {
-        if (other !== project) {
+        if (other !== project && session.kind !== 'remote') {
           const kept = other.sessions.filter(s => s.sessionId !== session.sessionId);
           if (kept.length !== other.sessions.length) touch(other.id);
           other.sessions = kept;
@@ -209,6 +209,61 @@ export default class ProjectStore {
         project.sessions.push(entry);
       }
       return entry;
+    });
+  }
+
+  /**
+   * Adds a remote A2A agent we call as an assignee (docs/a2a-phase2.md,
+   * section 4), or updates it if the label is already a remote member. Its
+   * fetched Agent Card becomes the member's agent-card.json.
+   */
+  addRemoteMember(
+    projectId: string,
+    input: { label: string; cardUrl: string; card: AgentCard; role?: string; credentialRef?: string; fetchedAt?: string }
+  ): ProjectSession {
+    const label = input.label?.trim();
+    if (!label) throw new Error('label is required');
+    if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+    return this.mutate((data, touch) => {
+      const project = data.projects.find(p => p.id === projectId);
+      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const sessionId = `remote:${label}`;
+      const clash = project.sessions.find(s => s.label === label && s.sessionId !== sessionId);
+      if (clash) throw new Error(`${label} is already a member of project ${projectId} (${clash.kind}); pick another label.`);
+      const existing = project.sessions.find(s => s.sessionId === sessionId);
+      const remote: RemoteMember = {
+        ...existing?.remote,
+        cardUrl: input.cardUrl,
+        cardFetchedAt: input.fetchedAt ?? new Date().toISOString(),
+        ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
+      };
+      const entry: ProjectSession = {
+        ...existing,
+        sessionId,
+        label,
+        kind: 'remote',
+        remote,
+        ...(input.role ? { role: input.role } : {}),
+        addedAt: existing?.addedAt ?? new Date().toISOString(),
+      };
+      if (existing) Object.assign(existing, entry);
+      else project.sessions.push(entry);
+      writeRemoteCard(join(this.home, 'projects', project.id), label, input.card);
+      touch(project.id);
+      return entry;
+    });
+  }
+
+  /** Replaces a remote member's stored card (after a re-fetch) and records when. */
+  setRemoteCard(projectId: string, label: string, card: AgentCard, fetchedAt: string = new Date().toISOString()): ProjectSession {
+    return this.mutate((data, touch) => {
+      const project = data.projects.find(p => p.id === projectId);
+      const member = project?.sessions.find(s => s.label === label && s.kind === 'remote');
+      if (!project || !member) throw new Error(`${label} is not a remote member of project ${projectId}.`);
+      member.remote = { ...member.remote, cardFetchedAt: fetchedAt };
+      writeRemoteCard(join(this.home, 'projects', project.id), label, card);
+      touch(project.id);
+      return member;
     });
   }
 
@@ -325,7 +380,7 @@ export default class ProjectStore {
     for (const project of data.projects) {
       if (!ids.has(project.id)) continue;
       const dir = join(this.home, 'projects', project.id);
-      const cards = buildAgentCards(project);
+      const cards = buildAgentCards(project, dir);
       try {
         mkdirSync(dir, { recursive: true });
         writeTeamArtifacts(dir, project, cards);
@@ -354,14 +409,14 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
  * orchestrator's general context, who is on the team, and how messages
  * between members are marked.
  */
-export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled(), cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): string {
+export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled(), cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
   const context = messageText(buildContextMessage(project, cards));
   const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
   const rows = cards.map(({ card }, i) => {
     const session = project.sessions[i - 1];
-    return i === 0
-      ? `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`
-      : `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
+    if (i === 0) return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`;
+    if (session.kind === 'remote') return `| ${cell(session.label)} | ${cell(session.role || card.description)} | ${skills(card)} | ${cell(session.remote?.cardUrl)} | remote |`;
+    return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
   });
   const teamDir = dirname(path);
   const outcomeTo = project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line';

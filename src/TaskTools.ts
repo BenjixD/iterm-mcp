@@ -4,6 +4,8 @@ import { ownSessionId } from './ItermScript.js';
 import { markMessage, senderMarkFor } from './Sender.js';
 import SessionIO, { OutgoingMessage, SendResult } from './SessionIO.js';
 import TaskStore, { ArtifactInput, TaskEventData, a2aEnabled, summarize } from './TaskStore.js';
+import { a2aHttpEnabled } from './a2a/contracts.js';
+import type { RemoteCancelInput, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './a2a/contracts.js';
 import {
   INTERRUPTED_STATES,
   ITERM_META,
@@ -57,6 +59,16 @@ export const MAX_WAIT_SECONDS = 60;
 const LAST_MESSAGE_MAX = 400;
 const ARTIFACT_VALUE_MAX = 200;
 
+/** Calls an /_admin/remote/* endpoint of the A2A daemon (daemonRequest in src/a2a/daemonClient.ts). */
+export type RemoteRequester = (path: string, body?: unknown) => Promise<any>;
+
+const DAEMON_CLIENT_MODULE: string = './a2a/daemonClient.js';
+
+const daemonRequester: RemoteRequester = async (path, body) => {
+  const { daemonRequest } = await import(DAEMON_CLIENT_MODULE) as { daemonRequest: RemoteRequester };
+  return daemonRequest(path, body);
+};
+
 export interface TaskToolsDeps {
   store?: TaskStore;
   projects?: ProjectStore;
@@ -69,6 +81,8 @@ export interface TaskToolsDeps {
   sleep?: (ms: number) => Promise<void>;
   /** How often task_wait looks at the event log. Default 1000. */
   pollMs?: number;
+  /** Talks to the daemon for remote members. Default: daemonRequest. */
+  remote?: RemoteRequester;
 }
 
 export interface Caller {
@@ -222,6 +236,7 @@ export default class TaskTools {
   private now: () => number;
   private sleep: (ms: number) => Promise<void>;
   private pollMs: number;
+  private remote: RemoteRequester;
 
   constructor(deps: TaskToolsDeps = {}) {
     this.store = deps.store ?? new TaskStore();
@@ -232,6 +247,7 @@ export default class TaskTools {
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.pollMs = deps.pollMs ?? 1000;
+    this.remote = deps.remote ?? daemonRequester;
   }
 
   /** Runs a tool by name. The result is plain data for JSON. */
@@ -317,6 +333,42 @@ export default class TaskTools {
     }
   }
 
+  private isRemote(project: Project, label: string): boolean {
+    return project.sessions.some(s => s.label === label && s.kind === 'remote');
+  }
+
+  /** Why a remote member can't be given a task, if it can't. */
+  private remoteProblem(member: Project['sessions'][number]): string | undefined {
+    if (!member.remote?.cardUrl) return `${member.label} is a remote member without a card URL (it can only send tasks); add an agent to call with add_remote_agent.`;
+    if (!a2aHttpEnabled()) return `${member.label} is a remote A2A agent; set ITERM_MCP_A2A_HTTP=1 to use remote agents.`;
+    return undefined;
+  }
+
+  /** Remote members have no pane: the daemon sends the task and mirrors it as R-<n>. They are never nudged. */
+  private async sendToRemote(caller: Caller, to: string, message: string, contextId: string | undefined) {
+    try {
+      const input: RemoteSendInput = { projectId: caller.project.id, from: caller.label, to, message, ...(contextId ? { contextId } : {}) };
+      const result = await this.remote('/_admin/remote/send', input) as RemoteSendResult;
+      return { taskId: result.taskId, to, nudged: false };
+    } catch (error) {
+      return { to, nudged: false, error: (error as Error).message };
+    }
+  }
+
+  private async replyToRemote(caller: Caller, task: Task, message: string) {
+    const input: RemoteReplyInput = { projectId: caller.project.id, from: caller.label, taskId: task.id, message };
+    await this.remote('/_admin/remote/reply', input);
+    const current = this.store.get(caller.project.id, task.id) ?? task;
+    return { taskId: task.id, state: toShortState(current.status.state), nudged: false };
+  }
+
+  private async cancelOnRemote(caller: Caller, task: Task, reason: string | undefined) {
+    const input: RemoteCancelInput = { projectId: caller.project.id, from: caller.label, taskId: task.id, ...(reason ? { reason } : {}) };
+    await this.remote('/_admin/remote/cancel', input);
+    const current = this.store.get(caller.project.id, task.id) ?? task;
+    return { taskId: task.id, state: toShortState(current.status.state), nudged: false };
+  }
+
   private async taskSend(args: Args) {
     const caller = this.caller(str(args.projectId, 'projectId'));
     const { project } = caller;
@@ -329,6 +381,7 @@ export default class TaskTools {
     return Promise.all(recipients.map(async to => {
       const problem = this.recipientProblem(caller, to);
       if (problem) return { to, nudged: false, error: problem };
+      if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
       const toSessionId = this.paneOf(project, to);
       let task: Task;
       try {
@@ -352,6 +405,7 @@ export default class TaskTools {
     if (to === 'orchestrator') return undefined;
     const member = caller.project.sessions.find(s => s.label === to);
     if (!member) return `${to} is not a member of project ${caller.project.id}.`;
+    if (member.kind === 'remote') return this.remoteProblem(member);
     if (member.kind !== 'agent') return `${to} is a shell pane, not an agent; tasks go to agents.`;
     if (member.sessionId === caller.pane) return `You can't send a task to yourself (${to}).`;
     return undefined;
@@ -468,6 +522,7 @@ export default class TaskTools {
     if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
     if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; use task_update to answer.`);
     if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; send a new task instead.`);
+    if (meta.remote) return this.replyToRemote(caller, task, message);
 
     const updated = this.store.update(caller.project.id, taskId, {
       by: caller.label,
@@ -486,6 +541,7 @@ export default class TaskTools {
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
     if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toShortState(task.status.state)}.`);
+    if (meta.remote) return this.cancelOnRemote(caller, task, reason);
 
     const updated = this.store.update(caller.project.id, taskId, {
       by: caller.label,

@@ -21,6 +21,8 @@ import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
+import { a2aHttpEnabled } from "./a2a/contracts.js";
+import { addRemoteAgent } from "./a2a/remote.js";
 
 const projectIdProperty = {
   type: "string",
@@ -257,6 +259,25 @@ const taskProjectIdProperty = {
   description: "Project id. Leave it out: it is the project you are a member of (an error if none or several)."
 };
 
+/** Remote A2A agents as assignees (docs/a2a-phase2.md, section 4), only listed when a2aHttpEnabled(). */
+const remoteToolSchemas = (): ListToolsResult["tools"] => a2aHttpEnabled() ? [
+  {
+    name: "add_remote_agent",
+    description: "Orchestrator only. Adds a remote A2A agent (one that runs outside iTerm and speaks the A2A JSON-RPC protocol) to a project, so it can be given tasks with task_send like a pane worker. Fetches its Agent Card from cardUrl and checks that it offers a JSON-RPC interface (protocol 1.x), stores the card, and puts the credential, if any, in the macOS Keychain; the credential is never shown again. Its tasks appear as R-<n> and are followed for you: task_wait, task_get and task_list work as for panes. Re-run it with the same label to update the card or the credential.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty,
+        label: { type: "string", description: "Short member name, e.g. 'researcher'. Used as the task_send recipient." },
+        cardUrl: { type: "string", description: "The agent's Agent Card URL, usually https://host/.well-known/agent-card.json." },
+        role: { type: "string", description: "One line on what this agent is for. Listed in the team file." },
+        credential: { type: "string", description: "Bearer token or API key the agent needs, as its card says. Stored in the Keychain." }
+      },
+      required: ["projectId", "label", "cardUrl"]
+    }
+  }
+] : [];
+
 /** The task_* tools (docs/a2a-design.md), only listed when ITERM_MCP_A2A=1. */
 const taskToolSchemas = (): ListToolsResult["tools"] => [
   {
@@ -265,7 +286,7 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
     inputSchema: {
       type: "object",
       properties: {
-        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Must be agent members of the project, not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Must be agent members of the project (or remote A2A agents), not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
         message: { type: "string", description: "The brief or question. Say what done looks like." },
         contextId: { type: "string", description: "Optional: group this task with earlier ones (use the contextId of a related task)." },
         projectId: taskProjectIdProperty
@@ -720,7 +741,8 @@ const listTools = async (): Promise<ListToolsResult> => {
           required: ["sessionId", "workingDirectory"]
         }
       },
-      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never))
+      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never)),
+      ...remoteToolSchemas()
     ]
   };
 };
@@ -729,6 +751,21 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
   if (isTaskTool(request.params.name)) {
     if (!listedTaskTools().includes(request.params.name)) throw new Error("Unknown tool");
     return text(JSON.stringify(await new TaskTools().call(request.params.name, request.params.arguments ?? {})));
+  }
+  if (request.params.name === "add_remote_agent") {
+    if (!remoteToolSchemas().length) throw new Error("Unknown tool");
+    const args = request.params.arguments ?? {};
+    const projectId = String(args.projectId ?? "");
+    const caller = new TaskTools().caller(projectId);
+    if (caller.label !== "orchestrator") throw new Error(`Not allowed: only the orchestrator of project ${projectId} can add remote agents.`);
+    const result = await addRemoteAgent({
+      projectId,
+      label: String(args.label ?? ""),
+      cardUrl: String(args.cardUrl ?? ""),
+      role: optionalString(args.role),
+      credential: optionalString(args.credential)
+    });
+    return text(JSON.stringify(result));
   }
   switch (request.params.name) {
     case "write_to_terminal": {
