@@ -13,7 +13,7 @@ import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, p
 import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
-import { parseSkills } from "./AgentCard.js";
+import { packageVersion, parseSkills } from "./AgentCard.js";
 import ModelSwitcher, { cancelScheduledSwitch, scheduledSwitches } from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
@@ -688,7 +688,7 @@ const eventHub = new EventHub();
  */
 function createServer(): Server {
   const server = new Server(
-    { name: "iterm-mcp", version: "0.1.0" },
+    { name: "iterm-mcp", version: packageVersion() },
     {
       capabilities: { tools: {} },
       ...(process.env.ITERM_MCP_NO_INSTRUCTIONS ? {} : { instructions: SERVER_INSTRUCTIONS }),

@@ -6,3 +6,5 @@ tmp
 evals/runs/
 evals/workspace/
 evals/routing/results/
+.yarn/install-state.gz
+coverage/
