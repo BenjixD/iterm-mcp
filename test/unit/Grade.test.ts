@@ -7,6 +7,7 @@ import { classifyQuestion, commitmentFor, grade, loadRun, parseAnswers, renderRe
 import { buildTraceEntry } from '../../src/Trace.js';
 import ProjectStore from '../../src/ProjectStore.js';
 import AgentLauncher from '../../src/AgentLauncher.js';
+import { median, renderComparison } from '../../src/eval/compare.js';
 import EventLog from '../../src/EventLog.js';
 
 let dir;
@@ -321,6 +322,43 @@ describe('grade in A2A mode', () => {
     expect(grade(loadRun(dir)).metrics.mode).toBe('a2a');
     writeFileSync(join(dir, 'meta.json'), JSON.stringify({ scenario: 'guess-game', players: 2, a2a: false }));
     expect(grade(loadRun(dir)).metrics.mode).toBe('screen');
+  });
+});
+
+describe('compare', () => {
+  const report = (mode, passed, metrics, dir = `/runs/${mode}`) => ({
+    dir, passed, checks: passed ? [] : [{ id: 'numbers_found', pass: false, severity: 'fail', detail: 'x' }],
+    metrics: { mode, players: 3, model: 'test', rounds: 4, questions: 12, maxQuestionsForOnePlayer: 4, orchestratorToolCalls: 10, playerToolCalls: 0, toolSeconds: 1, toolResultBytes: 0, possiblyUnsent: 0, approvalsSeen: 0, ...metrics },
+  });
+
+  test('median of an odd, even and empty list', () => {
+    expect([median([3, 1, 2]), median([4, 1, 3, 2]), median([])]).toEqual([2, 2.5, undefined]);
+  });
+
+  test('a table with pass rates, medians and the change', () => {
+    const text = renderComparison([
+      report('screen', true, { costUsd: 1, wallSeconds: 100, toolResultBytes: 9000 }, '/runs/s1'),
+      report('screen', true, { costUsd: 3, wallSeconds: 300, toolResultBytes: 11000 }, '/runs/s2'),
+      report('screen', false, { costUsd: 2, wallSeconds: 200, toolResultBytes: 10000 }, '/runs/s3'),
+      report('a2a', true, { costUsd: 1, wallSeconds: 150, toolResultBytes: 2500, tasksCreated: 8, stalledTasks: 0, stallNudges: 1 }, '/runs/a1'),
+      report('a2a', true, { costUsd: 1.5, wallSeconds: 250, toolResultBytes: 3500, tasksCreated: 10, stalledTasks: 1, stallNudges: 3 }, '/runs/a2'),
+    ], new Date('2026-12-05T10:00:00Z'));
+    expect(text).toContain('3 screen run(s), 2 A2A run(s); 3 players, model test.');
+    expect(text).toContain('| Pass rate | 2/3 (67%) | 2/2 (100%) | |');
+    expect(text).toContain('| Orchestrator cost (USD) | 2 | 1.25 | -37% |');
+    expect(text).toContain('| Wall time (s) | 200 | 200 | 0% |');
+    expect(text).toContain('| Tool result bytes received | 10000 | 3000 | -70% |');
+    expect(text).toContain('| Input tokens | n/a | n/a | |');
+    expect(text).toContain('| Tasks created | - | 9 | |');
+    expect(text).toContain('| Stalled tasks | - | 0.5 | |');
+    expect(text).toContain('| screen | /runs/s3 | FAIL | numbers_found |');
+    expect(text).toContain('| a2a | /runs/a1 | PASS | - |');
+  });
+
+  test('without A2A runs the A2A-only rows are left out', () => {
+    const text = renderComparison([report('screen', true, {})]);
+    expect(text).not.toContain('Tasks created');
+    expect(text).toContain('| Pass rate | 1/1 (100%) | n/a | |');
   });
 });
 
