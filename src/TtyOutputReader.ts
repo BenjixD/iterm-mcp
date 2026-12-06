@@ -2,7 +2,7 @@ import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
 import { recordSpawn } from './Spawns.js';
-import { retryTransient, withSession } from './ItermScript.js';
+import { RunAppleScript, defaultRunner, readPanes, retryTransient, withSession } from './ItermScript.js';
 import { tailLines } from './SessionIO.js';
 import { cropOpencode, detectUi } from './PaneState.js';
 
@@ -10,7 +10,22 @@ const execPromise = promisify(exec);
 
 export default class TtyOutputReader {
   static async call(linesOfOutput?: number, sessionId?: string) {
-    const buffer = await this.retrieveBuffer(sessionId);
+    return this.format(await this.retrieveBuffer(sessionId), linesOfOutput);
+  }
+
+  /**
+   * `call` for several panes with one AppleScript instead of one per pane. A
+   * pane that can't be read has an `error` instead of `text`.
+   */
+  static async callMany(sessionIds: string[], linesOfOutput?: number, run: RunAppleScript = defaultRunner): Promise<Map<string, { text: string } | { error: string }>> {
+    const out = new Map<string, { text: string } | { error: string }>();
+    for (const [id, read] of await readPanes(run, sessionIds)) {
+      out.set(id, 'error' in read ? read : { text: this.format(read.contents.trim(), linesOfOutput) });
+    }
+    return out;
+  }
+
+  private static format(buffer: string, linesOfOutput?: number): string {
     // opencode's tab bar and sidebar share rows with the conversation; leave them out.
     const text = detectUi(buffer) === 'opencode' ? cropOpencode(buffer).join('\n') : buffer;
     if (!linesOfOutput) {

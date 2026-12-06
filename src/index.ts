@@ -19,7 +19,7 @@ import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
-import { paneRow, projectView, readPaneText } from "./Replies.js";
+import { paneRow, projectView, readPaneText, tidyPaneText } from "./Replies.js";
 import { traceToolCall } from "./Trace.js";
 import { SpawnCounts, countSpawns } from "./Spawns.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
@@ -37,16 +37,25 @@ const optionalString = (value: unknown): string | undefined =>
 async function describeProject(project: Project, outputLines = 0) {
   const live = await new SessionManager().listSessions();
   const byId = new Map(live.map(s => [s.sessionId, s]));
-  const sessions = await Promise.all(project.sessions.map(async s => {
+  const liveIds = project.sessions.map(s => s.sessionId).filter(id => byId.has(id));
+  // One AppleScript for every pane, not one per pane.
+  let outputs = new Map<string, { text: string } | { error: string }>();
+  let outputError: string | undefined;
+  if (outputLines > 0 && liveIds.length > 0) {
+    try {
+      outputs = await TtyOutputReader.callMany(liveIds);
+    } catch (error) {
+      outputError = (error as Error).message;
+    }
+  }
+  const sessions = project.sessions.map(s => {
     const info = byId.get(s.sessionId);
     let recentOutput: string | undefined;
     let scrolled = false;
     if (info && outputLines > 0) {
-      try {
-        ({ text: recentOutput, scrolled } = await readPaneText(outputLines, s.sessionId));
-      } catch (error) {
-        recentOutput = `(could not read output: ${(error as Error).message})`;
-      }
+      const read = outputs.get(s.sessionId);
+      if (read && 'text' in read) ({ text: recentOutput, scrolled } = tidyPaneText(read.text, outputLines));
+      else recentOutput = `(could not read output: ${read && 'error' in read ? read.error : outputError ?? 'unknown error'})`;
     }
     return {
       ...s,
@@ -54,7 +63,7 @@ async function describeProject(project: Project, outputLines = 0) {
       ...(recentOutput !== undefined ? { recentOutput } : {}),
       ...(scrolled ? { looksScrolled: true } : {}),
     };
-  }));
+  });
   return projectView(project, sessions);
 }
 

@@ -32,8 +32,11 @@ export function paneRow<T extends { isCurrent?: boolean }>(pane: T): Omit<T, 'is
  * the model should read them: tidied first, so the count is of lines worth
  * reading, not of the agent UI's chrome. `scrolled` is judged on the raw screen.
  */
-export async function readPaneText(lines: number, sessionId?: string): Promise<{ text: string; scrolled: boolean }> {
-  const raw = await TtyOutputReader.call(undefined, sessionId);
+export function tidyPaneText(raw: string, lines: number): { text: string; scrolled: boolean } {
   const text = tidyOutput(raw, { keepChrome: detectApprovalPrompt(raw) !== null });
   return { text: text.split('\n').slice(-(lines + 1)).join('\n'), scrolled: looksScrolled(raw) };
+}
+
+export async function readPaneText(lines: number, sessionId?: string): Promise<{ text: string; scrolled: boolean }> {
+  return tidyPaneText(await TtyOutputReader.call(undefined, sessionId), lines);
 }
