@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
-import WorkerMonitor, { MonitorLock } from '../../src/WorkerMonitor.js';
+import WorkerMonitor, { MONITOR_TAIL_LINES, MonitorLock } from '../../src/WorkerMonitor.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -29,10 +29,11 @@ const approvalScreen = [
 ].join('\n');
 
 let home, store, log, screens, live;
+const fakeReads = async ids => new Map(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts = {}) => new WorkerMonitor({
   store, log,
   livePanes: async () => live,
-  readScreen: async id => screens[id],
+  readScreens: fakeReads,
   now: opts.now,
 }, opts);
 const names = (projectId = 'team') => log.entries(projectId).map(e => `${e.name}:${e.data.kind}`);
@@ -163,6 +164,38 @@ describe('WorkerMonitor', () => {
     await m.poll();
     await m.poll();
     expect(names()).toHaveLength(2);
+  });
+
+  test('one poll reads all of a project\'s agent panes with one call, last lines only', async () => {
+    const calls = [];
+    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async (ids, tail) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
+    await m.poll();
+    expect(calls).toEqual([[['W1', 'W2'], MONITOR_TAIL_LINES]]);
+  });
+
+  test('a pane that fails to read doesn\'t affect the others, and events keep session order', async () => {
+    const m = monitor();
+    screens.W1 = undefined; // reads as an error
+    screens.W2 = box(['STATUS: done — w2']);
+    await m.poll(); await m.poll();
+    expect(log.entries('team').map(e => e.data.label)).toEqual(['web', 'web']);
+    screens.W1 = box(['STATUS: blocked — w1']);
+    screens.W2 = box(['STATUS: needs-input — w2 again']);
+    await m.poll(); await m.poll();
+    expect(log.entries('team').slice(2).map(e => `${e.data.label}:${e.name}`)).toEqual([
+      'api:worker.status', 'api:worker.attention', 'web:worker.status', 'web:worker.attention',
+    ]);
+  });
+
+  test('a read that rejects as a whole writes nothing and is retried on the next poll', async () => {
+    let fail = true;
+    screens.W1 = box(['STATUS: done — ready']);
+    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async ids => { if (fail) throw new Error('iTerm not running'); return fakeReads(ids); } }, {});
+    await m.poll(); await m.poll();
+    expect(names()).toEqual([]);
+    fail = false;
+    await m.poll(); await m.poll();
+    expect(names()).toEqual(['worker.status:done', 'worker.done:done']);
   });
 
   test('a restarted monitor neither repeats old events nor misses a change made while it was down', async () => {

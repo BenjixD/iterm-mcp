@@ -2,9 +2,9 @@ import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
+import { PaneRead, defaultRunner, readPanes } from './ItermScript.js';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from './ProjectStore.js';
-import SessionIO from './SessionIO.js';
 import SessionManager from './SessionManager.js';
 import WorkerMonitor, { MonitorLock, WorkerEventName } from './WorkerMonitor.js';
 import type { TaskState } from './A2ATypes.js';
@@ -138,9 +138,15 @@ export class EventHub {
       livePanes: fake
         ? async () => new Set(readdirSync(fake))
         : async () => new Set((await new SessionManager().listSessions()).map(s => s.sessionId)),
-      readScreen: fake
-        ? async id => readFileSync(join(fake, id), 'utf8')
-        : id => new SessionIO().readContents(id),
+      readScreens: fake
+        ? async ids => new Map(ids.map((id): [string, PaneRead] => {
+          try {
+            return [id, { contents: readFileSync(join(fake, id), 'utf8') }];
+          } catch (error) {
+            return [id, { error: (error as Error).message }];
+          }
+        }))
+        : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
     });
     this.lock = deps.lock ?? new MonitorLock(this.store.home);
     this.pollMs = options.pollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || 4_000);

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileS
 import { join } from 'node:path';
 import EventLog from './EventLog.js';
 import ProjectStore, { Project } from './ProjectStore.js';
+import { PaneRead } from './ItermScript.js';
 import { PaneReading, readPane, withoutRetiredStatus } from './PaneState.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import TaskStore, { a2aEnabled } from './TaskStore.js';
@@ -78,7 +79,12 @@ export interface MonitorDeps {
   log: EventLog;
   /** Ids of the panes that are open. */
   livePanes: () => Promise<Set<string>>;
-  readScreen: (sessionId: string) => Promise<string>;
+  /**
+   * Reads the last `tailLines` lines of each pane, ideally with one
+   * AppleScript (readPanes). A pane that can't be read gets an error entry and
+   * doesn't affect the others; reject only if nothing could be read.
+   */
+  readScreens: (sessionIds: string[], tailLines: number) => Promise<Map<string, PaneRead>>;
   now?: () => number;
   /** The task store (with ITERM_MCP_A2A=1). Default: the store under the log's home. */
   tasks?: Pick<TaskStore, 'list' | 'update'>;
@@ -94,6 +100,13 @@ export interface MonitorOptions {
   /** A nudged task still unchanged, with its agent still idle, is flagged stalled after this long. Default 2 minutes. */
   stallMs?: number;
 }
+
+/**
+ * How much of each pane the monitor reads: the same as wait_for_sessions at
+ * least. The UI is recognised from the bottom 12 lines; the rest is for the
+ * last STATUS line, which an agent writes at the end of its work.
+ */
+export const MONITOR_TAIL_LINES = 400;
 
 const OPEN_STATES = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] as const;
 
@@ -173,13 +186,17 @@ export default class WorkerMonitor {
       }
       return openTasks.get(label) ?? [];
     };
+    // One read for the whole project; the agents are then handled in session order.
+    let reads: Map<string, PaneRead>;
+    try {
+      reads = await this.deps.readScreens(agents.map(a => a.sessionId), MONITOR_TAIL_LINES);
+    } catch {
+      return 0;
+    }
     for (const agent of agents) {
-      let screen: string;
-      try {
-        screen = await this.deps.readScreen(agent.sessionId);
-      } catch {
-        continue;
-      }
+      const read = reads.get(agent.sessionId);
+      if (!read || 'error' in read) continue;
+      const screen = read.contents;
       const approval = detectApprovalPrompt(screen);
       const reading = withoutRetiredStatus(readPane(screen, approval !== null), agent.retiredStatus);
       if (!reading.ui && !approval) continue;
