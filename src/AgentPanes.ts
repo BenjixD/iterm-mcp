@@ -1,4 +1,4 @@
-import { RunAppleScript, defaultRunner, retryTransient, withSession } from './ItermScript.js';
+import { RunAppleScript, defaultRunner, readPaneTtys, retryTransient, withSession } from './ItermScript.js';
 import ProcessTracker from './ProcessTracker.js';
 
 /**
@@ -29,6 +29,32 @@ export default class AgentPanes {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * `exited` for several panes at once: the ttys not known yet are read with
+   * one AppleScript, and the process lists with one `ps`. Returns the panes
+   * that have exited.
+   */
+  async exitedMany(sessionIds: string[]): Promise<Set<string>> {
+    const ids = [...new Set(sessionIds)];
+    const unknown = ids.filter(id => !this.ttys.has(id));
+    if (unknown.length > 0) {
+      try {
+        for (const [id, read] of await readPaneTtys(this.run, unknown)) {
+          const tty = 'contents' in read ? read.contents.trim() : '';
+          if (tty) this.ttys.set(id, tty);
+        }
+      } catch {
+        // Those panes count as not exited this time.
+      }
+    }
+    const known = ids.filter(id => this.ttys.has(id));
+    const exited = new Set<string>();
+    if (known.length === 0) return exited;
+    const shells = await this.tracker.shellsInForeground(known.map(id => this.ttys.get(id)!)).catch(() => new Map<string, boolean>());
+    for (const id of known) if (shells.get(this.ttys.get(id)!)) exited.add(id);
+    return exited;
   }
 }
 

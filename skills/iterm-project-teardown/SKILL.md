@@ -1,17 +1,15 @@
 ---
 name: iterm-project-teardown
-description: Wind down a whole iTerm project — check for unfinished or uncommitted work, then, after the user confirms, close some or all of its panes and remove the project. Use when the user asks to close, clean up, stop or tear down a project, or when every worker in a project reports done. For closing a single finished worker, use iterm-project-status.
+description: Wind down a whole iTerm project: check for unfinished or uncommitted work, then, after the user confirms, close some or all panes and remove the project. Use when the user asks to close, clean up or tear down a project, or when every worker reports done. A single finished worker: iterm-project-status.
 argument-hint: "[project id]"
 allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__task_list
 ---
 
 # Tear down a project
 
-In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
-them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
-arguments this skill gives. You don't need to `search` for them first. Do
-several calls in one `execute` when they don't depend on each other's
-results.
+In opencode with Code Mode, call tools inside `execute` as
+`await tools["iterm-mcp"].<tool>({ ... })` (no `search` needed); batch
+independent calls in one `execute`.
 
 Closing a pane ends whatever runs in it, including a Claude worker mid-task.
 Nothing here is undone easily, so check first and **never close a pane or

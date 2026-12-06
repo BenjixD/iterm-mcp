@@ -19,7 +19,7 @@ export interface CreateSessionOptions {
   sessionId?: string;
 }
 
-export interface GridSession {
+interface GridSession {
   row: number;
   column: number;
   sessionId: string;

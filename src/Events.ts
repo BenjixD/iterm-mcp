@@ -4,7 +4,7 @@ import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from './ProjectStore.js';
 import type { WorkerEventName } from './WorkerMonitor.js';
-import type { TaskState } from './A2ATypes.js';
+import { toShortState, type TaskState } from './A2ATypes.js';
 
 /**
  * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
@@ -43,6 +43,8 @@ const TASK_STATES: TaskState[] = [
   'TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED',
   'TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED',
 ];
+
+const SHORT_STATES = TASK_STATES.map(toShortState);
 
 /** Matches TaskEventData (src/TaskStore.ts). */
 const taskPayloadSchema = {
@@ -87,6 +89,8 @@ const taskInputSchema = {
   properties: {
     projectId: { type: 'string', description: 'Only this project\'s tasks. Omit for every project.' },
     labels: { type: 'array', items: { type: 'string' }, description: 'Only tasks sent by or assigned to these members (by label).' },
+    states: { type: 'array', items: { type: 'string', enum: [...SHORT_STATES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
+    withMessage: { type: 'boolean', description: 'Only changes that came with a message (a summary). Omit or false for all. Updates flagged stalled are always delivered.' },
   },
 };
 
@@ -134,7 +138,7 @@ export class EventHub {
 
 const StreamParams = z.object({
   name: z.string(),
-  arguments: z.object({ projectId: z.string().optional(), labels: z.array(z.string()).optional() }).passthrough().optional(),
+  arguments: z.object({ projectId: z.string().optional(), labels: z.array(z.string()).optional(), states: z.array(z.string()).optional(), withMessage: z.boolean().optional() }).passthrough().optional(),
   cursor: z.string().nullable().optional(),
   maxAgeMs: z.number().int().nonnegative().optional(),
   heartbeatMs: z.number().int().positive().optional(),
@@ -157,6 +161,10 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   const projectId = params.arguments?.projectId;
   if (projectId && !hub.store.get(projectId)) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown project: ${projectId}` });
   const labels = params.arguments?.labels;
+  const states = params.arguments?.states?.map(s => s.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
+  const badState = states?.find(s => !(SHORT_STATES as string[]).includes(s));
+  if (badState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${badState}. Use one of ${SHORT_STATES.join(', ')}.` });
+  const withMessage = params.arguments?.withMessage === true;
 
   const meta = { [SUBSCRIPTION_ID_KEY]: ctx.id };
   // The project list is read from projects.json, so a stream without a projectId looks again only every projectsMs.
@@ -196,7 +204,10 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   const matchesLabels = (e: LoggedEvent) => !labels || (e.name === 'task.updated'
     ? labels.includes(String(e.data.from)) || labels.includes(String(e.data.to))
     : labels.includes(String(e.data.label)));
-  const matches = (e: LoggedEvent) => e.name === params.name && matchesLabels(e);
+  // states and withMessage only narrow task.updated, and never hide a stalled flag.
+  const matchesTaskFilter = (e: LoggedEvent) => e.name !== 'task.updated' || e.data.stalled === true
+    || ((!states || states.includes(toShortState((e.data.status as { state: TaskState }).state))) && (!withMessage || Boolean(e.data.summary)));
+  const matches = (e: LoggedEvent) => e.name === params.name && matchesLabels(e) && matchesTaskFilter(e);
   const sizes = new Map<string, number>();
   const drain = async () => {
     for (const id of projectIds()) {

@@ -21,7 +21,7 @@ import { ensureDaemon } from './daemonClient.js';
  * made and checked stays inside this class.
  */
 
-export type TokenKind = 'member' | 'remote';
+type TokenKind = 'member' | 'remote';
 
 interface TokenEntry {
   label: string;
@@ -81,14 +81,14 @@ const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
 
-export const REMOTE_TOKEN_TTL_DAYS = 30;
-export const MAX_TOKEN_TTL_DAYS = 365;
-export const DEFAULT_GRACE_MINUTES = 15;
-export const MAX_GRACE_MINUTES = 1440;
+const REMOTE_TOKEN_TTL_DAYS = 30;
+const MAX_TOKEN_TTL_DAYS = 365;
+const DEFAULT_GRACE_MINUTES = 15;
+const MAX_GRACE_MINUTES = 1440;
 
 export const hashToken = (token: string) => createHash('sha256').update(token).digest('hex');
 
-export function remoteSessionId(label: string): string {
+function remoteSessionId(label: string): string {
   return `remote:${label}`;
 }
 
@@ -247,7 +247,7 @@ export class TokenStore {
   }
 }
 
-export function checkRemoteLabel(label: unknown): string {
+function checkRemoteLabel(label: unknown): string {
   if (typeof label !== 'string' || !LABEL_PATTERN.test(label)) {
     throw new Error('label must be 1 to 64 characters: letters, digits, ".", "_" or "-", starting with a letter or digit');
   }
@@ -298,7 +298,7 @@ export function revokeRemoteToken(projects: ProjectStore, tokens: TokenStore, pr
 }
 
 /** The labels of a project with their token dates, for a2a_list_tokens. Legacy entries without a kind take it from the roster. */
-export function listTokens(projects: ProjectStore, tokens: TokenStore, projectId: string): TokenInfo[] {
+function listTokens(projects: ProjectStore, tokens: TokenStore, projectId: string): TokenInfo[] {
   const project = projects.requireProject(projectId);
   return tokens.list(projectId).map(info => ({ ...info, kind: info.kind ?? (project.sessions.find(s => s.label === info.label)?.kind === 'remote' ? 'remote' : 'member') }));
 }
