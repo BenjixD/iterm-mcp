@@ -176,7 +176,8 @@ describe('malformed requests', () => {
     for (const method of ['CreateTaskPushNotificationConfig', 'GetTaskPushNotificationConfig', 'ListTaskPushNotificationConfigs', 'DeleteTaskPushNotificationConfig']) {
       expect((await c.call(method, { taskId: 'T-1' })).body.error.code).toBe(A2A_ERROR_CODES.PushNotificationNotSupportedError);
     }
-    expect((await c.call('GetExtendedAgentCard')).body.error.code).toBe(A2A_ERROR_CODES.ExtendedAgentCardNotConfiguredError);
+    expect((await c.call('GetExtendedAgentCard')).body.error.code).toBe(A2A_ERROR_CODES.UnsupportedOperationError);
+    expect((await c.call('GetExtendedAgentCard')).body.error.code).toBe(-32004);
   });
 
   test('A2A errors carry an ErrorInfo detail', async () => {

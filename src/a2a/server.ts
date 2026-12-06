@@ -297,7 +297,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
       case 'CancelTask': return reply(await cancelTask(ctx));
       case 'SubscribeToTask': return subscribe(ctx);
       case 'GetExtendedAgentCard':
-        throw a2aError('ExtendedAgentCardNotConfiguredError', 'This agent has no extended Agent Card');
+        throw a2aError('UnsupportedOperationError', 'This agent has no extended Agent Card (its card declares extendedAgentCard: false)');
       default:
         if (PUSH_METHODS.includes(request.method)) throw a2aError('PushNotificationNotSupportedError', 'Push notifications are not supported; use SubscribeToTask or poll with GetTask');
         throw new RpcError(RPC_CODES.MethodNotFound, `Method not found: ${request.method}`);
