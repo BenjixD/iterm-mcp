@@ -68,10 +68,13 @@ messages first. Post a one-line progress note every few rounds.
 1. `await tools.opencode.list_mcp_events({ server: "iterm-mcp" })` should list
    `task.updated` and `worker.attention`.
 2. One event automation per event for the project (`projectId`; omit to cover
-   all). The action is a Code Mode script, so no model runs until there is news:
+   all). The action is a Code Mode script, so no model runs until there is news.
+   `task.updated` takes `states`, so you are woken only when you must act, not
+   on every `working` ping (stalled tasks always arrive). Check progress with
+   `task_list` when you want it:
 
    ```js
-   await tools.automation.create({ name: "<project>: task updated", trigger: { type: "event", server: "iterm-mcp", event: "task.updated", args: { projectId: "<id>" } }, action: { type: "code", code: `const d = input.event.data;
+   await tools.automation.create({ name: "<project>: task updated", trigger: { type: "event", server: "iterm-mcp", event: "task.updated", args: { projectId: "<id>", states: ["input-required", "auth-required", "completed", "failed", "canceled", "rejected"] } }, action: { type: "code", code: `const d = input.event.data;
    if (d.by === "orchestrator") return;
    return { send: { prompt: "[iterm-mcp task] " + d.taskId + " " + d.from + " → " + d.to + ": " + d.status.state + (d.stalled ? " (stalled)" : "") + (d.summary ? "\\n" + d.summary : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` } });
    await tools.automation.create({ name: "<project>: worker needs attention", trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId: "<id>" } }, action: { type: "code", code: `const d = input.event.data;
