@@ -1,12 +1,15 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { ITERM_META } from '../../../src/A2ATypes.js';
 import { remoteCanSee, stripMessage, stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
 import { servedCard } from '../../../src/a2a/servedCard.js';
 import { buildAgentCard } from '../../../src/AgentCard.js';
+import type { Message, Task } from '../../../src/A2ATypes.js';
+import type { Project } from '../../../src/ProjectStore.js';
 
-const message = (from, extra = {}) => ({ messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }], extensions: ['x'], metadata: { [ITERM_META]: { from, secret: 1 }, other: 1 }, ...extra });
-const task = () => ({
+const message = (from: string, extra: Partial<Message> = {}): Message => ({ messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }], extensions: ['x'], metadata: { [ITERM_META]: { from, secret: 1 }, other: 1 }, ...extra });
+/** The iterm-mcp metadata of a task or message. */
+const meta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as Record<string, unknown>;
+const task = (): Task => ({
   id: 'T-1',
   contextId: 'c',
   status: { state: 'TASK_STATE_WORKING', timestamp: 't', message: message('api') },
@@ -22,17 +25,17 @@ describe('stripping', () => {
   test('keeps only from and to under the team extension, and other keys', () => {
     const out = stripTask(task());
     expect(out.metadata).toEqual({ [ITERM_META]: { from: 'guest', to: 'api' }, custom: 'kept' });
-    expect(out.status.message.metadata).toEqual({ [ITERM_META]: { from: 'api' }, other: 1 });
-    expect(out.history[0].metadata[ITERM_META]).toEqual({ from: 'guest' });
-    expect(out.artifacts[0].metadata).toBeUndefined();
+    expect(out.status.message!.metadata).toEqual({ [ITERM_META]: { from: 'api' }, other: 1 });
+    expect(meta(out.history![0])).toEqual({ from: 'guest' });
+    expect(out.artifacts![0].metadata).toBeUndefined();
     expect(out).toMatchObject({ id: 'T-1', contextId: 'c', status: { state: 'TASK_STATE_WORKING', timestamp: 't' } });
   });
 
   test('does not change the original', () => {
     const t = task();
     stripTask(t);
-    expect(t.metadata[ITERM_META].toSessionId).toBe('P');
-    expect(t.history[0].metadata[ITERM_META].secret).toBe(1);
+    expect(meta(t).toSessionId).toBe('P');
+    expect(meta(t.history![0]).secret).toBe(1);
   });
 
   test('a task or message with no metadata stays without', () => {
@@ -48,10 +51,10 @@ describe('stripping', () => {
 
   test('stream events are stripped', () => {
     const e = stripStreamResponse({ statusUpdate: { taskId: 'T-1', contextId: 'c', status: { state: 'TASK_STATE_WORKING', message: message('api') } } });
-    expect(e.statusUpdate.status.message.metadata).toEqual({ [ITERM_META]: { from: 'api' }, other: 1 });
-    const a = stripStreamResponse({ artifactUpdate: { taskId: 'T-1', contextId: 'c', artifact: task().artifacts[0] } });
-    expect(a.artifactUpdate.artifact.metadata).toBeUndefined();
-    expect(stripStreamResponse({ task: task() }).task.metadata[ITERM_META]).toEqual({ from: 'guest', to: 'api' });
+    expect(e.statusUpdate!.status.message!.metadata).toEqual({ [ITERM_META]: { from: 'api' }, other: 1 });
+    const a = stripStreamResponse({ artifactUpdate: { taskId: 'T-1', contextId: 'c', artifact: task().artifacts![0] } });
+    expect(a.artifactUpdate!.artifact.metadata).toBeUndefined();
+    expect(meta(stripStreamResponse({ task: task() }).task)).toEqual({ from: 'guest', to: 'api' });
   });
 
   test('only the sender and the assignee see a task', () => {
@@ -63,7 +66,7 @@ describe('stripping', () => {
 });
 
 describe('the served card', () => {
-  const project = { id: 'team', name: 'Team', sessions: [{ sessionId: 'A', label: 'api', kind: 'agent' }] };
+  const project: Project = { id: 'team', name: 'Team', createdAt: 't', sessions: [{ sessionId: 'A', label: 'api', kind: 'agent', addedAt: 't' }] };
 
   test('lists only the JSON-RPC interface, at the daemon address', () => {
     const stored = buildAgentCard(project, project.sessions[0]);

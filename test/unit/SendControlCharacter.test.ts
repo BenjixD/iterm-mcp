@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SendControlCharacter from '../../src/SendControlCharacter.js';
 
