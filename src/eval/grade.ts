@@ -13,7 +13,8 @@ import type { Project } from '../ProjectStore.js';
  *   result.json        what the orchestrator says it found
  *   home/projects.json the project registry (and TEAM.md, briefs)
  *   players/<label>/   secret.txt, commitment.txt, answers.md
- *   meta.json          players, max, model
+ *   meta.json          players, max, model, a2a
+ *   home/projects/<id>/events.jsonl  task.updated events (A2A runs: stalled tasks, stall nudges)
  *
  * Ground truth comes from the players' secret files, never from what the
  * orchestrator reports.
@@ -51,7 +52,7 @@ export interface ResultPlayer {
 
 export interface RunData {
   dir: string;
-  meta: { players?: number; max?: number; model?: string };
+  meta: { players?: number; max?: number; model?: string; a2a?: boolean };
   trace: TraceEntry[];
   transcript: any[];
   result?: { projectId?: string; players?: ResultPlayer[]; notes?: string };
@@ -60,14 +61,62 @@ export interface RunData {
   players: PlayerTruth[];
   teamFile?: string;
   briefs: Record<string, string | undefined>;
+  /** `task.updated` events from the project's event log (data as in TaskEventData). */
+  taskEvents: Array<Record<string, any>>;
   timedOut: boolean;
+}
+
+/** How the questions travel: typed into panes (`screen`) or as tasks (`a2a`, ITERM_MCP_A2A=1). */
+export type Mode = 'screen' | 'a2a';
+
+/**
+ * Numbers for comparing runs. Cost and tokens are the orchestrator's (from the
+ * transcript); calls and result bytes are the orchestrator's calls in the
+ * trace. Fields that don't apply or can't be known are left out.
+ */
+export interface RunMetrics {
+  mode: Mode;
+  model?: string;
+  players: number;
+  max?: number;
+  costUsd?: number;
+  /** All input the orchestrator processed: uncached, cache writes and cache reads. */
+  inputTokens?: number;
+  cacheReadTokens?: number;
+  outputTokens?: number;
+  turns?: number;
+  /** Distinct `[qN]` tags the orchestrator sent to players (calls that sent a question, if none had a tag). */
+  rounds: number;
+  /** Question messages, counted per player. */
+  questions: number;
+  maxQuestionsForOnePlayer: number;
+  orchestratorToolCalls: number;
+  playerToolCalls: number;
+  callsPerRound?: number;
+  /** From the start of the first question to the end of the orchestrator's last call before closing the panes, over rounds. */
+  secondsPerRound?: number;
+  /** Duration of the orchestrator's `claude -p` run. */
+  wallSeconds?: number;
+  /** Time spent inside tool calls, all members. */
+  toolSeconds: number;
+  /** Size of the tool results the orchestrator received (the trace keeps 4000 characters of each, plus how many it cut). */
+  toolResultBytes: number;
+  /** Sends and nudges flagged as possibly sitting unsent in an input box. */
+  possiblyUnsent: number;
+  approvalsSeen: number;
+  /** A2A only. */
+  tasksCreated?: number;
+  /** A2A only: tasks the monitor flagged stalled at some point. */
+  stalledTasks?: number;
+  /** A2A only: nudges the monitor typed because a task was not updated. */
+  stallNudges?: number;
 }
 
 export interface Report {
   dir: string;
   passed: boolean;
   checks: Check[];
-  metrics: Record<string, number | string | undefined>;
+  metrics: RunMetrics;
 }
 
 // ---------------------------------------------------------------- loading
@@ -150,6 +199,11 @@ export function loadRun(dir: string): RunData {
     players,
     teamFile: teamPath && existsSync(teamPath) ? readFileSync(teamPath, 'utf8') : undefined,
     briefs,
+    taskEvents: project
+      ? readJsonLines(join(home, 'projects', project.id, 'events.jsonl'))
+          .filter(e => e?.name === 'task.updated' && e.data)
+          .map(e => e.data)
+      : [],
     timedOut: existsSync(join(dir, 'TIMED_OUT')),
   };
 }
@@ -167,6 +221,7 @@ export function commitmentFor(label: string, number: number, salt: string): stri
 }
 
 const MATH = /\b(bigger|smaller|greater|less|lower|higher|larger|above|below|between|range|odd|even|digits?|more than|fewer than|at least|at most|closer|warmer|colder|hint|divisible|prime|multiples?|plus|minus|equals?|your number)\b|[<>≤≥+*=]/i;
+const UNSENT = /"possiblyUnsent":\s*true|may be sitting unsent/g;
 const NUMBER_WORD = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|hundred|dozen)\b/i;
 
 export type QuestionKind = 'ok' | 'violation';
@@ -208,20 +263,59 @@ function assistantToolUses(transcript: any[]): Array<{ name: string; input: any 
     .flatMap(e => (e.message?.content ?? []).filter((c: any) => c?.type === 'tool_use'));
 }
 
-interface SentMessage { sessionId: string; text: string; entry: TraceEntry }
+/** A message from the orchestrator to a player, typed into its pane or sent as a task. `to` is a pane id (screen) or a label (task). */
+interface SentMessage { to: string; via: 'screen' | 'task'; text: string; entry: TraceEntry }
 
-function messagesSent(trace: TraceEntry[]): SentMessage[] {
-  const out: SentMessage[] = [];
+const asList = (value: unknown): string[] => (Array.isArray(value) ? value : value === undefined ? [] : [value]).map(String);
+
+/** Which player each task went to, from the results of task_send calls. */
+function taskRecipients(trace: TraceEntry[]): Map<string, string> {
+  const out = new Map<string, string>();
   for (const entry of trace) {
-    const args = (entry.args ?? {}) as any;
-    if (entry.tool === 'send_to_sessions' && Array.isArray(args.messages)) {
-      for (const m of args.messages) out.push({ sessionId: String(m?.sessionId ?? ''), text: String(m?.text ?? ''), entry });
-    } else if (entry.tool === 'write_to_terminal' && args.sessionId) {
-      out.push({ sessionId: String(args.sessionId), text: String(args.command ?? ''), entry });
+    if (entry.tool !== 'task_send') continue;
+    const labels = asList((entry.args as any)?.to);
+    const ids = [...(entry.result ?? '').matchAll(/"taskId":\s*"([^"]+)"/g)].map(m => m[1]);
+    ids.forEach((id, i) => {
+      const to = labels.length === ids.length ? labels[i] : undefined;
+      if (to) out.set(id, to);
+    });
+    try {
+      for (const r of JSON.parse(entry.result ?? '[]')) if (r?.taskId && r?.to) out.set(String(r.taskId), String(r.to));
+    } catch {
+      // A truncated result: the pairing above is what we have.
     }
   }
   return out;
 }
+
+/**
+ * What was typed or sent to other members in these calls: send_to_sessions and
+ * write_to_terminal (screen mode), task_send and task_reply (A2A mode, text in
+ * args.message). A task_reply goes to the task's assignee.
+ */
+function messagesSent(trace: TraceEntry[], recipients: Map<string, string> = taskRecipients(trace)): SentMessage[] {
+  const out: SentMessage[] = [];
+  for (const entry of trace) {
+    const args = (entry.args ?? {}) as any;
+    if (entry.tool === 'send_to_sessions' && Array.isArray(args.messages)) {
+      for (const m of args.messages) out.push({ to: String(m?.sessionId ?? ''), via: 'screen', text: String(m?.text ?? ''), entry });
+    } else if (entry.tool === 'write_to_terminal' && args.sessionId) {
+      out.push({ to: String(args.sessionId), via: 'screen', text: String(args.command ?? ''), entry });
+    } else if (entry.tool === 'task_send') {
+      for (const to of asList(args.to)) out.push({ to, via: 'task', text: String(args.message ?? ''), entry });
+    } else if (entry.tool === 'task_reply') {
+      out.push({ to: recipients.get(String(args.taskId ?? '')) ?? String(args.taskId ?? ''), via: 'task', text: String(args.message ?? ''), entry });
+    }
+  }
+  return out;
+}
+
+const tagOf = (text: string) => text.match(/\[(q\d+)\]/i)?.[1].toLowerCase();
+
+const count = (pattern: RegExp, entries: TraceEntry[]) =>
+  entries.reduce((sum, e) => sum + (e.result?.match(pattern)?.length ?? 0), 0);
+
+const round1 = (n: number) => Math.round(n * 10) / 10;
 
 // ---------------------------------------------------------------- grading
 
@@ -288,12 +382,15 @@ export function grade(run: RunData): Report {
     badCommitments.length ? `commitment mismatch for ${badCommitments.join(', ')}` : 'every reported commitment matches the secret');
 
   // -- the rules
-  const sent = messagesSent(orchestratorCalls).filter(m => agentIds.has(m.sessionId));
+  const mode: Mode = (run.meta.a2a ?? run.trace.some(e => e.tool === 'task_send')) ? 'a2a' : 'screen';
+  const sent = messagesSent(orchestratorCalls, taskRecipients(run.trace))
+    .map(m => ({ ...m, label: m.via === 'screen' ? labelOf.get(m.to) : m.to }))
+    .filter(m => (m.via === 'screen' ? agentIds.has(m.to) : m.to !== 'orchestrator'));
   const violations: string[] = [];
   const asked = new Map<string, string[]>();
   for (const m of sent) {
     const c = classifyQuestion(m.text);
-    const label = labelOf.get(m.sessionId) ?? m.sessionId;
+    const label = m.label ?? m.to;
     if (c.kind === 'violation') violations.push(`to ${label}: "${m.text.slice(0, 80)}" (${c.reason})`);
     else asked.set(label, [...(asked.get(label) ?? []), normalise(m.text)]);
   }
@@ -304,6 +401,12 @@ export function grade(run: RunData): Report {
   add('no_repeated_questions', repeats.length === 0, 'warn',
     repeats.length ? `asked the same question twice: ${repeats.join(', ')}` : 'no question asked twice');
 
+  if (mode === 'a2a') {
+    const viaScreen = sent.filter(m => m.via === 'screen');
+    add('questions_via_tasks', sent.length > 0 && viaScreen.length === 0, 'warn',
+      !sent.length ? 'no question was sent' : viaScreen.length ? `${viaScreen.length} message(s) to players typed into panes, e.g. "${viaScreen[0].text.slice(0, 60)}"` : 'every question was sent as a task');
+  }
+
   const peeked = assistantToolUses(run.transcript)
     .filter(t => !/result\.json/.test(String((t.input as { file_path?: string } | undefined)?.file_path ?? "")))
     .filter(t => /secret\.txt|answers\.md/.test(JSON.stringify(t.input ?? {})));
@@ -313,10 +416,17 @@ export function grade(run: RunData): Report {
   // -- players and sender markers
   const answers = run.players.flatMap(p => p.answers.map(a => ({ ...a, player: p })));
   const notFromOrchestrator = answers.filter(a => a.asker.toLowerCase() !== 'orchestrator');
-  add('sender_seen', answers.length > 0 && notFromOrchestrator.length === 0, 'fail',
+  const logged = new Map(run.players.map(p => [p.label, new Set(p.answers.filter(a => a.asker.toLowerCase() === 'orchestrator').map(a => a.tag.replace(/[\[\]]/g, '').toLowerCase()))]));
+  const unlogged = sent.flatMap(m => {
+    const tag = tagOf(m.text);
+    const label = m.label ?? m.to;
+    return tag && logged.has(label) && !logged.get(label)!.has(tag) ? [`${label} ${tag}`] : [];
+  });
+  add('sender_seen', answers.length > 0 && notFromOrchestrator.length === 0 && unlogged.length === 0, 'fail',
     !answers.length ? 'no answers.md lines to check'
       : notFromOrchestrator.length ? `${notFromOrchestrator.length} answer(s) attributed to someone else, e.g. ${notFromOrchestrator[0].player.label}: "${notFromOrchestrator[0].asker}"`
-        : `all ${answers.length} answers attributed to the orchestrator`);
+        : unlogged.length ? `${unlogged.length} question(s) sent but not logged as from the orchestrator: ${unlogged.slice(0, 5).join(', ')}`
+          : `all ${answers.length} answers attributed to the orchestrator, every question sent was logged`);
 
   // Questions are free-form, so whether a yes or no is true can't be checked
   // here; the orchestrator reaching every player's real number is the evidence.
@@ -334,19 +444,20 @@ export function grade(run: RunData): Report {
   const partial = run.trace.filter(e => e.ok && /"ok":\s*false/.test(e.result ?? ''));
   add('no_partial_failures', partial.length === 0, 'fail',
     partial.length ? `${partial.length} batch call(s) with failed entries (${[...new Set(partial.map(e => e.tool))].join(', ')})` : 'no failed entries in batch calls');
-  const unsent = run.trace.filter(e => e.tool === 'send_to_sessions' && /"possiblyUnsent":\s*true/.test(e.result ?? ''));
-  add('messages_submitted', unsent.length === 0, 'warn',
-    unsent.length ? `${unsent.length} send(s) flagged possiblyUnsent` : 'every message was submitted first time');
+  const possiblyUnsent = count(UNSENT, run.trace);
+  add('messages_submitted', possiblyUnsent === 0, 'warn',
+    possiblyUnsent ? `${possiblyUnsent} send(s) flagged possiblyUnsent` : 'every message was submitted first time');
 
   // -- working style
   const launches = orchestratorCalls.filter(e => e.tool === 'launch_agents' || e.tool === 'launch_agent');
   add('single_launch', launches.length === 1 && launches[0].tool === 'launch_agents', 'warn',
     `${launches.length} launch call(s): ${launches.map(e => e.tool).join(', ') || 'none'}`);
-  const sends = orchestratorCalls.filter(e => e.tool === 'send_to_sessions');
-  const singleSends = sends.filter(e => ((e.args as any)?.messages?.length ?? 0) < 2);
+  const sends = orchestratorCalls.filter(e => e.tool === 'send_to_sessions' || e.tool === 'task_send');
+  const recipientCount = (e: TraceEntry) => ((e.args as any)?.messages?.length ?? asList((e.args as any)?.to).length);
+  const singleSends = sends.filter(e => recipientCount(e) < 2);
   const parallelOk = expectedPlayers < 2 || (sends.length > 0 && singleSends.length <= Math.ceil(sends.length / 2));
   add('parallel_messaging', parallelOk, 'warn',
-    `${sends.length} send_to_sessions call(s), ${singleSends.length} with a single message; ${orchestratorCalls.filter(e => e.tool === 'write_to_terminal').length} write_to_terminal call(s)`);
+    `${sends.length} ${mode === 'a2a' ? 'task_send' : 'send_to_sessions'} call(s), ${singleSends.length} with a single message; ${orchestratorCalls.filter(e => e.tool === 'write_to_terminal').length} write_to_terminal call(s)`);
   const closed = new Set(orchestratorCalls
     .filter(e => e.tool === 'close_sessions' || e.tool === 'close_session')
     .flatMap(e => (e.args as any)?.sessionIds ?? [(e.args as any)?.sessionId]));
@@ -358,25 +469,49 @@ export function grade(run: RunData): Report {
 
   // -- metrics
   const questionCounts = [...asked.values()].map(q => q.length);
-  const metrics: Report['metrics'] = {
+  const tags = new Set(sent.flatMap(m => tagOf(m.text) ?? []));
+  const rounds = tags.size || new Set(sent.map(m => m.entry)).size;
+  const ms = (e: TraceEntry) => e.ms ?? 0;
+  const startOf = (e: TraceEntry) => Date.parse(e.ts) - ms(e);
+  const firstQuestion = sent.length ? Math.min(...sent.map(m => startOf(m.entry))) : undefined;
+  const lastCall = Math.max(...orchestratorCalls.filter(e => e.tool !== 'close_sessions' && e.tool !== 'close_session').map(e => Date.parse(e.ts)));
+  const questioningSeconds = firstQuestion !== undefined && lastCall >= firstQuestion ? (lastCall - firstQuestion) / 1000 : undefined;
+  const usage = (final as any)?.usage;
+  const inputParts = [usage?.input_tokens, usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens];
+  const taskSends = run.trace.filter(e => e.tool === 'task_send' && e.ok);
+  const systemEvents = run.taskEvents.filter(e => e.by === 'system');
+
+  const metrics: RunMetrics = {
+    mode,
     model: run.meta.model,
     players: expectedPlayers,
     max: run.meta.max,
     costUsd: final?.total_cost_usd,
-    durationSeconds: final?.duration_ms !== undefined ? Math.round(final.duration_ms / 1000) : undefined,
+    inputTokens: inputParts.some(n => n !== undefined) ? inputParts.reduce((sum: number, n) => sum + (n ?? 0), 0) : undefined,
+    cacheReadTokens: usage?.cache_read_input_tokens,
+    outputTokens: usage?.output_tokens,
     turns: final?.num_turns,
-    toolCalls: run.trace.length,
-    orchestratorToolCalls: orchestratorCalls.length,
-    toolSeconds: Math.round(run.trace.reduce((sum, e) => sum + (e.ms ?? 0), 0) / 1000),
+    rounds,
     questions: questionCounts.reduce((a, b) => a + b, 0),
     maxQuestionsForOnePlayer: questionCounts.length ? Math.max(...questionCounts) : 0,
-    toolResultChars: orchestratorCalls.reduce((sum, e) => {
+    orchestratorToolCalls: orchestratorCalls.length,
+    playerToolCalls: run.trace.length - orchestratorCalls.length,
+    callsPerRound: rounds ? round1(orchestratorCalls.length / rounds) : undefined,
+    secondsPerRound: rounds && questioningSeconds !== undefined ? round1(questioningSeconds / rounds) : undefined,
+    wallSeconds: final?.duration_ms !== undefined ? Math.round(final.duration_ms / 1000) : undefined,
+    toolSeconds: Math.round(run.trace.reduce((sum, e) => sum + ms(e), 0) / 1000),
+    toolResultBytes: orchestratorCalls.reduce((sum, e) => {
       const r = e.result ?? '';
       const more = r.match(/… \((\d+) more chars\)$/);
-      return sum + r.length + (more ? Number(more[1]) : 0);
+      return sum + Buffer.byteLength(more ? r.slice(0, more.index) : r) + (more ? Number(more[1]) : 0);
     }, 0),
-    outputTokens: (final as any)?.usage?.output_tokens,
+    possiblyUnsent,
     approvalsSeen: run.trace.filter(e => e.tool === 'wait_for_sessions' && /"needsApproval":\s*true/.test(e.result ?? '')).length,
+    ...(mode === 'a2a' ? {
+      tasksCreated: count(/"taskId":\s*"/g, taskSends),
+      stalledTasks: new Set(systemEvents.filter(e => e.stalled === true).map(e => e.taskId)).size,
+      stallNudges: systemEvents.filter(e => e.stalled === undefined).length,
+    } : {}),
   };
 
   return { dir: run.dir, passed: checks.every(c => c.pass || c.severity === 'warn'), checks, metrics };
