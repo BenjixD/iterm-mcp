@@ -1,18 +1,19 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SessionManager from '../../src/SessionManager.js';
+import SessionManager, { type CreateSessionOptions } from '../../src/SessionManager.js';
+import type { RunAppleScript } from '../../src/ItermScript.js';
 import { withSession, normalizeSessionId, ownSessionId, retryTransient, isTransientItermError } from '../../src/ItermScript.js';
 
 describe('SessionManager.createSession', () => {
-  let runner;
-  let manager;
+  let runner: jest.Mock<RunAppleScript>;
+  let manager: SessionManager;
 
   beforeEach(() => {
     delete process.env.ITERM_SESSION_ID;
-    runner = jest.fn();
+    runner = jest.fn<RunAppleScript>();
     manager = new SessionManager(runner);
   });
 
-  const fakeOutput = (count) =>
+  const fakeOutput = (count: number) =>
     ['12345', ...Array.from({ length: count }, (_, i) => `uuid-${i}`)].join('\n') + '\n';
 
   test('a single-pane window', async () => {
@@ -126,8 +127,9 @@ describe('SessionManager.createSession', () => {
     [{ location: 'pane' }, 'location must be "current", "window" or "tab"'],
     [{ location: 'tab', sessionId: 'ABC' }, 'sessionId can only be used with location "current"'],
     [{ sessionId: 'a"b' }, 'Invalid session id'],
-  ])('rejects invalid options %p', async (options, message) => {
-    await expect(manager.createSession(options)).rejects.toThrow(message);
+  ])('rejects invalid options %p', async (options: Record<string, unknown>, message: string) => {
+    // Some of the options are invalid on purpose.
+    await expect(manager.createSession(options as CreateSessionOptions)).rejects.toThrow(message);
     expect(runner).not.toHaveBeenCalled();
   });
 
@@ -139,7 +141,7 @@ describe('SessionManager.createSession', () => {
 
 describe('SessionManager.listSessions / closeSession', () => {
   test('parses tab-separated session listing', async () => {
-    const runner = jest.fn().mockResolvedValue(
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue(
       'ROW\t111\t1\tabc-1\tzsh\t/dev/ttys001\ttrue\nROW\t111\t1\tabc-2\tvim\t/dev/ttys002\tfalse\n'
     );
     const sessions = await new SessionManager(runner).listSessions();
@@ -150,7 +152,7 @@ describe('SessionManager.listSessions / closeSession', () => {
   });
 
   test('reads id, name and tty of a tab as lists, with the per-pane read only as a fallback', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionManager(runner).listSessions();
     const script = runner.mock.calls[0][0];
     expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
@@ -167,7 +169,7 @@ describe('SessionManager.listSessions / closeSession', () => {
 
   test('no generated script uses "contents of" inside the iTerm tell block', async () => {
     const scripts = [];
-    const runner = jest.fn(async (script) => { scripts.push(script); return ''; });
+    const runner = jest.fn(async (script: string) => { scripts.push(script); return ''; });
     const manager = new SessionManager(runner);
     await manager.listSessions();
     await manager.closeSession('ABC');
@@ -176,21 +178,21 @@ describe('SessionManager.listSessions / closeSession', () => {
   });
 
   test('list errors are reported, not turned into an empty list', async () => {
-    const failing = jest.fn().mockResolvedValue('ERR\twindow 42221: Can’t get tab 1. (-1728)\n');
+    const failing = jest.fn<RunAppleScript>().mockResolvedValue('ERR\twindow 42221: Can’t get tab 1. (-1728)\n');
     await expect(new SessionManager(failing).listSessions())
       .rejects.toThrow('Could not list iTerm sessions: window 42221: Can’t get tab 1. (-1728)');
 
-    const partial = jest.fn().mockResolvedValue('ROW\t1\t1\tA\tzsh\t/dev/ttys001\tfalse\nERR\twindow 2: boom (-1)\n');
+    const partial = jest.fn<RunAppleScript>().mockResolvedValue('ROW\t1\t1\tA\tzsh\t/dev/ttys001\tfalse\nERR\twindow 2: boom (-1)\n');
     const manager = new SessionManager(partial);
     expect(await manager.listSessions()).toHaveLength(1);
     expect(manager.lastListErrors).toEqual(['window 2: boom (-1)']);
 
-    expect(await new SessionManager(jest.fn().mockResolvedValue('')).listSessions()).toEqual([]);
+    expect(await new SessionManager(jest.fn<RunAppleScript>().mockResolvedValue('')).listSessions()).toEqual([]);
   });
 
   test('reports when it had to split the focused pane instead of its own', async () => {
     process.env.ITERM_SESSION_ID = 'w0t0p0:OWN-UUID';
-    const runner = jest.fn().mockResolvedValue('42221|fallback:window 42221: oops (-1728); \nuuid-0\nuuid-1\n');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('42221|fallback:window 42221: oops (-1728); \nuuid-0\nuuid-1\n');
     const result = await new SessionManager(runner).createSession({ columns: 2 });
     expect(result.splitTarget).toBe('focused');
     expect(result.fallbackReason).toContain('own pane (OWN-UUID) was not found');
@@ -199,7 +201,7 @@ describe('SessionManager.listSessions / closeSession', () => {
   });
 
   test('closes a session by id and rejects unsafe ids', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
     expect(runner.mock.calls[0][0]).toContain('if (item si of paneIds) is "ABC-123" then');
@@ -238,13 +240,13 @@ describe('ItermScript', () => {
   });
 
   test('retryTransient retries index errors but not others', async () => {
-    const flaky = jest.fn()
+    const flaky = jest.fn<() => Promise<string>>()
       .mockRejectedValueOnce(new Error('execution error: iTerm got an error: Invalid index. (-1719)'))
       .mockResolvedValue('ok');
     expect(await retryTransient(flaky, 3, 1)).toBe('ok');
     expect(flaky).toHaveBeenCalledTimes(2);
 
-    const broken = jest.fn().mockRejectedValue(new Error('syntax error'));
+    const broken = jest.fn<() => Promise<string>>().mockRejectedValue(new Error('syntax error'));
     await expect(retryTransient(broken, 3, 1)).rejects.toThrow('syntax error');
     expect(broken).toHaveBeenCalledTimes(1);
   });
@@ -252,7 +254,7 @@ describe('ItermScript', () => {
   test('a pane that is not found is not retried, unless lookup errors name an index problem', async () => {
     expect(isTransientItermError(new Error('iTerm session not found: X'))).toBe(false);
     expect(isTransientItermError(new Error('iTerm session not found: X [lookup errors: window 3: Invalid index (-1719); ]'))).toBe(true);
-    const gone = jest.fn().mockRejectedValue(new Error('execution error: iTerm session not found: X (-2700)'));
+    const gone = jest.fn<() => Promise<string>>().mockRejectedValue(new Error('execution error: iTerm session not found: X (-2700)'));
     await expect(retryTransient(gone, 3, 1)).rejects.toThrow('not found');
     expect(gone).toHaveBeenCalledTimes(1);
   });
@@ -279,7 +281,7 @@ describe('SessionManager batch operations', () => {
   test('closeSessions closes concurrently, de-duplicates, and reports failures', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const runner = jest.fn(async (script) => {
+    const runner = jest.fn(async (script: string) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(r => setTimeout(r, 20));
@@ -300,8 +302,8 @@ describe('SessionManager batch operations', () => {
 
   test('createSessions runs layouts in order and reports each', async () => {
     delete process.env.ITERM_SESSION_ID;
-    const order = [];
-    const runner = jest.fn(async (script) => {
+    const order: string[] = [];
+    const runner = jest.fn(async (script: string) => {
       order.push(script.includes('create window') ? 'window' : 'current');
       return script.includes('create window') ? '9\nw1\nw2\n' : '8\nc1\nc2\n';
     });
