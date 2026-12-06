@@ -195,7 +195,7 @@ describe('agent/listTasks', () => {
     await ok('agent/updateTask', { id: 'T-1', state: 'completed', message: 'done', artifacts: [{ name: 'branch', text: 'feat/x' }] });
     expect((await ok('agent/listTasks', { state: 'completed' })).tasks.map(t => t.id)).toEqual(['T-1']);
     expect((await ok('agent/listTasks', { from: 'web' })).tasks.map(t => t.id)).toEqual(['T-2']);
-    expect((await ok('agent/listTasks', { includeArtifacts: true, state: 'completed' })).tasks[0].artifacts[0]).toMatchObject({ name: 'branch', parts: [{ text: 'feat/x' }] });
+    expect((await ok('agent/listTasks', { includeArtifacts: true, state: 'completed' })).tasks[0].artifacts[0]).toMatchObject({ name: 'branch', text: 'feat/x' });
     const first = await ok('agent/listTasks', { pageSize: 1 });
     expect(first.nextPageToken).not.toBe('');
     const second = await ok('agent/listTasks', { pageSize: 1, pageToken: first.nextPageToken });
@@ -307,7 +307,7 @@ describe('local members on the A2A endpoint', () => {
     expect(status).toBe(200);
     expect(body.result.task.metadata[ITERM_META]).toEqual({ from: 'api', to: 'web' });
     expect(store.get('team', 'T-1').metadata[ITERM_META]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
-    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get "T-1" for the full task)' }]);
+    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get T-1)' }]);
   });
 
   test('local callers get the nudge result next to the task; remote callers get the plain shape', async () => {

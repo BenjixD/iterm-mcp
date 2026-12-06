@@ -11,6 +11,7 @@
 import { execFile } from 'node:child_process';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { promisify } from 'node:util';
+import { recordSpawn } from './Spawns.js';
 
 const execFilePromise = promisify(execFile);
 
@@ -18,6 +19,7 @@ const execFilePromise = promisify(execFile);
 export type RunAppleScript = (script: string) => Promise<string>;
 
 export const defaultRunner: RunAppleScript = async (script: string) => {
+  recordSpawn('osascript');
   const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
   return stdout;
 };
@@ -171,9 +173,10 @@ const RECORD_SEP = '\u001e';
  * record per pane found, "<id> US ok US <text>" or "<id> US error US <message>",
  * then a last "US lookup US <lookup errors>" record, each ended by RS. A pane
  * that can't be read, or isn't found, doesn't fail the others. With
- * `tailLines`, only the last that many lines of each pane come back.
+ * `tailLines`, only the last that many lines of each pane come back. With
+ * `property` "tty" the text is the pane's tty path instead of its screen.
  */
-export function readPanesScript(sessionIds: string[], tailLines?: number): string {
+export function readPanesScript(sessionIds: string[], tailLines?: number, property: 'contents' | 'tty' = 'contents'): string {
   const ids = [...new Set(sessionIds.map(validateSessionId))];
   const text = tailLines === undefined ? 'paneText' : `(my tailText(paneText, ${tailCount(tailLines)}))`;
   const done = `if (count of found) >= ${ids.length} then exit repeat`;
@@ -198,7 +201,7 @@ tell application "iTerm2"
             set end of found to sid
             try
               set paneText to ""
-              tell session si of tab ti of w to set paneText to contents
+              tell session si of tab ti of w to set paneText to ${property}
               set out to out & sid & fs & "ok" & fs & ${text} & rs
             on error errMsg number errNum
               set out to out & sid & fs & "error" & fs & errMsg & " (" & errNum & ")" & rs
@@ -248,6 +251,69 @@ export async function readPanes(run: RunAppleScript, sessionIds: string[], tailL
   const ids = [...new Set(sessionIds.map(validateSessionId))];
   if (ids.length === 0) return new Map();
   const stdout = await retryTransient(() => run(readPanesScript(ids, tailLines)));
+  return parsePaneReads(stdout, ids);
+}
+
+/**
+ * Reads of single panes that happen close together share one AppleScript.
+ * Several agents being started each poll their own pane every second or so;
+ * the polls fall within `windowMs` of each other, so they cost one spawn
+ * instead of one per agent. A lone read runs the plain single-pane script.
+ */
+export class PaneReadBatcher {
+  private run: RunAppleScript;
+  private windowMs: number;
+  private groups = new Map<string, { tailLines?: number; waiters: Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>> }>();
+  private timer: ReturnType<typeof setTimeout> | undefined;
+
+  constructor(run: RunAppleScript, windowMs = 30) {
+    this.run = run;
+    this.windowMs = windowMs;
+  }
+
+  read(sessionId: string, tailLines?: number): Promise<string> {
+    const id = validateSessionId(sessionId);
+    if (tailLines !== undefined) tailCount(tailLines);
+    return new Promise((resolve, reject) => {
+      const key = String(tailLines ?? '');
+      let group = this.groups.get(key);
+      if (!group) this.groups.set(key, group = { tailLines, waiters: new Map() });
+      group.waiters.set(id, [...(group.waiters.get(id) ?? []), { resolve, reject }]);
+      this.timer ??= setTimeout(() => this.flush(), this.windowMs);
+    });
+  }
+
+  private flush(): void {
+    const groups = [...this.groups.values()];
+    this.groups.clear();
+    this.timer = undefined;
+    for (const { tailLines, waiters } of groups) void this.readGroup(tailLines, waiters);
+  }
+
+  private async readGroup(tailLines: number | undefined, waiters: Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>>): Promise<void> {
+    const ids = [...waiters.keys()];
+    const settle = (id: string, outcome: { text: string } | { error: Error }) => {
+      for (const w of waiters.get(id) ?? []) 'text' in outcome ? w.resolve(outcome.text) : w.reject(outcome.error);
+    };
+    try {
+      if (ids.length === 1) {
+        settle(ids[0], { text: await retryTransient(() => this.run(readContentsScript(ids[0], tailLines))) });
+        return;
+      }
+      for (const [id, read] of await readPanes(this.run, ids, tailLines)) {
+        settle(id, 'contents' in read ? { text: read.contents } : { error: new Error(read.error) });
+      }
+    } catch (error) {
+      for (const id of ids) settle(id, { error: error instanceof Error ? error : new Error(String(error)) });
+    }
+  }
+}
+
+/** The tty path of each pane (a PaneRead whose `contents` is the path), with one AppleScript. */
+export async function readPaneTtys(run: RunAppleScript, sessionIds: string[]): Promise<Map<string, PaneRead>> {
+  const ids = [...new Set(sessionIds.map(validateSessionId))];
+  if (ids.length === 0) return new Map();
+  const stdout = await retryTransient(() => run(readPanesScript(ids, undefined, 'tty')));
   return parsePaneReads(stdout, ids);
 }
 

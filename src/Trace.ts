@@ -1,5 +1,6 @@
 import { appendFileSync } from 'node:fs';
 import { ownSessionId } from './ItermScript.js';
+import type { SpawnCounts } from './Spawns.js';
 
 /**
  * Opt-in tool-call trace, used by the eval suite.
@@ -17,6 +18,8 @@ export interface TraceEntry {
   args: unknown;
   ok: boolean;
   ms: number;
+  /** Processes the call started: osascript, ps, opencode. Absent when it started none. */
+  spawns?: SpawnCounts;
   result?: string;
   error?: string;
 }
@@ -63,7 +66,8 @@ export function buildTraceEntry(
   result?: unknown,
   error?: unknown,
   now: number = Date.now(),
-  self: string | undefined = ownSessionId()
+  self: string | undefined = ownSessionId(),
+  spawns?: SpawnCounts
 ): TraceEntry {
   return {
     ts: new Date(now).toISOString(),
@@ -72,17 +76,18 @@ export function buildTraceEntry(
     args: redactArgs(args),
     ok: error === undefined,
     ms: now - startedAt,
+    ...(spawns && Object.keys(spawns).length > 0 ? { spawns } : {}),
     ...(error === undefined
       ? { result: resultText(tool, result) }
       : { error: truncate(error instanceof Error ? error.message : String(error)) }),
   };
 }
 
-export function traceToolCall(tool: string, args: unknown, startedAt: number, result?: unknown, error?: unknown): void {
+export function traceToolCall(tool: string, args: unknown, startedAt: number, result?: unknown, error?: unknown, spawns?: SpawnCounts): void {
   const path = process.env.ITERM_MCP_TRACE;
   if (!path) return;
   try {
-    appendFileSync(path, JSON.stringify(buildTraceEntry(tool, args, startedAt, result, error)) + '\n');
+    appendFileSync(path, JSON.stringify(buildTraceEntry(tool, args, startedAt, result, error, Date.now(), ownSessionId(), spawns)) + '\n');
   } catch {
     // Tracing must never break a tool call.
   }

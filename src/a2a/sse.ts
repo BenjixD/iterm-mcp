@@ -23,7 +23,7 @@ export interface StreamDeps {
   keepAliveMs: number;
 }
 
-export function sleep(ms: number, signal: AbortSignal): Promise<void> {
+function sleep(ms: number, signal: AbortSignal): Promise<void> {
   return new Promise(resolve => {
     if (signal.aborted) return resolve();
     const done = () => {
@@ -37,7 +37,7 @@ export function sleep(ms: number, signal: AbortSignal): Promise<void> {
 }
 
 /** The task and the newest event seq, read together under the project lock so no event is missed or repeated. */
-export function snapshot(deps: Pick<StreamDeps, 'store' | 'events' | 'home'>, projectId: string, taskId: string): { task?: Task; seq: number } {
+function snapshot(deps: Pick<StreamDeps, 'store' | 'events' | 'home'>, projectId: string, taskId: string): { task?: Task; seq: number } {
   return withProjectLock(`${deps.home}/projects/${projectId}`, () => ({ task: deps.store.get(projectId, taskId), seq: deps.events.lastSeq(projectId) }));
 }
 

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import { OpencodeModelRef, ProcessEntry, processAncestors } from './AgentKind.js';
+import { recordSpawn } from './Spawns.js';
 import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from './ItermScript.js';
 import ProjectStore from './ProjectStore.js';
 import SessionManager from './SessionManager.js';
@@ -25,6 +26,16 @@ import SessionManager from './SessionManager.js';
  */
 
 const execFilePromise = promisify(execFile);
+
+const opencodeCli = (args: string[], options: { timeout?: number; cwd?: string; maxBuffer?: number } = {}) => {
+  recordSpawn('opencode');
+  return execFilePromise(opencodeExecutable(), args, options);
+};
+
+const psCli = (args: string[], options: { timeout?: number; cwd?: string; maxBuffer?: number } = {}) => {
+  recordSpawn('ps');
+  return execFilePromise('/bin/ps', args, options);
+};
 
 /** Where opencode puts the session id in a tool call's _meta. */
 const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
@@ -198,7 +209,7 @@ export function opencodeExecutable(ancestors: () => ProcessEntry[] = processAnce
  */
 export async function createOpencodeSession(agentSessionId: string, directory: string, model: OpencodeModelRef): Promise<void> {
   const body = JSON.stringify({ id: agentSessionId, model, location: { directory } });
-  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'post', '/api/session', '--data', body], { timeout: 15_000 });
+  const { stdout } = await opencodeCli(['api', 'post', '/api/session', '--data', body], { timeout: 15_000 });
   const created = JSON.parse(stdout)?.data;
   if (created?.id !== agentSessionId) throw new Error(`unexpected reply: ${stdout.slice(0, 200)}`);
   if (created.model?.id !== model.id || created.model?.providerID !== model.providerID) {
@@ -212,7 +223,7 @@ export async function createOpencodeSession(agentSessionId: string, directory: s
  * policies are applied.
  */
 export async function listOpencodeModels(directory: string): Promise<string[]> {
-  const { stdout } = await execFilePromise(opencodeExecutable(), ['models'], { cwd: directory, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
+  const { stdout } = await opencodeCli(['models'], { cwd: directory, timeout: 20_000, maxBuffer: 8 * 1024 * 1024 });
   return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
 }
 
@@ -222,19 +233,19 @@ export interface OpencodeSessionInfo {
 }
 
 export async function getOpencodeSession(agentSessionId: string): Promise<OpencodeSessionInfo> {
-  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
+  const { stdout } = await opencodeCli(['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const data = JSON.parse(stdout)?.data ?? {};
   return { model: data.model, directory: data.location?.directory };
 }
 
 /** Switches a live opencode session to another model; its next turn uses it. */
 export async function switchOpencodeModel(agentSessionId: string, model: OpencodeModelRef): Promise<void> {
-  await execFilePromise(opencodeExecutable(), ['api', 'post', `/api/session/${agentSessionId}/model`, '--data', JSON.stringify({ model })], { timeout: 15_000 });
+  await opencodeCli(['api', 'post', `/api/session/${agentSessionId}/model`, '--data', JSON.stringify({ model })], { timeout: 15_000 });
 }
 
 /** Ids of the opencode sessions that are running a turn right now. */
 async function activeOpencodeSessions(): Promise<Set<string>> {
-  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', '/api/session/active'], { timeout: 10_000 });
+  const { stdout } = await opencodeCli(['api', 'get', '/api/session/active'], { timeout: 10_000 });
   return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
 }
 
@@ -267,11 +278,36 @@ export async function checkOpencodeTab(
 
 /** Deletes an opencode session, e.g. one a worker was started on that never got going. */
 export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
-  await execFilePromise(opencodeExecutable(), ['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
+  await opencodeCli(['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
 }
 
-async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
-  const { stdout } = await execFilePromise(opencodeExecutable(), ['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
+const TITLE_TTL_MS = 60_000;
+const titles = new Map<string, { title: string | undefined; at: number }>();
+
+export function clearTitleCache(): void {
+  titles.clear();
+}
+
+/**
+ * A session's title from `opencode api get`, kept for a minute: every wait
+ * checks each worker's tab against its title, and each lookup starts the
+ * opencode CLI (about 300 ms). A title changes at most once or twice, when
+ * opencode names the session. A failed lookup is not kept.
+ */
+export async function opencodeSessionTitle(
+  agentSessionId: string,
+  fetch: (id: string) => Promise<string | undefined> = fetchOpencodeSessionTitle,
+  now: () => number = Date.now,
+): Promise<string | undefined> {
+  const hit = titles.get(agentSessionId);
+  if (hit && now() - hit.at < TITLE_TTL_MS) return hit.title;
+  const title = await fetch(agentSessionId);
+  titles.set(agentSessionId, { title, at: now() });
+  return title;
+}
+
+async function fetchOpencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
+  const { stdout } = await opencodeCli(['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);
   const title = parsed?.data?.title ?? parsed?.title;
   return typeof title === 'string' && title.trim() ? title.trim() : undefined;
@@ -288,14 +324,14 @@ export async function paneRunsAgent(sessionId: string, run: RunAppleScript = def
   }
   const name = basename(tty);
   if (!name) return undefined;
-  const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'args='], { timeout: 5_000 });
+  const { stdout } = await psCli(['-t', name, '-o', 'args='], { timeout: 5_000 });
   return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));
 }
 
 async function ttyRunsOpencode(tty: string): Promise<boolean> {
   const name = basename(tty);
   if (!name) return false;
-  const { stdout } = await execFilePromise('/bin/ps', ['-t', name, '-o', 'comm='], { timeout: 5_000 });
+  const { stdout } = await psCli(['-t', name, '-o', 'comm='], { timeout: 5_000 });
   return stdout.split('\n').some(line => /^opencode/.test(basename(line.trim())));
 }
 
