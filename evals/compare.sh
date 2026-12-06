@@ -32,7 +32,7 @@ while [ $# -gt 0 ]; do
       while [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; do from+=("$1"); shift; done
       [ ${#from[@]} -gt 0 ] || die "--from needs at least one run folder" ;;
     --a2a) die "--a2a is set by compare.sh: it runs both modes" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) passthrough+=("$1"); shift ;;
   esac
 done
