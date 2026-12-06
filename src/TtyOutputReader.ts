@@ -1,6 +1,7 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { recordSpawn } from './Spawns.js';
 import { retryTransient, withSession } from './ItermScript.js';
 import { tailLines } from './SessionIO.js';
 import { cropOpencode, detectUi } from './PaneState.js';
@@ -24,7 +25,10 @@ export default class TtyOutputReader {
   static async retrieveBuffer(sessionId?: string): Promise<string> {
     const ascript = withSession(sessionId, 'return contents');
     
-    const { stdout: finalContent } = await retryTransient(() => execPromise(`osascript -e '${ascript}'`));
+    const { stdout: finalContent } = await retryTransient(() => {
+      recordSpawn('osascript');
+      return execPromise(`osascript -e '${ascript}'`);
+    });
     return finalContent.trim();
   }
 }

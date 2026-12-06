@@ -280,6 +280,8 @@ export function tailLines(text: string, n: number): string {
   return out.slice(-n).join('\n');
 }
 
+let sharedPanes: AgentPanes | undefined;
+
 /**
  * Talks to several iTerm sessions at once: send to many panes without
  * waiting, and wait on many panes concurrently.
@@ -287,12 +289,13 @@ export function tailLines(text: string, n: number): string {
 export default class SessionIO {
   private run: RunAppleScript;
   private now: () => number;
-  private panes: AgentPanes;
+  private panes: Pick<AgentPanes, 'exited'> & Partial<Pick<AgentPanes, 'exitedMany'>>;
 
-  constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: AgentPanes) {
+  constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: SessionIO['panes']) {
     this.run = runner || defaultRunner;
     this.now = now;
-    this.panes = panes ?? new AgentPanes(this.run);
+    // Every tool call makes a SessionIO; the default one shares its pane ttys, which never change.
+    this.panes = panes ?? (runner ? new AgentPanes(this.run) : (sharedPanes ??= new AgentPanes()));
   }
 
   /**
@@ -371,6 +374,7 @@ export default class SessionIO {
 
   /** Which of these registered agent panes show a shell because their agent quit. */
   private async exitedAgents(ids: string[]): Promise<Set<string>> {
+    if (this.panes.exitedMany) return this.panes.exitedMany(ids);
     const exited = await Promise.all(ids.map(async id => (await this.panes.exited(id)) ? id : undefined));
     return new Set(exited.filter((id): id is string => id !== undefined));
   }

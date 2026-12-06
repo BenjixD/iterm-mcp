@@ -20,6 +20,7 @@ import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
+import { SpawnCounts, countSpawns } from "./Spawns.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool } from "./TaskTools.js";
 import { dropMemberToken, ensureMemberToken } from "./a2a/members.js";
@@ -1242,12 +1243,13 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
     traceToolCall(request.params.name, request.params.arguments, started, result);
     return result;
   }
+  const spawns: SpawnCounts = {};
   try {
-    const result = await asCaller(request, () => handleToolCall(request));
-    traceToolCall(request.params.name, request.params.arguments, started, result);
+    const result = await countSpawns(() => asCaller(request, () => handleToolCall(request)), spawns);
+    traceToolCall(request.params.name, request.params.arguments, started, result, undefined, spawns);
     return result;
   } catch (error) {
-    traceToolCall(request.params.name, request.params.arguments, started, undefined, error);
+    traceToolCall(request.params.name, request.params.arguments, started, undefined, error, spawns);
     throw error;
   }
 };
