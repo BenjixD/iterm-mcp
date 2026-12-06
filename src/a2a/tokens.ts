@@ -119,7 +119,7 @@ export function issueRemoteToken(projects: ProjectStore, tokens: TokenStore, pro
   checkRemoteLabel(label);
   const project = projects.requireProject(projectId);
   const existing = project.sessions.find(s => s.label === label);
-  if (existing && existing.kind !== 'remote') throw new Error(`${label} is already a ${existing.kind} member of project ${projectId}; pick another label.`);
+  if (existing && existing.kind !== 'remote') throw new Error(`${label} is already taken by a ${existing.kind} member of project ${projectId}; pick another label.`);
   const member = projects.addSession(projectId, {
     sessionId: remoteSessionId(label),
     label,
@@ -149,7 +149,7 @@ export function isTokenTool(name: string): name is TokenToolName {
  * Issuing starts the daemon if needed and returns the token once, with where
  * to reach the team.
  */
-export async function runTokenTool(name: TokenToolName, args: Record<string, unknown>, tasks: TaskTools = new TaskTools()): Promise<Record<string, unknown>> {
+export async function runTokenTool(name: TokenToolName, args: Record<string, unknown>, tasks: TaskTools = new TaskTools(), ensure: typeof ensureDaemon = ensureDaemon): Promise<Record<string, unknown>> {
   const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : '';
   if (!projectId) throw new Error('projectId is required');
   const label = typeof args.label === 'string' ? args.label.trim() : '';
@@ -172,9 +172,10 @@ export async function runTokenTool(name: TokenToolName, args: Record<string, unk
     newMember: created,
   };
   try {
-    const { port } = await ensureDaemon({ home: tasks.projects.home });
-    result.agentUrlTemplate = memberHttpUrl(port, projectId, '<member>');
-    result.cardUrlTemplate = `${memberHttpUrl(port, projectId, '<member>')}.well-known/agent-card.json`;
+    const { port } = await ensure({ home: tasks.projects.home });
+    const template = memberHttpUrl(port, projectId, 'MEMBER').replace('MEMBER', '<member>');
+    result.agentUrlTemplate = template;
+    result.cardUrlTemplate = `${template}.well-known/agent-card.json`;
     result.members = ['orchestrator', ...tasks.projects.requireProject(projectId).sessions.filter(s => s.kind === 'agent').map(s => s.label)];
   } catch (error) {
     result.warning = `The token is issued, but the A2A daemon could not be started: ${(error as Error).message}`;

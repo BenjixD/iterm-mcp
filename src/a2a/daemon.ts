@@ -69,6 +69,9 @@ function writePrivate(file: string, text: string): void {
   chmodSync(file, 0o600);
 }
 
+/** Homes with a daemon started in this process (the pid checks below can't tell that apart from a stale file). */
+const startedHere = new Set<string>();
+
 /** daemon.lock holds the pid of the daemon that is starting or running; a dead pid's lock is taken over. */
 function claim(dir: string): void {
   const lock = join(dir, 'daemon.lock');
@@ -118,9 +121,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   const dir = join(home, 'a2a');
   mkdirSync(dir, { recursive: true });
 
+  if (startedHere.has(home)) throw new AlreadyRunningError(readDaemonInfo(home));
   const existing = readDaemonInfo(home);
   if (existing && existing.pid !== process.pid && pidAlive(existing.pid) && await pingDaemon(existing)) throw new AlreadyRunningError(existing);
   claim(dir);
+  startedHere.add(home);
 
   let gateway: RemoteGateway | undefined;
   let server: A2AServer | undefined;
@@ -172,6 +177,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         await server!.close();
         if (readDaemonInfo(home)?.pid === process.pid) rmSync(daemonInfoPath(home), { force: true });
         rmSync(join(dir, 'daemon.lock'), { force: true });
+        startedHere.delete(home);
         finish();
       })();
       return stopping;
@@ -197,6 +203,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     await gateway?.stop().catch(() => undefined);
     await server?.close().catch(() => undefined);
     rmSync(join(dir, 'daemon.lock'), { force: true });
+    startedHere.delete(home);
     throw error;
   }
 }
