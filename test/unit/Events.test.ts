@@ -170,6 +170,35 @@ describe('WorkerMonitor', () => {
     expect(calls).toEqual([[['W1', 'W2'], MONITOR_TAIL_LINES]]);
   });
 
+  test('one poll reads the agent panes of every project with one call, and needs no list of live panes', async () => {
+    store.create({ name: 'Other' });
+    store.addSession('other', { sessionId: 'W3', label: 'db', kind: 'agent' });
+    screens.W3 = approvalScreen;
+    const calls = [];
+    const m = new WorkerMonitor({ store, log, readScreens: async (ids, tail) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
+    await m.poll(); await m.poll();
+    expect(calls).toEqual([[['W1', 'W2', 'W3'], MONITOR_TAIL_LINES], [['W1', 'W2', 'W3'], MONITOR_TAIL_LINES]]);
+    expect(names('other')).toEqual(['worker.attention:approval']);
+  });
+
+  test('a pane that is gone (reads as an error) is skipped, as if it were not live', async () => {
+    screens.W1 = undefined;
+    screens.W2 = approvalScreen;
+    const m = new WorkerMonitor({ store, log, readScreens: fakeReads }, {});
+    await m.poll(); await m.poll();
+    expect(log.entries('team').map(e => e.data.label)).toEqual(['web']);
+  });
+
+  test('agentsExited is asked once per poll, for the panes that could be read', async () => {
+    screens.W1 = '$ ls\nfile\n$ ';
+    screens.W2 = undefined;
+    const asked = [];
+    const m = new WorkerMonitor({ store, log, readScreens: fakeReads, agentsExited: async ids => { asked.push(ids); return new Set(['W1']); } }, {});
+    await m.poll(); await m.poll();
+    expect(asked).toEqual([['W1'], ['W1']]);
+    expect(names()).toEqual(['worker.attention:exited']);
+  });
+
   test('a pane that fails to read doesn\'t affect the others, and events keep session order', async () => {
     const m = monitor();
     screens.W1 = undefined; // reads as an error

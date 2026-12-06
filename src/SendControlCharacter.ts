@@ -1,6 +1,7 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { recordSpawn } from './Spawns.js';
 import { retryTransient, withSession } from './ItermScript.js';
 
 const execPromise = promisify(exec);
@@ -8,6 +9,7 @@ const execPromise = promisify(exec);
 class SendControlCharacter {
   // This method is added for testing purposes
   protected async executeCommand(command: string): Promise<void> {
+    recordSpawn('osascript');
     await execPromise(command);
   }
 

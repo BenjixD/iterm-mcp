@@ -1,5 +1,6 @@
 import { exec } from 'node:child_process';
 import { promisify } from 'node:util';
+import { recordSpawn } from './Spawns.js';
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
 import { retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
@@ -35,7 +36,10 @@ class CommandExecutor {
   private tracker: ProcessTracker;
 
   constructor(execPromiseOverride?: typeof execPromise, tracker?: ProcessTracker) {
-    this._execPromise = execPromiseOverride || execPromise;
+    this._execPromise = execPromiseOverride || ((command: string) => {
+      recordSpawn('osascript');
+      return execPromise(command);
+    }) as typeof execPromise;
     this.tracker = tracker ?? new ProcessTracker();
   }
 

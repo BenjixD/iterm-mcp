@@ -43,6 +43,44 @@ describe('ProcessTracker', () => {
     expect(await t.getForegroundCpuPercent('/dev/ttys999')).toBeNull();
   });
 
+  describe('shellsInForeground', () => {
+    const ps = [
+      '  100   100   100 ttys001 -zsh',
+      '  200   200   300 ttys002 -zsh',
+      '  300   300   300 ttys002 /Users/me/.local/bin/claude',
+    ].join('\n') + '\n';
+
+    test('asks about every tty with one ps call and reads each tty on its own', async () => {
+      const { run, tracker: t } = tracker(ps);
+      const result = await t.shellsInForeground(['/dev/ttys001', '/dev/ttys002', '/dev/ttys003']);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(run).toHaveBeenCalledWith('ps', ['-t', 'ttys001,ttys002,ttys003', '-o', 'pid=,pgid=,tpgid=,tty=,comm=']);
+      expect(Object.fromEntries(result)).toEqual({ '/dev/ttys001': true, '/dev/ttys002': false, '/dev/ttys003': false });
+    });
+
+    test('one tty is asked the usual way', async () => {
+      const { run, tracker: t } = tracker('  100   100   100 -zsh\n');
+      expect([...(await t.shellsInForeground(['/dev/ttys001']))]).toEqual([['/dev/ttys001', true]]);
+      expect(run).toHaveBeenCalledWith('ps', ['-t', 'ttys001', '-o', 'pid=,pgid=,tpgid=,comm=']);
+    });
+
+    test('when ps fails for the lot (a dead tty), each tty is asked on its own', async () => {
+      const run = jest.fn(async (_file: string, args: string[]) => {
+        if (args[1].includes(',') || args[1] === 'ttys999') throw new Error('no such tty');
+        return { stdout: '  100   100   100 -zsh\n' };
+      });
+      const result = await new ProcessTracker(run).shellsInForeground(['/dev/ttys001', '/dev/ttys999']);
+      expect(Object.fromEntries(result)).toEqual({ '/dev/ttys001': true, '/dev/ttys999': false });
+      expect(run).toHaveBeenCalledTimes(3);
+    });
+
+    test('nothing to ask, nothing run', async () => {
+      const { run, tracker: t } = tracker('');
+      expect((await t.shellsInForeground([])).size).toBe(0);
+      expect(run).not.toHaveBeenCalled();
+    });
+  });
+
   describe('isShellInForeground', () => {
     test('a shell alone in the foreground group (login shells have a leading dash)', async () => {
       const { run, tracker: t } = tracker('  100   100   100 -zsh\n');

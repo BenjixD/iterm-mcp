@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { describe, expect, test, jest } from '@jest/globals';
-import { parsePaneReads, readContentsScript, readPanes, readPanesScript } from '../../src/ItermScript.js';
+import { parsePaneReads, readContentsScript, readPaneTtys, readPanes, readPanesScript } from '../../src/ItermScript.js';
 
 const FS = '\u001f';
 const RS = '\u001e';
@@ -50,6 +50,17 @@ describe('parsePaneReads', () => {
     const reads = parsePaneReads(out, ['A', 'GONE']);
     expect(reads.get('A')).toEqual({ contents: 'text' });
     expect(reads.get('GONE')).toEqual({ error: 'iTerm session not found: GONE [lookup errors: window 3: Invalid index (-1719);]' });
+  });
+});
+
+describe('readPaneTtys', () => {
+  test('one script that reads each pane tty instead of its screen', async () => {
+    const run = jest.fn(async () => `A${FS}ok${FS}/dev/ttys001${RS}${FS}lookup${FS}${RS}\n`);
+    const reads = await readPaneTtys(run, ['A', 'A']);
+    expect(reads.get('A')).toEqual({ contents: '/dev/ttys001' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(run.mock.calls[0][0]).toContain('to set paneText to tty');
+    expect(readPanesScript(['A'])).toContain('to set paneText to contents');
   });
 });
 

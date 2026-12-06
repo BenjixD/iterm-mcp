@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ProjectStore, { defaultHome } from '../ProjectStore.js';
@@ -123,9 +123,6 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
     store: projects,
     log: events,
     tasks,
-    livePanes: fake
-      ? async () => new Set(readdirSync(fake))
-      : async () => new Set((await new SessionManager().listSessions()).map(s => s.sessionId)),
     readScreens: fake
       ? async ids => new Map(ids.map((id): [string, PaneRead] => {
         try {
@@ -135,7 +132,7 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
         }
       }))
       : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
-    ...(fake ? {} : { agentExited: (id: string) => agentPanes.exited(id) }),
+    ...(fake ? {} : { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) }),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
   });
 }

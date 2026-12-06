@@ -367,6 +367,16 @@ describe('SessionIO.wait on a registered agent pane that has exited', () => {
     expect(r.reason).toMatch(/relaunch_agent/);
   });
 
+  test('checks all the agent panes with one exitedMany call per round when the registry has one', async () => {
+    const exitedMany = jest.fn(async (ids: string[]) => new Set(ids.filter(id => id === 'DEAD')));
+    const exited = jest.fn(async () => false);
+    const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited, exitedMany });
+    const results = await io.wait({ sessionIds: ['LIVE', 'DEAD'], agentPanes: ['LIVE', 'DEAD'], returnWhen: 'any', pollMs: 10, timeoutMs: 5_000 });
+    expect(results[1]).toMatchObject({ settled: true, state: 'exited' });
+    expect(exitedMany).toHaveBeenCalledWith(['LIVE', 'DEAD']);
+    expect(exited).not.toHaveBeenCalled();
+  });
+
   test('ends an "any" wait', async () => {
     const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited: async (id: string) => id === 'DEAD' });
     const results = await io.wait({ sessionIds: ['LIVE', 'DEAD'], agentPanes: ['LIVE', 'DEAD'], returnWhen: 'any', pollMs: 10, timeoutMs: 5_000 });
