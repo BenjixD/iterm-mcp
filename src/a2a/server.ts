@@ -58,7 +58,7 @@ export interface A2AServer {
 }
 
 const MAX_BODY = 1024 * 1024;
-export const DEFAULT_HOLD_MS = 10 * 60 * 1000;
+const DEFAULT_HOLD_MS = 10 * 60 * 1000;
 const HOST = '127.0.0.1';
 
 const PUSH_METHODS = ['CreateTaskPushNotificationConfig', 'GetTaskPushNotificationConfig', 'ListTaskPushNotificationConfigs', 'DeleteTaskPushNotificationConfig'];

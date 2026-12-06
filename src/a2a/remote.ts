@@ -24,7 +24,7 @@ import type { Keychain } from './keychain.js';
  */
 
 /** Failures in a row after which a followed task is flagged stalled. */
-export const FAILURE_LIMIT = 3;
+const FAILURE_LIMIT = 3;
 const CLIENT_TTL_MS = 10 * 60 * 1000;
 
 export interface RemoteGatewayExtras {

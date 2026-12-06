@@ -110,7 +110,7 @@ export const EXECUTOR_METHODS = ['agent/getTask', 'agent/listTasks', 'agent/upda
 export type ExecutorMethod = (typeof EXECUTOR_METHODS)[number];
 
 /** Short state names, as the task_* tools use them. */
-export type ExecutorState = 'submitted' | 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'canceled' | 'rejected';
+type ExecutorState = 'submitted' | 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'canceled' | 'rejected';
 
 export interface ExecutorGetTaskParams { id: string; historyLength?: number }
 
