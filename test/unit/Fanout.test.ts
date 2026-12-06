@@ -8,6 +8,7 @@ function deps(over: Partial<FanoutDeps> = {}) {
   const d: FanoutDeps = {
     openPanes: jest.fn(async (n: number) => { calls.push('open'); return { sessionIds: Array.from({ length: n }, (_, i) => `new${i}`), description: `Opened ${n}` }; }),
     launchMany: jest.fn(async (list: any[]) => { calls.push('launch'); return list.map(o => okLaunch(o.sessionId, o.label ?? 'x')); }),
+    closePanes: jest.fn(async () => { calls.push('close'); }),
     briefDelivery: jest.fn(() => undefined),
     wait: jest.fn(async (ids: string[]) => { calls.push('wait'); return ids.map(sessionId => ({ sessionId, settled: true, waitedMs: 1, state: 'idle' as const })); }),
     sendTasks: jest.fn(async (_p: string, m: any[]) => { calls.push('send'); return m.map((x, i) => ({ taskId: `T-${i + 1}`, to: x.to, nudged: true })); }),
@@ -82,6 +83,21 @@ describe('launchFanout', () => {
     expect(d.wait).not.toHaveBeenCalled();
     expect(d.sendTasks).not.toHaveBeenCalled();
     expect(r.entries.map(e => (e.task as any).sent)).toEqual([false, false, false]);
+  });
+
+  test('a pane opened for an entry whose launch failed is closed again; a given pane is left alone', async () => {
+    const { d } = deps({
+      launchMany: jest.fn(async () => [
+        { ok: false as const, sessionId: 'new0', error: 'label clash' },
+        { ok: false as const, sessionId: 's9', error: 'label clash' },
+        { ok: false as const, sessionId: 'new1', error: 'model', state: 'model-unavailable', launched: true as const },
+      ]),
+    });
+    const r = await launchFanout([
+      { workingDirectory: '/r' }, { sessionId: 's9', workingDirectory: '/r' }, { workingDirectory: '/r' },
+    ], {}, d);
+    expect(d.closePanes).toHaveBeenCalledWith(['new0']);
+    expect(r.entries.map(e => e.paneClosed)).toEqual([true, undefined, undefined]);
   });
 
   test('the task waits for a Claude brief to be typed, and is held back if it is not', async () => {

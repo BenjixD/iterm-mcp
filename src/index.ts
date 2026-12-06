@@ -412,6 +412,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
           return { sessionIds: r.workers.map(w => w.sessionId), description: `Opened ${r.workers.length} worker pane(s)${r.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
         },
         launchMany: list => launcher.launchMany(list),
+        closePanes: async ids => { await new SessionManager().closeSessions(ids); },
         briefDelivery: id => launcher.briefDelivery(id),
         wait: async ids => {
           const results = await new SessionIO().wait({
@@ -430,7 +431,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         const base = r.ok
           ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
           : r;
-        return { ...base, ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
+        return { ...base, ...(e.paneClosed ? { paneClosed: true } : {}), ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
       });
       const stuck = results.filter(r => !r.ok && r.launched).length;
       const stuckNote = stuck

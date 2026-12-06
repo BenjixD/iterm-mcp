@@ -26,6 +26,7 @@ export interface FanoutDeps {
   launchMany(list: LaunchAgentOptions[]): Promise<LaunchOutcome[]>;
   /** Resolves true once the brief typed into a Claude agent once ready has gone in; undefined when no brief is pending. */
   briefDelivery(sessionId: string): Promise<boolean> | undefined;
+  closePanes(sessionIds: string[]): Promise<void>;
   wait(sessionIds: string[]): Promise<WaitResult[]>;
   sendTasks(projectId: string, messages: Array<{ to: string; message: string }>): Promise<TaskSendOutcome[]>;
 }
@@ -33,6 +34,8 @@ export interface FanoutDeps {
 export interface FanoutEntryResult {
   /** The launch outcome, as launch_agents reports it. */
   launch: LaunchOutcome;
+  /** The pane opened for this entry was closed again because the launch failed. */
+  paneClosed?: true;
   /** What the pane looked like when the check ended (only when a task was asked for). */
   health?: Pick<WaitResult, "state" | "reason" | "needsApproval" | "approvalPrompt">;
   /** Set when the entry had a task: sent, or why not. */
@@ -68,6 +71,13 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
   const launchList = withPanes.map(({ task: _task, ...rest }) => rest as LaunchAgentOptions);
   const launches = await deps.launchMany(launchList);
   const out: FanoutEntryResult[] = launches.map(launch => ({ launch }));
+
+  // A pane opened for an agent that never started is an empty shell: don't leave it behind.
+  const orphans = missing.filter(i => !launches[i].ok && !(launches[i] as { launched?: true }).launched);
+  if (orphans.length) {
+    await deps.closePanes(orphans.map(i => withPanes[i].sessionId!)).catch(() => {});
+    for (const i of orphans) out[i].paneClosed = true;
+  }
 
   const wanted = withPanes.flatMap((e, i) => (e.task?.trim() ? [i] : []));
   if (wanted.length === 0) return { ...(opened ? { opened } : {}), entries: out };
