@@ -112,8 +112,7 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
 
 ### The team in A2A form
 
-The team is described with A2A objects, always (not only with
-`ITERM_MCP_A2A=1`), and `TEAM.md` is rendered from them. Under
+The team is described with A2A objects, and `TEAM.md` is rendered from them. Under
 `$ITERM_MCP_HOME/projects/<id>/`:
 
 - `agents/<label>/agent-card.json`: an A2A `AgentCard` (`src/A2ATypes.ts`) for
@@ -229,8 +228,8 @@ orchestrator then uses `task_send` for each piece of work.
 - Every create and update appends a `task.updated` event to the project's
   EventLog (`TaskEventData`). `Events.ts` advertises it as an MCP event type
   (filterable by `projectId` and `labels`, matching `from` or `to`), so opencode
-  orchestrators wake on it through automations, as they do on `worker.done`.
-- `WorkerMonitor` (only the process holding `MonitorLock`), when A2A is on: an
+  orchestrators wake on it through automations.
+- `WorkerMonitor` (runs in the daemon): an
   agent pane that is confirmed idle (two polls, no approval prompt) for 60 s
   while it has a task in `submitted` or `working` that was not updated since
   the pane went idle gets one nudge (`stallNudged: true`). If it is still idle
@@ -257,32 +256,12 @@ orchestrator then uses `task_send` for each piece of work.
   The fan-out skill offers a shell pane running `tail -f` on it
   (`add_session_to_project` with `kind: "shell"`).
 
-## Team file rules (superseded: a2a-local.md, one set of rules)
+## Team file rules
 
-The team file now has only the task rules below, without the `STATUS:` line,
-the `REQUEST:` protocol or the flag-off variants. `send_to_sessions` is only
-for shell panes and free-form chat. The text that follows is the first version.
-
-Replaces "Making requests to the orchestrator" in `TEAM.md` with a "Tasks"
-section (`renderTeamFile` in `src/ProjectStore.ts`). "Who is talking to you"
-also says that a message carrying a task id (`T-n`) is a task and one without
-is chat, and that peers at a shared interface get a `task_send` instead of a
-typed message. The rules:
-
-- Work arrives as `[from X] T-n: …`. Call `task_get`, then
-  `task_update(state: "working")` and do it.
-- Need a decision: `task_update(state: "input-required", message: <question>)`
-  and end your turn; the answer arrives as `[from X] T-n reply: …`.
-- Finished: `task_update(state: "completed", message: <one sentence>,
-  artifacts: [branch, test summary, file paths])`. Can't do it:
-  `state: "failed"` with the reason.
-- Need something from the orchestrator (blocked, or a change that could
-  affect the whole project: ask first) or, at a shared interface, a peer:
-  `task_send` to them; don't wait idle for it unless it blocks you. Without
-  an orchestrator session, anything but a peer request goes in the `STATUS:`
-  line.
-- A message without `T-n` is chat or the user; answer it in your pane.
-- Still end each turn with the `STATUS:` line (fallback during rollout).
+One set of rules, written by `renderTeamFile` in `src/ProjectStore.ts` into
+each project's `TEAM.md` (see [a2a-local.md](a2a-local.md)). There is no
+`STATUS:` or `REQUEST:` protocol and no flag-off variant. `send_to_sessions` is
+only for shell panes and free-form chat.
 
 ## Security
 
@@ -294,18 +273,10 @@ typed message. The rules:
 
 ## Rollout
 
-(Done: A2A is now the only mode, see a2a-local.md.)
-
-1. **v1 (this work):** TaskStore, `task_*` tools, `task.updated` events,
-   stalled-task monitor, team-file rules, skills and README, all behind
-   `ITERM_MCP_A2A=1`.
-2. **Eval:** guess-game with and without A2A: orchestrator tokens, seconds per
-   round, missed or stalled turns, and whether someone can follow the team from
-   the panes and the log without expanding tool results.
-3. **Default on** if it wins; screen watching stays as the health check.
-4. **Phase 2:** the A2A binding and remote members ("Conformance and remote
-   agents"). **Later:** MCP push into the session instead of the nudge where a
-   CLI supports it.
+Done: tasks are the only mode (a2a-local.md), the A2A binding and remote
+members shipped as phase 2 (a2a-phase2.md), and screen watching stays only as
+a health check. Later: MCP push into the session instead of the nudge where a
+CLI supports it.
 
 ## What changed from the first sketch
 

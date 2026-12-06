@@ -63,6 +63,14 @@ jest.mock('node:util', () => ({
 mockExecPromise.mockResolvedValue({ stdout: 'example output', stderr: '' });
 ```
 
+### Keep tests fast
+
+Don't wait on real time. Use `jest.useFakeTimers()` with
+`await jest.advanceTimersByTimeAsync(ms)` for sleeps and polling, shrink the
+timing options the code takes (`pollMs`, `timeoutMs`, `quitWaitMs`, ...), or
+skew `Date.now` with `jest.spyOn`. Set `ITERM_MCP_AGENT_COMMAND` in tests that
+launch agents, or the launcher runs a real `ps` to find the orchestrator's CLI.
+
 ## Test Coverage
 
 We aim for good test coverage of all core functionality. Run `yarn test:coverage` to see the current coverage report.
