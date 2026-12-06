@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -7,11 +6,13 @@ import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '..
 import { TokenStore, hashToken, issueRemoteToken } from '../../../src/a2a/tokens.js';
 import AgentLauncher from '../../../src/AgentLauncher.js';
 import ProjectStore from '../../../src/ProjectStore.js';
+import type { RunAppleScript } from '../../../src/ItermScript.js';
 
 // The launcher otherwise runs ps to find which agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 
-let home, tokens;
+let home: string;
+let tokens: TokenStore;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-members-'));
   tokens = new TokenStore(home);
@@ -20,7 +21,7 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 const tokensFile = () => join(home, 'projects', 'team', 'a2a', 'tokens.json');
 
-const setExpiry = (label, expiresAt) => {
+const setExpiry = (label: string, expiresAt: string | undefined) => {
   const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
   for (const t of data.tokens) if (t.label === label) t.expiresAt = expiresAt;
   writeFileSync(tokensFile(), JSON.stringify(data));
@@ -124,14 +125,14 @@ describe('member tokens', () => {
 
 describe('tokens follow the launcher', () => {
   const fast = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
-  const launcherFor = (store) => new AgentLauncher(store, jest.fn().mockResolvedValue(''), fast, { agentRunning: async () => false });
+  const launcherFor = (store: ProjectStore) => new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), fast, { agentRunning: async () => false });
 
   test('launch registers the worker and mints its token; no project, no token', async () => {
     const store = new ProjectStore(home);
     const project = store.create({ name: 'Team' });
     const launcher = launcherFor(store);
     await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
-    const token = memberToken('team', 'api', home);
+    const token = memberToken('team', 'api', home)!;
     expect(tokens.resolve('team', token)).toBe('api');
     await launcher.launch({ sessionId: 'W-2', workingDirectory: home, label: 'loose' });
     expect(existsSync(membersFile('team', home))).toBe(true);
@@ -143,9 +144,9 @@ describe('tokens follow the launcher', () => {
     const project = store.create({ name: 'Team' });
     const launcher = launcherFor(store);
     await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
-    const first = memberToken('team', 'api', home);
+    const first = memberToken('team', 'api', home)!;
     await launcher.relaunch({ sessionId: 'W-1' });
-    const second = memberToken('team', 'api', home);
+    const second = memberToken('team', 'api', home)!;
     expect(second).not.toBe(first);
     expect(tokens.resolve('team', first)).toBeUndefined();
     expect(tokens.resolve('team', second)).toBe('api');
@@ -161,6 +162,6 @@ describe('tokens follow the launcher', () => {
     await launcher.relaunch({ sessionId: 'W-1', label: 'backend' });
     expect(memberToken('team', 'api', home)).toBeUndefined();
     expect(tokens.has('team', 'api')).toBe(false);
-    expect(tokens.resolve('team', memberToken('team', 'backend', home))).toBe('backend');
+    expect(tokens.resolve('team', memberToken('team', 'backend', home)!)).toBe('backend');
   });
 });

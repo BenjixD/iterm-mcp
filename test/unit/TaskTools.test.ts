@@ -1,13 +1,14 @@
-// @ts-nocheck
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
-import { createServer } from 'node:http';
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import TaskTools, { MAX_WAIT_SECONDS, TASK_TOOL_NAMES, UPDATE_STATES, isTaskTool } from '../../src/TaskTools.js';
 import { memberToken } from '../../src/a2a/members.js';
 import { TokenStore } from '../../src/a2a/tokens.js';
+import type { TaskToolName } from '../../src/TaskTools.js';
 import { memberExecutorUrl, memberHttpUrl } from '../../src/a2a/contracts.js';
 
 /**
@@ -22,14 +23,30 @@ const API = 'API-PANE';
 const WEB = 'WEB-PANE';
 const SHELL = 'SHELL-PANE';
 
-let home, projects, tools, pane, server, port, requests, answer, ensureCalls, tokens;
+/** What the fake daemon saw, and what it answers; JSON shapes are what each test checks. */
+type Json = Record<string, any>;
+interface Seen { path: string; auth?: string; version?: string | string[]; id: unknown; method: string; params: Json }
+type Answer = { result?: unknown; error?: { code: number; message: string }; status?: number; body?: unknown };
+/** A tool result: JSON of whatever shape the tool returns. */
+type Result = any;
 
-const as = (p) => { pane = p; };
-const call = (name, args = {}) => tools.call(name, args);
-const errorOf = async (promise) => { try { await promise; } catch (e) { return e.message; } throw new Error('expected an error'); };
-const rpcResult = (result) => ({ result });
-const rpcError = (code, message) => ({ error: { code, message } });
-const taskOf = (id, state = 'TASK_STATE_SUBMITTED') => ({ id, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00Z' } });
+let home: string;
+let projects: ProjectStore;
+let tools: TaskTools;
+let pane: string | undefined;
+let server: Server;
+let port: number;
+let requests: Seen[];
+let answer: (entry: Seen) => Answer | Promise<Answer>;
+let ensureCalls: number;
+let tokens: TokenStore;
+
+const as = (p: string | undefined) => { pane = p; };
+const call = (name: string, args: Record<string, unknown> = {}) => tools.call(name as TaskToolName, args) as Promise<Result>;
+const errorOf = async (promise: Promise<unknown>) => { try { await promise; } catch (e) { return (e as Error).message; } throw new Error('expected an error'); };
+const rpcResult = (result: unknown) => ({ result });
+const rpcError = (code: number, message: string) => ({ error: { code, message } });
+const taskOf = (id: string, state = 'TASK_STATE_SUBMITTED') => ({ id, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00Z' } });
 const lastRequest = () => requests[requests.length - 1];
 
 function startFake() {
@@ -38,7 +55,7 @@ function startFake() {
     req.on('data', chunk => { body += chunk; });
     req.on('end', async () => {
       const rpc = body ? JSON.parse(body) : {};
-      const entry = { path: req.url, auth: req.headers.authorization, version: req.headers['a2a-version'], id: rpc.id, method: rpc.method, params: rpc.params };
+      const entry: Seen = { path: req.url!, auth: req.headers.authorization, version: req.headers['a2a-version'], id: rpc.id, method: rpc.method, params: rpc.params };
       requests.push(entry);
       const out = await answer(entry);
       if (out.status) {
@@ -49,7 +66,7 @@ function startFake() {
       res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, ...out }));
     });
   });
-  return new Promise(resolve => server.listen(0, '127.0.0.1', () => { port = server.address().port; resolve(); }));
+  return new Promise<void>(resolve => server.listen(0, '127.0.0.1', () => { port = (server.address() as AddressInfo).port; resolve(); }));
 }
 
 beforeEach(async () => {
@@ -91,20 +108,20 @@ describe('caller identity: pane, member label, token', () => {
     as(API);
     await call('task_get', { taskId: 'T-1', from: 'orchestrator', label: 'web' });
     expect(lastRequest().path).toBe(new URL(memberExecutorUrl(port, 'team', 'api')).pathname);
-    const token = memberToken('team', 'api', home);
+    const token = memberToken('team', 'api', home)!;
     expect(lastRequest().auth).toBe(`Bearer ${token}`);
     expect(tokens.resolve('team', token)).toBe('api');
 
     as(WEB);
     await call('task_get', { taskId: 'T-1' });
     expect(lastRequest().path).toBe(new URL(memberExecutorUrl(port, 'team', 'web')).pathname);
-    expect(tokens.resolve('team', lastRequest().auth.slice('Bearer '.length))).toBe('web');
+    expect(tokens.resolve('team', lastRequest().auth!.slice('Bearer '.length))).toBe('web');
   });
 
   test('the orchestrator pane calls as "orchestrator"', async () => {
     await call('task_list');
     expect(lastRequest().path).toBe(new URL(memberExecutorUrl(port, 'team', 'orchestrator')).pathname);
-    expect(tokens.resolve('team', lastRequest().auth.slice('Bearer '.length))).toBe('orchestrator');
+    expect(tokens.resolve('team', lastRequest().auth!.slice('Bearer '.length))).toBe('orchestrator');
   });
 
   test('a project that has no member tokens yet gets them on first use, and keeps them after', async () => {
@@ -115,7 +132,7 @@ describe('caller identity: pane, member label, token', () => {
     expect(first).toBeDefined();
     await call('task_list');
     expect(memberToken('team', 'api', home)).toBe(first);
-    expect(requests.map(r => r.auth)).toEqual([`Bearer ${first}`, `Bearer ${first}`]);
+    expect(requests.map((r: Json) => r.auth)).toEqual([`Bearer ${first}`, `Bearer ${first}`]);
   });
 
   test('a pane that is in no project cannot use the tools, and nothing is sent', async () => {
@@ -132,7 +149,7 @@ describe('caller identity: pane, member label, token', () => {
     answer = () => rpcResult({ task: taskOf('T-1') });
     const [r] = await call('task_send', { to: 'api', message: 'x' });
     expect(r.taskId).toBe('T-1');
-    expect(tokens.resolve('team', lastRequest().auth.slice('Bearer '.length))).toBe('orchestrator');
+    expect(tokens.resolve('team', lastRequest().auth!.slice('Bearer '.length))).toBe('orchestrator');
     expect(tools.caller()).toMatchObject({ label: 'orchestrator', project: { id: 'team' } });
     expect(tools.caller('team').label).toBe('orchestrator');
   });
@@ -222,16 +239,16 @@ describe('task_send', () => {
       { taskId: 'T-1', to: 'api', nudged: false, error: 'Could not nudge api: gone' },
       { taskId: 'T-2', to: 'web', nudged: true, warning: 'may be sitting unsent' },
     ]);
-    expect(requests.map(r => r.params.message.contextId)).toEqual(['ctx-9', 'ctx-9']);
+    expect(requests.map((r: Json) => r.params.message.contextId)).toEqual(['ctx-9', 'ctx-9']);
   });
 
   test('a list of recipients is one request each, without duplicates, in order', async () => {
     let n = 0;
     answer = () => rpcResult({ task: taskOf(`T-${++n}`) });
     const result = await call('task_send', { to: ['api', 'web', 'api', 'orchestrator'], message: 'x' });
-    expect(result.map(r => r.to)).toEqual(['api', 'web', 'orchestrator']);
-    expect(requests.map(r => r.path.split('/')[4]).sort()).toEqual(['api', 'orchestrator', 'web']);
-    expect(result.every(r => r.nudged === false && r.taskId)).toBe(true);
+    expect(result.map((r: Json) => r.to)).toEqual(['api', 'web', 'orchestrator']);
+    expect(requests.map((r: Json) => r.path.split('/')[4]).sort()).toEqual(['api', 'orchestrator', 'web']);
+    expect(result.every((r: Json) => r.nudged === false && r.taskId)).toBe(true);
   });
 
   test('a recipient the daemon refuses gets an error and no taskId; the others still go out', async () => {
@@ -267,17 +284,17 @@ describe('task_send, batch form', () => {
       { taskId: expect.any(String), to: 'api', nudged: true },
       { taskId: expect.any(String), to: 'web', nudged: true },
     ]);
-    const byTarget = Object.fromEntries(requests.map(r => [r.path.split('/')[4], r.params.message.parts[0].text]));
+    const byTarget = Object.fromEntries(requests.map((r: Json) => [r.path.split('/')[4], r.params.message.parts[0].text]));
     expect(byTarget).toEqual({ api: 'do A', web: 'do B' });
-    expect(requests.every(r => r.method === 'SendMessage' && r.params.configuration.returnImmediately === true)).toBe(true);
+    expect(requests.every((r: Json) => r.method === 'SendMessage' && r.params.configuration.returnImmediately === true)).toBe(true);
   });
 
   test('an entry may name several recipients, or the same recipient may get two different messages', async () => {
     let n = 0;
     answer = () => rpcResult({ task: taskOf(`T-${++n}`) });
     const result = await call('task_send', { messages: [{ to: ['api', 'web'], message: 'both' }, { to: 'api', message: 'only api' }] });
-    expect(result.map(r => r.to)).toEqual(['api', 'web', 'api']);
-    expect(requests.map(r => r.params.message.parts[0].text).sort()).toEqual(['both', 'both', 'only api']);
+    expect(result.map((r: Json) => r.to)).toEqual(['api', 'web', 'api']);
+    expect(requests.map((r: Json) => r.params.message.parts[0].text).sort()).toEqual(['both', 'both', 'only api']);
   });
 
   test('an identical entry twice is sent once', async () => {
@@ -299,7 +316,7 @@ describe('task_send, batch form', () => {
     let n = 0;
     answer = () => rpcResult({ task: taskOf(`T-${++n}`) });
     const result = await call('task_send', { to: 'web', message: 'plain', messages: [{ to: '["api"]', message: 'batch' }] });
-    expect(result.map(r => r.to)).toEqual(['api', 'web']);
+    expect(result.map((r: Json) => r.to)).toEqual(['api', 'web']);
   });
 
   test('checks the entries before sending anything', async () => {
@@ -320,19 +337,19 @@ describe('task_send, JSON-encoded to', () => {
 
   test('a JSON string "p1" is decoded to the label', async () => {
     const result = await call('task_send', { to: '"api"', message: 'x' });
-    expect(result.map(r => r.to)).toEqual(['api']);
+    expect(result.map((r: Json) => r.to)).toEqual(['api']);
     expect(lastRequest().path).toBe(new URL(memberHttpUrl(port, 'team', 'api')).pathname);
   });
 
   test('a JSON array ["p1","p2"] is decoded to the labels', async () => {
     const result = await call('task_send', { to: '["api","web"]', message: 'x' });
-    expect(result.map(r => r.to)).toEqual(['api', 'web']);
+    expect(result.map((r: Json) => r.to)).toEqual(['api', 'web']);
   });
 
   test('a plain label, a real list and an unparsable string still work as before', async () => {
-    expect((await call('task_send', { to: 'api', message: 'x' })).map(r => r.to)).toEqual(['api']);
-    expect((await call('task_send', { to: ['api', 'web'], message: 'x' })).map(r => r.to)).toEqual(['api', 'web']);
-    expect((await call('task_send', { to: '["api"', message: 'x' })).map(r => r.to)).toEqual(['["api"']);
+    expect((await call('task_send', { to: 'api', message: 'x' })).map((r: Json) => r.to)).toEqual(['api']);
+    expect((await call('task_send', { to: ['api', 'web'], message: 'x' })).map((r: Json) => r.to)).toEqual(['api', 'web']);
+    expect((await call('task_send', { to: '["api"', message: 'x' })).map((r: Json) => r.to)).toEqual(['["api"']);
   });
 });
 
@@ -343,7 +360,7 @@ describe('task_reply', () => {
       : rpcResult({ task: taskOf('T-3', 'TASK_STATE_WORKING'), nudge: { nudged: true, warning: 'w' } });
     const result = await call('task_reply', { taskId: 'T-3', message: 'Use Postgres' });
     expect(result).toEqual({ taskId: 'T-3', state: 'working', nudged: true, warning: 'w' });
-    expect(requests.map(r => [r.method, r.path])).toEqual([
+    expect(requests.map((r: Json) => [r.method, r.path])).toEqual([
       ['agent/getTask', new URL(memberExecutorUrl(port, 'team', 'orchestrator')).pathname],
       ['SendMessage', new URL(memberHttpUrl(port, 'team', 'api')).pathname],
     ]);
@@ -375,7 +392,7 @@ describe('task_cancel', () => {
       : rpcResult({ ...taskOf('T-4', 'TASK_STATE_CANCELED'), nudge: { nudged: true } });
     const result = await call('task_cancel', { taskId: 'T-4', reason: 'no longer needed' });
     expect(result).toEqual({ taskId: 'T-4', state: 'canceled', nudged: true });
-    expect(requests.map(r => r.method)).toEqual(['agent/getTask', 'CancelTask']);
+    expect(requests.map((r: Json) => r.method)).toEqual(['agent/getTask', 'CancelTask']);
     expect(requests[1].path).toBe(new URL(memberHttpUrl(port, 'team', 'web')).pathname);
     expect(requests[1].params).toEqual({ id: 'T-4', metadata: { reason: 'no longer needed' } });
   });
