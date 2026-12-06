@@ -1,0 +1,225 @@
+#!/usr/bin/env node
+
+import { randomBytes } from 'node:crypto';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
+import ProjectStore, { defaultHome } from '../ProjectStore.js';
+import TaskStore from '../TaskStore.js';
+import EventLog from '../EventLog.js';
+import TaskTools from '../TaskTools.js';
+import SessionManager from '../SessionManager.js';
+import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
+import { createRemoteGateway } from './remote.js';
+import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
+import { createA2AServer } from './server.js';
+import type { A2AServer } from './server.js';
+import type { OutgoingMessage, SendResult } from '../SessionIO.js';
+
+/**
+ * The A2A daemon (docs/a2a-phase2.md, section 1): one process per
+ * $ITERM_MCP_HOME that serves the JSON-RPC binding and hosts the remote
+ * gateway. Its state is in the project files; what it keeps in memory (open
+ * streams, followed tasks) is rebuilt at start. It listens on loopback only,
+ * records itself in $ITERM_MCP_HOME/a2a/daemon.json (mode 0600), and exits
+ * after IDLE_MS with nothing to do.
+ *
+ * Run it with `iterm-mcp-a2a`, or let an iterm-mcp process start it
+ * (daemonClient.ts).
+ */
+
+export const IDLE_MS = 30 * 60 * 1000;
+export const IDLE_CHECK_MS = 60 * 1000;
+
+export interface DaemonOptions {
+  home?: string;
+  /** Else ITERM_MCP_A2A_PORT, else the port of the last daemon if free, else any free port. */
+  port?: number;
+  idleMs?: number;
+  idleCheckMs?: number;
+  createGateway?: CreateRemoteGateway;
+  /** True while a project still has live members. Default: an agent pane of a project is open in iTerm. */
+  liveMembers?: () => Promise<boolean>;
+  /** Types the nudges. Default: SessionIO.send. */
+  send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  pollMs?: number;
+  holdMs?: number;
+  now?: () => number;
+}
+
+export interface Daemon {
+  info: DaemonInfo;
+  server: A2AServer;
+  gateway: RemoteGateway;
+  /** Resolves once the daemon has stopped, by stop() or after the idle time. */
+  done: Promise<void>;
+  stop(): Promise<void>;
+}
+
+export class AlreadyRunningError extends Error {
+  constructor(readonly info?: DaemonInfo) {
+    super(info ? `An A2A daemon is already running (pid ${info.pid}, port ${info.port})` : 'Another A2A daemon is starting');
+  }
+}
+
+function writePrivate(file: string, text: string): void {
+  const tmp = `${file}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode: 0o600 });
+  renameSync(tmp, file);
+  chmodSync(file, 0o600);
+}
+
+/** daemon.lock holds the pid of the daemon that is starting or running; a dead pid's lock is taken over. */
+function claim(dir: string): void {
+  const lock = join(dir, 'daemon.lock');
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      writeFileSync(lock, String(process.pid), { flag: 'wx', mode: 0o600 });
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+    }
+    const owner = Number(readFileSync(lock, 'utf8').trim());
+    if (owner && owner !== process.pid && pidAlive(owner)) throw new AlreadyRunningError();
+    rmSync(lock, { force: true });
+  }
+  throw new AlreadyRunningError();
+}
+
+async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
+  const wanted = new Set(projects.list().flatMap(p => [p.orchestratorSessionId, ...p.sessions.filter(s => s.kind === 'agent').map(s => s.sessionId)]).filter((id): id is string => Boolean(id)));
+  if (wanted.size === 0) return false;
+  try {
+    return (await new SessionManager().listSessions()).some(s => wanted.has(s.sessionId));
+  } catch {
+    return false;
+  }
+}
+
+function preferredPort(home: string, options: DaemonOptions): { port: number; explicit: boolean } {
+  const fromEnv = process.env.ITERM_MCP_A2A_PORT;
+  const given = options.port ?? (fromEnv ? Number(fromEnv) : undefined);
+  if (given !== undefined) {
+    if (!Number.isInteger(given) || given < 0 || given > 65535) throw new Error(`Invalid port: ${options.port ?? fromEnv}`);
+    return { port: given, explicit: true };
+  }
+  try {
+    const last = Number(readFileSync(join(home, 'a2a', 'port'), 'utf8').trim());
+    if (Number.isInteger(last) && last > 0 && last <= 65535) return { port: last, explicit: false };
+  } catch {
+    // No earlier daemon: any free port.
+  }
+  return { port: 0, explicit: false };
+}
+
+/** Starts the daemon in this process. Throws AlreadyRunningError if another one is up. */
+export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
+  const home = options.home ?? defaultHome();
+  const dir = join(home, 'a2a');
+  mkdirSync(dir, { recursive: true });
+
+  const existing = readDaemonInfo(home);
+  if (existing && existing.pid !== process.pid && pidAlive(existing.pid) && await pingDaemon(existing)) throw new AlreadyRunningError(existing);
+  claim(dir);
+
+  let gateway: RemoteGateway | undefined;
+  let server: A2AServer | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    const projects = new ProjectStore(home);
+    const events = new EventLog(home);
+    const store = new TaskStore(home);
+    const tools = new TaskTools({
+      store, projects, events,
+      ...(options.send ? { send: options.send } : {}),
+      self: () => undefined,
+    });
+    gateway = (options.createGateway ?? createRemoteGateway)({ home, ...(options.now ? { now: options.now } : {}) });
+    const adminToken = randomBytes(24).toString('hex');
+    server = createA2AServer({ home, tools, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
+
+    const { port: wanted, explicit } = preferredPort(home, options);
+    let port: number;
+    try {
+      port = await server.listen(wanted);
+    } catch (error) {
+      if (explicit || wanted === 0 || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+      port = await server.listen(0);
+    }
+
+    const info: DaemonInfo = { pid: process.pid, port, startedAt: new Date().toISOString(), adminToken };
+    writePrivate(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n');
+    writePrivate(join(dir, 'port'), `${port}\n`);
+
+    try {
+      await gateway.resume();
+    } catch (error) {
+      console.error(`[iterm-mcp-a2a] could not resume followed tasks: ${(error as Error).message}`);
+    }
+
+    const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
+    const idleMs = options.idleMs ?? IDLE_MS;
+    const now = options.now ?? Date.now;
+    let idleSince = now();
+    let stopping: Promise<void> | undefined;
+    let finish!: () => void;
+    const done = new Promise<void>(resolve => { finish = resolve; });
+
+    const stop = (): Promise<void> => {
+      stopping ??= (async () => {
+        if (timer) clearInterval(timer);
+        await gateway!.stop().catch(() => undefined);
+        await server!.close();
+        if (readDaemonInfo(home)?.pid === process.pid) rmSync(daemonInfoPath(home), { force: true });
+        rmSync(join(dir, 'daemon.lock'), { force: true });
+        finish();
+      })();
+      return stopping;
+    };
+
+    let checking = false;
+    timer = setInterval(async () => {
+      if (checking) return;
+      checking = true;
+      try {
+        const busy = server!.busy() > 0 || gateway!.following() > 0 || await liveMembers();
+        if (busy) idleSince = now();
+        else if (now() - idleSince >= idleMs) await stop();
+      } finally {
+        checking = false;
+      }
+    }, options.idleCheckMs ?? IDLE_CHECK_MS);
+    timer.unref();
+
+    return { info, server, gateway, done, stop };
+  } catch (error) {
+    if (timer) clearInterval(timer);
+    await gateway?.stop().catch(() => undefined);
+    await server?.close().catch(() => undefined);
+    rmSync(join(dir, 'daemon.lock'), { force: true });
+    throw error;
+  }
+}
+
+async function main(): Promise<void> {
+  let daemon: Daemon;
+  try {
+    daemon = await startDaemon();
+  } catch (error) {
+    if (error instanceof AlreadyRunningError) process.exit(0);
+    console.error(`[iterm-mcp-a2a] ${(error as Error).message}`);
+    process.exit(1);
+  }
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void daemon.stop());
+  await daemon.done;
+  process.exit(0);
+}
+
+const entry = process.argv[1];
+if (entry) {
+  try {
+    if (import.meta.url === pathToFileURL(realpathSync(entry)).href) void main();
+  } catch {
+    // Not run as a script (imported, or the path is gone).
+  }
+}
