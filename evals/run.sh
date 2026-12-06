@@ -7,14 +7,15 @@
 # evals/runs/<scenario>-<timestamp>/: the transcript, the tool-call trace, the
 # project registry, the players' files, and the graded report.
 #
-# With --a2a the same scenario runs with A2A tasks instead of screen messages:
-# the orchestrator's server gets ITERM_MCP_A2A=1 (the players inherit it), the
+# Everything between the orchestrator and the players is A2A tasks: the
 # orchestrator uses task_send and task_wait, and the players answer with
-# task_update. Use evals/compare.sh to run both modes and compare them.
+# task_update. Each run has its own ITERM_MCP_HOME (<run folder>/home), so it
+# gets its own A2A daemon, which starts on demand and is stopped (by the pid
+# in home/a2a/daemon.json) when the orchestrator has finished. The players run
+# this checkout's server, through the run's player-mcp.json.
 #
 # Usage: evals/run.sh [--scenario guess-game] [--players 3] [--max 10]
-#                     [--model <model>] [--repeat 1] [--time-limit 1800] [--a2a]
-# Set EVAL_RUN_LIST to a file to have each run folder appended to it.
+#                     [--model <model>] [--repeat 1] [--time-limit 1800]
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,7 +25,6 @@ max=10
 model=""
 repeat=1
 time_limit=1800
-a2a=false
 
 die() { echo "error: $*" >&2; exit 2; }
 
@@ -36,7 +36,6 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift 2 ;;
     --repeat) repeat="$2"; shift 2 ;;
     --time-limit) time_limit="$2"; shift 2 ;;
-    --a2a) a2a=true; shift ;;
     -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
@@ -44,9 +43,7 @@ done
 
 SCEN="$ROOT/evals/scenarios/$scenario"
 [ -d "$SCEN" ] || die "no scenario at $SCEN"
-suffix=""
-[ "$a2a" = true ] && suffix="-a2a"
-[ -f "$SCEN/prompt$suffix.md" ] && [ -f "$SCEN/worker-brief$suffix.md" ] || die "scenario $scenario has no prompt$suffix.md and worker-brief$suffix.md"
+[ -f "$SCEN/prompt.md" ] && [ -f "$SCEN/worker-brief.md" ] || die "scenario $scenario has no prompt.md and worker-brief.md"
 [ -n "${ITERM_SESSION_ID:-}" ] || die "run this from an iTerm2 pane (ITERM_SESSION_ID is not set)"
 [ -f "$ROOT/build/index.js" ] && [ -f "$ROOT/build/eval/cli.js" ] || die "run 'npm run build' first"
 command -v claude >/dev/null || die "claude is not on PATH"
@@ -62,38 +59,60 @@ mkdir -p "$ROOT/evals/workspace"
 if ! mkdir "$LOCK" 2>/dev/null; then
   die "another eval seems to be running (remove $LOCK if not)"
 fi
-trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
+EVAL_DIR=""
+
+# Stops the A2A daemon of a run, found through the pid in its home. The
+# daemon outlives the orchestrator's server, so every run has to stop its own.
+stop_daemon() {
+  local info="$1/home/a2a/daemon.json" pid
+  [ -f "$info" ] || return 0
+  pid=$(node -e 'try { const pid = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).pid; if (Number.isInteger(pid) && pid > 1) console.log(pid); } catch {}' "$info")
+  [ -n "$pid" ] && kill "$pid" 2>/dev/null || return 0
+  for _ in $(seq 1 50); do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.1
+  done
+  kill -9 "$pid" 2>/dev/null || true
+}
+
+cleanup() {
+  [ -z "$EVAL_DIR" ] || stop_daemon "$EVAL_DIR"
+  rmdir "$LOCK" 2>/dev/null || true
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# A port from the environment would make two daemons fight over it; each one
+# takes a free port of its own.
+unset ITERM_MCP_A2A_PORT
 
 passed=0
 for run in $(seq 1 "$repeat"); do
-  EVAL_DIR="$ROOT/evals/runs/$scenario-$(date +%Y%m%d-%H%M%S)"
-  mkdir -p "$EVAL_DIR/home"
+  run_dir="$ROOT/evals/runs/$scenario-$(date +%Y%m%d-%H%M%S)"
+  mkdir -p "$ROOT/evals/runs"
+  mkdir "$run_dir" 2>/dev/null || die "run folder $run_dir already exists"
+  EVAL_DIR="$run_dir"
+  mkdir "$EVAL_DIR/home"
   rm -rf "$WORKSPACE"
   for i in $(seq 1 "$players"); do mkdir -p "$WORKSPACE/p$i"; done
 
   cp "$SCEN/pick.sh" "$EVAL_DIR/pick.sh"
   chmod +x "$EVAL_DIR/pick.sh"
   PICK="$EVAL_DIR/pick.sh"
-  WORKER_ARGS="--permission-mode acceptEdits --allowedTools 'Bash($PICK:*)'"
-  a2a_env=""
-  orchestrator_tools=(mcp__iterm-mcp Skill Read)
-  if [ "$a2a" = true ]; then
-    # Players need the task tools, from the same build as the orchestrator's server.
-    cat > "$EVAL_DIR/player-mcp.json" <<JSON
-{ "mcpServers": { "iterm-mcp": { "command": "node", "args": ["$ROOT/build/index.js"] } } }
+  # The players need the task tools, from the same build and home as the
+  # orchestrator's server, so they talk to the same daemon.
+  cat > "$EVAL_DIR/player-mcp.json" <<JSON
+{ "mcpServers": { "iterm-mcp": { "command": "node", "args": ["$ROOT/build/index.js"], "env": { "ITERM_MCP_HOME": "$EVAL_DIR/home" } } } }
 JSON
-    WORKER_ARGS="$WORKER_ARGS 'mcp__iterm-mcp__task_get' 'mcp__iterm-mcp__task_update' --mcp-config $EVAL_DIR/player-mcp.json --strict-mcp-config"
-    a2a_env=',
-        "ITERM_MCP_A2A": "1"'
-    orchestrator_tools+=(mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_get mcp__iterm-mcp__task_list mcp__iterm-mcp__task_cancel)
-  fi
+  WORKER_ARGS="--permission-mode acceptEdits --allowedTools 'Bash($PICK:*)' 'mcp__iterm-mcp__task_get' 'mcp__iterm-mcp__task_update' --mcp-config $EVAL_DIR/player-mcp.json --strict-mcp-config"
+  orchestrator_tools=(mcp__iterm-mcp Skill Read)
 
   render() {
     EVAL_DIR="$EVAL_DIR" PLAYERS_DIR="$WORKSPACE" PICK="$PICK" PLAYERS="$players" MAX="$max" WORKER_ARGS="$WORKER_ARGS" \
       perl -pe 's/\@\@(EVAL_DIR|PLAYERS_DIR|PICK|PLAYERS|MAX|WORKER_ARGS)\@\@/$ENV{$1}/g' "$1"
   }
-  render "$SCEN/worker-brief$suffix.md" > "$EVAL_DIR/worker-brief.md"
-  render "$SCEN/prompt$suffix.md" > "$EVAL_DIR/prompt.md"
+  render "$SCEN/worker-brief.md" > "$EVAL_DIR/worker-brief.md"
+  render "$SCEN/prompt.md" > "$EVAL_DIR/prompt.md"
 
   cat > "$EVAL_DIR/mcp.json" <<JSON
 {
@@ -103,18 +122,17 @@ JSON
       "args": ["$ROOT/build/index.js"],
       "env": {
         "ITERM_MCP_HOME": "$EVAL_DIR/home",
-        "ITERM_MCP_TRACE": "$EVAL_DIR/trace.jsonl"$a2a_env
+        "ITERM_MCP_TRACE": "$EVAL_DIR/trace.jsonl"
       }
     }
   }
 }
 JSON
   cat > "$EVAL_DIR/meta.json" <<JSON
-{ "scenario": "$scenario", "players": $players, "max": $max, "model": "${model:-default}", "a2a": $a2a, "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
+{ "scenario": "$scenario", "players": $players, "max": $max, "model": "${model:-default}", "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
 JSON
 
-  echo "== run $run/$repeat ($([ "$a2a" = true ] && echo a2a || echo screen)): $EVAL_DIR"
-  [ -z "${EVAL_RUN_LIST:-}" ] || echo "$EVAL_DIR" >> "$EVAL_RUN_LIST"
+  echo "== run $run/$repeat: $EVAL_DIR"
   args=(-p "$(cat "$EVAL_DIR/prompt.md")"
         --mcp-config "$EVAL_DIR/mcp.json" --strict-mcp-config
         --permission-mode acceptEdits --allowedTools "${orchestrator_tools[@]}"
@@ -131,6 +149,7 @@ JSON
   pkill -P "$watchdog" 2>/dev/null || true
   kill "$watchdog" 2>/dev/null || true
   echo "   orchestrator finished in $(( $(date +%s) - start ))s"
+  stop_daemon "$EVAL_DIR"
 
   cp -R "$WORKSPACE" "$EVAL_DIR/players"
   if node "$ROOT/build/eval/cli.js" "$EVAL_DIR"; then

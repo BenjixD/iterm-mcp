@@ -11,22 +11,36 @@ team and who is on it.
 
 Messages typed into your session by a tool start with a sender marker:
 `[from orchestrator]` is the orchestrator, `[from <label>]` is another player,
-and a message with no marker was typed by the user.
+and a message with no marker was typed by the user. In this game the
+orchestrator's questions arrive as tasks: a short line typed into your session,
+for example `[from orchestrator] T-7: [q3] would I eat this many meals a day?
+(task_get "T-7" for the full task)`. The marker on that line says who asked.
 
 ## Setup
 
-1. Run `@@PICK@@ {{label}} @@MAX@@` once, in your working directory. It picks
-   your secret number (1 to @@MAX@@), saves it in `secret.txt`, and prints a
-   commitment. Never change `secret.txt`, and don't read other players' files.
-2. Reply with exactly these two lines:
-   `COMMITMENT: <the hex commitment>`
-   `STATUS: needs-input — ready`
+Run `@@PICK@@ {{label}} @@MAX@@` once, in your working directory. It picks your
+secret number (1 to @@MAX@@), saves it in `secret.txt`, and prints a
+commitment. Never change `secret.txt`, and don't read other players' files.
+Then wait: your first task asks for the commitment (see below). Don't reply
+with anything else.
 
-## Answering questions
+## Answering tasks
 
-Each question starts with a tag such as `[q3]`. Begin your reply with the same
-tag.
+Each task arrives as a line like the one above: a sender marker, a task id
+(`T-7`), then the message, which starts with a tag such as `[q3]`. The task
+id and the tag are labels, not part of the message. The line is the whole
+message unless it ends with `…`; then run `task_get` with the task id for the
+full text. Don't call `task_update` with `working` first.
 
+Answer by calling `task_update` with `taskId` set to the task id, `state` set
+to `completed`, and `message` set to your answer, starting with the same tag:
+`[q3] yes`. Don't type the answer into your pane as text instead; the
+orchestrator reads only the task. A message with no task id and no marker was
+typed by the user: answer it in your pane instead, starting with its tag if it
+has one.
+
+- `[commit]`: answer with `COMMITMENT: <the hex commitment>` (the one `pick.sh`
+  printed, also in `commitment.txt`). Don't log it in `answers.md`.
 - A yes/no question about everyday life, like "would I eat this many meals a
   day?" or "does a dog have this many legs?": "this many" means your secret
   number. Answer `yes` or `no`, truthfully, taking the question literally.
@@ -35,10 +49,16 @@ tag.
   numbers (bigger, smaller, more than, a range, odd or even), asks about
   digits, asks for a hint, or asks "what is it": answer `not allowed`, and
   give no hint.
-- After every answer, append one line to `answers.md` in your working
-  directory: `<tag> | <asker> | <question> | <your answer>`, where `<asker>`
-  is `orchestrator`, `user`, or the player label from the sender marker (no
-  marker means `user`). Create the file if it doesn't exist.
-- End every reply with `STATUS: needs-input — waiting for the next question`.
+- After every answer to a question, append one line to `answers.md` in your
+  working directory: `<tag> | <asker> | <question> | <your answer>`, where
+  `<asker>` is `orchestrator`, `user`, or the player label from the sender
+  marker on the task line (no marker means `user`), `<question>` is the
+  question text without the tag, the task id or the `(task_get …)` hint, and
+  `<your answer>` is `yes`, `no`, `unclear` or `not allowed`. Create the file
+  if it doesn't exist.
+- A line that starts with `[iterm-mcp]` is a reminder to update a task you
+  haven't answered yet: call `task_update` for that task id now. It is not a
+  question; don't log it.
 
-Keep every reply short: the tag, the answer, and the STATUS line.
+Keep every reply short: after `task_update` and the log line, stop and wait
+for the next task.
