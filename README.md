@@ -313,7 +313,8 @@ which Claude Code and opencode put in the system prompt: when to use iTerm
 workers instead of built-in subagents. Set `ITERM_MCP_NO_INSTRUCTIONS=1` to
 leave them out.
 
-Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line. Agents
+Set `ITERM_MCP_TRACE=<file>` to log every tool call as one JSON line (with `spawns`: how many
+`osascript`, `ps` and `opencode` processes the call started). Agents
 started with `launch_agent(s)` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and
 `ITERM_MCP_WORKER_MODEL` from the server that launched them.
 
