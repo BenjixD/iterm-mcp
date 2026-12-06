@@ -51,6 +51,16 @@ export function scheduledSwitches(): ScheduledSwitch[] {
   return [...scheduled.values()].map(({ cancel: _cancel, ...s }) => s);
 }
 
+/** Cancels the pane's pending switch; returns it, or undefined if there was none. */
+export function cancelScheduledSwitch(sessionId: string): ScheduledSwitch | undefined {
+  const entry = scheduled.get(sessionId);
+  if (!entry) return undefined;
+  entry.cancel();
+  scheduled.delete(sessionId);
+  const { cancel: _cancel, ...switchInfo } = entry;
+  return switchInfo;
+}
+
 export function cancelScheduledSwitches(): void {
   for (const s of scheduled.values()) s.cancel();
   scheduled.clear();
@@ -165,6 +175,7 @@ export default class ModelSwitcher {
           } catch {
             break; // pane gone
           }
+          if (stopped) break;
           const reading = readPane(screen, detectApprovalPrompt(screen) !== null);
           if (reading.state === 'working') { sawWork = true; continue; }
           const line = reading.status?.line;
