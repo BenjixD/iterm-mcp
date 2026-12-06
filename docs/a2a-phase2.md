@@ -1,6 +1,10 @@
 # Design: phase 2, A2A over JSON-RPC/HTTP and remote agents
 
-Status: draft for approval. Builds on docs/a2a-design.md (v1: tasks as A2A
+Status: implemented, then partly **superseded by [a2a-local.md](a2a-local.md)**:
+it adds member tokens for local panes, makes the daemon required (no
+`ITERM_MCP_A2A_HTTP` flag), makes it the only writer of the task store, adds the
+executor API for the assignee side, and cards list only the JSONRPC interface.
+Sections marked "Superseded" below say what changed. Builds on docs/a2a-design.md (v1: tasks as A2A
 v1.0 objects in shared files, the task_* tools as the custom `mcp-tasks`
 binding, Agent Cards and context.json for every member) and
 docs/a2a-binding.md.
@@ -18,8 +22,9 @@ can work with an iterm-mcp project in both directions:
   A2A agent with the same `task_send`, and follows it with the same
   `task_wait` and events, as if it were a pane.
 
-Nothing changes for local members: panes keep using the task_* tools, and the
-store stays the single source of truth.
+Nothing changes for local members: panes keep using the task_* tools. (Superseded:
+a2a-local.md makes those tools thin A2A/executor clients of the daemon, which is
+the single writer of the store.)
 
 ## Decisions to approve
 
@@ -37,8 +42,9 @@ store stays the single source of truth.
 - `build/a2a/daemon.js`, also runnable as `npx iterm-mcp-a2a`. One process per
   `$ITERM_MCP_HOME`, recorded in `$ITERM_MCP_HOME/a2a/daemon.json` (`pid`,
   `port`, `startedAt`) with a pid check like MonitorLock.
-- **Started by** any iterm-mcp process when `ITERM_MCP_A2A_HTTP=1` and a
-  project has A2A on (`create_project`, or the first `task_send` to a remote
+- **Started by** any iterm-mcp process (superseded: no flags, the daemon is
+  required, and its pid is checked on every task tool call; before: when
+  `ITERM_MCP_A2A_HTTP=1` and a project has A2A on) (`create_project`, or the first `task_send` to a remote
   member): spawn detached if `daemon.json` is missing or its pid is dead. Port:
   `ITERM_MCP_A2A_PORT`, else a random free loopback port, kept across
   restarts when free.
@@ -46,9 +52,9 @@ store stays the single source of truth.
   open SSE streams and no followed remote tasks.
 - **State:** none of its own beyond in-memory streams and followers. On start
   it rebuilds the followers from the store (open `R-*` tasks).
-- **Card URLs:** cards in the store keep the mcp-tasks interface. The daemon
-  serves cards with the HTTP interface added **first** (preferred) and
-  mcp-tasks second, so the URL is right even after a port change.
+- **Card URLs:** the daemon serves cards with the HTTP interface, so the URL is
+  right even after a port change. (Superseded: the mcp-tasks interface is
+  retired; cards list only JSONRPC.)
 
 ## 2. HTTP surface (JSON-RPC binding, spec section 9)
 
@@ -94,7 +100,8 @@ Methods:
   SessionKind): `label`, `role`, and for an assignee also `cardUrl` and the
   credentials to call it. They appear in TEAM.md and get an Agent Card like
   everyone else (for an assignee: a copy of its fetched card, re-fetched daily).
-- **Tokens:** a new tool `a2a_issue_token { projectId, label, role? }`
+- **Tokens (extended by a2a-local.md: every local member has a token too,
+  minted when it joins, in `members.json`):** a new tool `a2a_issue_token { projectId, label, role? }`
   (orchestrator only) adds or reuses the remote member and returns a bearer
   token once. Only its sha256 is stored, in
   `projects/<id>/a2a/tokens.json`. `a2a_revoke_token { projectId, label }`
@@ -126,6 +133,10 @@ Methods:
 
 ## 5. Changes to existing code
 
+(Superseded in part: `TaskTools.ts` is now a thin client and the task rules
+live in `src/a2a/TaskService.ts`; `WorkerMonitor.ts` runs in the daemon. See
+a2a-local.md.)
+
 - `A2ATypes.ts`: `SecurityScheme` / `SecurityRequirement` types,
   `JSONRPC_BINDING = "JSONRPC"`, `StreamResponse`.
 - `AgentCard.ts`: build the served card (HTTP interface first, security
@@ -135,7 +146,8 @@ Methods:
 - `TaskTools.ts`: route `task_send` / `task_reply` / `task_cancel` for remote
   members through the daemon. Never nudge them.
 - `WorkerMonitor.ts`: skip remote members (they have no pane).
-- `docs/a2a-binding.md`: streaming equivalence (D2).
+- `docs/a2a-binding.md`: streaming equivalence (D2). (Superseded: it becomes
+  the executor API spec.)
 - New: `src/a2a/daemon.ts`, `server.ts` (HTTP + JSON-RPC + SSE), `client.ts`
   (outbound A2A), `follower.ts`, `tokens.ts`, `project.ts` (visibility and
   stripping).

@@ -22,7 +22,7 @@ orchestrator needs. Then make iTerm workers cheap, readable and right-sized.
 - **Skill descriptions**: lead with user intent ("other sessions", "workers I
   can follow"), not the mechanics.
 - **Tool results**: return only what the next step needs (new output, state,
-  status line). This lever is for tokens.
+  task status). This lever is for tokens.
 - **Brief boilerplate**: move shared rules into the team file once, and keep
   briefs to the task.
 - **Layouts**: `create_session` layout presets.
