@@ -28,6 +28,10 @@ export interface ExecuteOptions {
   timeoutMs?: number;
 }
 
+/** The wait between checks that a command is still running: starts here, grows by half each time, up to the cap. */
+const POLL_START_MS = 100;
+const POLL_MAX_MS = 400;
+
 const timeoutNote = (timeoutMs: number) =>
   `${TIMEOUT_NOTE_PREFIX}stopped waiting after ${Math.round(timeoutMs / 1000)}s; the command may still be running. Read the terminal output to check.]`;
 
@@ -76,20 +80,25 @@ class CommandExecutor {
         : command.includes('\n') ? `(${escapedCommand})` : `("${escapedCommand}")`;
       await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, typeAndSubmitBody(textExpr))}'`);
       
-      // Wait until iTerm2 reports that command processing is complete
+      // Wait until iTerm2 reports that command processing is complete. Each
+      // check is one osascript that also reports the tty, and the wait between
+      // checks grows, so a long command costs few spawns.
       let timedOut = false;
-      while (await this.isProcessing(sessionId)) {
+      let pause = POLL_START_MS;
+      let probe = await this.probe(sessionId);
+      while (probe.processing) {
         if (Date.now() >= deadline) {
           timedOut = true;
           break;
         }
-        await sleep(100);
+        await sleep(pause);
+        pause = Math.min(Math.round(pause * 1.5), POLL_MAX_MS);
+        probe = await this.probe(sessionId);
       }
       
-      // Get the TTY path and wait for the foreground processes to go quiet
+      // Wait for the foreground processes to go quiet
       if (!timedOut) {
-        const ttyPath = await this.retrieveTtyPath(sessionId);
-        timedOut = !(await this.isWaitingForUserInput(ttyPath, deadline));
+        timedOut = !(await this.isWaitingForUserInput(probe.tty, deadline));
       }
 
       // Give a small delay for output to settle
@@ -198,19 +207,12 @@ class CommandExecutor {
     return retryTransient(() => this._execPromise(command));
   }
 
-  private async retrieveTtyPath(sessionId?: string): Promise<string> {
+  /** Whether iTerm is still processing the command, and the pane's tty, from one osascript. */
+  private async probe(sessionId?: string): Promise<{ processing: boolean; tty: string }> {
     try {
-      const { stdout } = await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get tty)')}'`);
-      return stdout.trim();
-    } catch (error: unknown) {
-      throw new Error(`Failed to retrieve TTY path: ${(error as Error).message}`);
-    }
-  }
-
-  private async isProcessing(sessionId?: string): Promise<boolean> {
-    try {
-      const { stdout } = await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, 'return (get is processing)')}'`);
-      return stdout.trim() === 'true';
+      const { stdout } = await this.exec(`/usr/bin/osascript -e '${withSession(sessionId, 'return ((get is processing) as text) & "|" & (get tty)')}'`);
+      const [processing, ...tty] = stdout.trim().split('|');
+      return { processing: processing === 'true', tty: tty.join('|') };
     } catch (error: unknown) {
       throw new Error(`Failed to check processing status: ${(error as Error).message}`);
     }
