@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test } from '@jest/globals';
 import { paneRow, projectView } from '../../src/Replies.js';
 
@@ -6,7 +5,7 @@ const project = {
   id: 'p', name: 'P', description: 'd', context: 'long team context', orchestratorSessionId: 'o', orchestratorAgentSessionId: 'ses_x', contextId: 'c', createdAt: 't',
   sessions: [],
 };
-const member = { sessionId: 's1', label: 'a', kind: 'agent', workingDirectory: '/w', briefPath: '/b.md', role: 'r', agentSessionId: 'ses_a', skills: [{ name: 'n', description: 'd' }], addedAt: 't' };
+const member = { sessionId: 's1', label: 'a', kind: 'agent' as const, workingDirectory: '/w', briefPath: '/b.md', role: 'r', agentSessionId: 'ses_a', skills: [{ name: 'n', description: 'd' }], addedAt: 't' };
 
 describe('projectView', () => {
   test('leaves out the team context, bookkeeping ids, skills and briefs', () => {

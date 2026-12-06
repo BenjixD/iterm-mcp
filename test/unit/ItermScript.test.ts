@@ -1,5 +1,5 @@
-// @ts-nocheck
 import { describe, expect, test, jest } from '@jest/globals';
+import type { RunAppleScript } from '../../src/ItermScript.js';
 import { PaneReadBatcher, parsePaneReads, readContentsScript, readPaneTtys, readPanes, readPanesScript } from '../../src/ItermScript.js';
 
 const FS = '\u001f';
@@ -55,7 +55,7 @@ describe('parsePaneReads', () => {
 
 describe('readPaneTtys', () => {
   test('one script that reads each pane tty instead of its screen', async () => {
-    const run = jest.fn(async () => `A${FS}ok${FS}/dev/ttys001${RS}${FS}lookup${FS}${RS}\n`);
+    const run = jest.fn(async (_script: string) => `A${FS}ok${FS}/dev/ttys001${RS}${FS}lookup${FS}${RS}\n`);
     const reads = await readPaneTtys(run, ['A', 'A']);
     expect(reads.get('A')).toEqual({ contents: '/dev/ttys001' });
     expect(run).toHaveBeenCalledTimes(1);
@@ -73,7 +73,7 @@ describe('readPanes', () => {
   });
 
   test('retries a transient failure of the script', async () => {
-    const run = jest.fn()
+    const run = jest.fn<RunAppleScript>()
       .mockRejectedValueOnce(new Error('Invalid index (-1719)'))
       .mockResolvedValue(`A${FS}ok${FS}a${RS}${FS}lookup${FS}${RS}\n`);
     expect((await readPanes(run, ['A'])).get('A')).toEqual({ contents: 'a' });
@@ -82,7 +82,7 @@ describe('readPanes', () => {
 });
 
 describe('PaneReadBatcher', () => {
-  const reply = (...panes) => `${panes.map(([id, text]) => `${id}${FS}ok${FS}${text}${RS}`).join('')}${FS}lookup${FS}${RS}\n`;
+  const reply = (...panes: Array<[string, string]>) => `${panes.map(([id, text]) => `${id}${FS}ok${FS}${text}${RS}`).join('')}${FS}lookup${FS}${RS}\n`;
 
   test('reads that come close together share one script', async () => {
     const run = jest.fn(async () => reply(['A', 'a'], ['B', 'b'], ['C', 'c']));
@@ -118,7 +118,7 @@ describe('PaneReadBatcher', () => {
     const [a, b] = await Promise.allSettled([batcher.read('A'), batcher.read('B')]);
     expect(a).toEqual({ status: 'fulfilled', value: 'a' });
     expect(b.status).toBe('rejected');
-    expect(String(b.reason.message)).toContain('iTerm session not found');
+    expect(String((b as PromiseRejectedResult).reason.message)).toContain('iTerm session not found');
   });
 
   test('a failing script rejects every read in the batch', async () => {

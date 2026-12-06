@@ -1,6 +1,5 @@
-// @ts-nocheck
-const mockExecPromiseFn = jest.fn();
-const mockCpu = jest.fn();
+const mockExecPromiseFn = jest.fn<(command: string) => Promise<{ stdout: string; stderr?: string }>>();
+const mockCpu = jest.fn<(ttyPath: string) => Promise<number | null>>();
 
 jest.mock('node:util', () => ({
   promisify: jest.fn().mockReturnValue(mockExecPromiseFn)
@@ -11,7 +10,7 @@ jest.mock('node:child_process', () => ({
 jest.mock('../../src/TtyOutputReader.js', () => ({
   __esModule: true,
   default: {
-    retrieveBuffer: jest.fn().mockResolvedValue('Mocked terminal output')
+    retrieveBuffer: jest.fn<() => Promise<string>>().mockResolvedValue('Mocked terminal output')
   }
 }));
 
@@ -20,7 +19,7 @@ import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globa
 // Use dynamic import for ESM compatibility and to ensure mocks are in place
 
 // The executor polls and sleeps; fake timers let those waits pass at once.
-const settle = async (promise) => {
+const settle = async <T>(promise: Promise<T>) => {
   let done = false;
   promise.then(() => { done = true; }, () => { done = true; });
   while (!done) await jest.advanceTimersByTimeAsync(100);
@@ -28,9 +27,9 @@ const settle = async (promise) => {
 };
 
 describe('CommandExecutor', () => {
-  let CommandExecutor;
-  let commandExecutor;
-  let TtyOutputReader;
+  let CommandExecutor: typeof import('../../src/CommandExecutor.js').default;
+  let commandExecutor: InstanceType<typeof CommandExecutor>;
+  let TtyOutputReader: typeof import('../../src/TtyOutputReader.js').default;
 
   afterEach(() => { jest.useRealTimers(); });
 
@@ -41,7 +40,7 @@ describe('CommandExecutor', () => {
     CommandExecutor = (await import('../../src/CommandExecutor.js')).default;
     TtyOutputReader = (await import('../../src/TtyOutputReader.js')).default;
     jest.spyOn(TtyOutputReader, 'retrieveBuffer').mockResolvedValue('Mocked terminal output');
-    mockExecPromiseFn.mockImplementation((command) => {
+    mockExecPromiseFn.mockImplementation((command: string) => {
       if (command.includes('get is processing')) {
         return Promise.resolve({ stdout: 'false|/dev/ttys000\n', stderr: '' });
       } else {
@@ -50,7 +49,11 @@ describe('CommandExecutor', () => {
     });
     // Inject the mockExecPromiseFn into CommandExecutor
     mockCpu.mockReset().mockResolvedValue(null);
-    commandExecutor = new CommandExecutor(mockExecPromiseFn, { getForegroundCpuPercent: mockCpu });
+    // Test doubles for exec and the process tracker.
+    commandExecutor = new CommandExecutor(
+      mockExecPromiseFn as unknown as ConstructorParameters<typeof CommandExecutor>[0],
+      { getForegroundCpuPercent: mockCpu } as unknown as ConstructorParameters<typeof CommandExecutor>[1],
+    );
   });
 
   test('executeCommand passes the command to execPromise', async () => {
@@ -116,9 +119,9 @@ describe('CommandExecutor', () => {
     expect(typed).toContain("it'\\''s");
 
     // Let the real shell take the command line apart, as it does for osascript: the argument is the AppleScript.
-    const script = execFileSync('/bin/sh', ['-c', typed.replace('/usr/bin/osascript -e ', 'printf %s ')], { encoding: 'utf8' });
+    const script = execFileSync('/bin/sh', ['-c', typed!.replace('/usr/bin/osascript -e ', 'printf %s ')], { encoding: 'utf8' });
     const writeLine = script.split('\n').find(l => l.includes('write text ('));
-    expect(writeLine.trim()).toBe(`write text ("echo it's\\tdone" & (ASCII character 27) & "[0m") newline NO`);
+    expect(writeLine!.trim()).toBe(`write text ("echo it's\\tdone" & (ASCII character 27) & "[0m") newline NO`);
     expect(script).not.toMatch(/[\x00-\x08\x0B-\x1F\x7F]/);
     expect(script).not.toContain('\t');
     expect(script).not.toMatch(/\\u00/);
@@ -126,9 +129,9 @@ describe('CommandExecutor', () => {
   });
 
   describe('waiting for the command', () => {
-    const withPs = (cpu, processing = 'false') => {
+    const withPs = (cpu: number | null, processing = 'false') => {
       mockCpu.mockResolvedValue(cpu);
-      mockExecPromiseFn.mockImplementation((command) => {
+      mockExecPromiseFn.mockImplementation((command: string) => {
         if (command.includes('get is processing')) return Promise.resolve({ stdout: `${processing}|/dev/ttys000\n` });
         return Promise.resolve({ stdout: '' });
       });
@@ -146,9 +149,9 @@ describe('CommandExecutor', () => {
 
     test('a long command costs one osascript per check, each check also reads the tty, and the checks space out', async () => {
       let probes = 0;
-      const times = [];
+      const times: number[] = [];
       mockCpu.mockResolvedValue(0);
-      mockExecPromiseFn.mockImplementation((command) => {
+      mockExecPromiseFn.mockImplementation((command: string) => {
         if (command.includes('get is processing')) {
           times.push(Date.now());
           return Promise.resolve({ stdout: `${++probes < 6 ? 'true' : 'false'}|/dev/ttys000\n` });
