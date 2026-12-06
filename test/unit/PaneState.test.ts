@@ -196,6 +196,17 @@ describe('tidyOutput', () => {
   });
 });
 
+describe('compactOutput: opencode gutter and indentation', () => {
+  test('drops the ┃ gutter, the indentation every line shares and the background hint', () => {
+    const raw = '  ┃  [from orchestrator] T-1: do it\n\n     + 2 commands\n\n     Done here.\n     Press ctrl+b to move running work to the background';
+    expect(compactOutput(raw)).toBe('[from orchestrator] T-1: do it\n\n  + 2 commands\n\n  Done here.');
+  });
+
+  test('keeps the layout of text that is not indented throughout', () => {
+    expect(compactOutput('a\n    b')).toBe('a\n    b');
+  });
+});
+
 describe('wait output with few lines', () => {
   test('outputLines counts content lines, after the chrome is dropped', () => {
     const raw = '⏺ [q3] no\n\n✻ Cogitated for 3s · done 4:23 AM\n\n──────────── Eval · p2 ─\n❯\n────────────\n  ⏵⏵ accept edits on (shift+tab to cycle)';

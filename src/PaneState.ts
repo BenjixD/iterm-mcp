@@ -321,7 +321,7 @@ export const EXITED_REASON = 'The agent has quit: this pane now shows a shell, s
  * blank runs collapsed.
  */
 export function compactOutput(output: string): string {
-  return collapseBlanks(chromeFree(output.split('\n').map(line => line.replace(/\s+$/, ''))));
+  return collapseBlanks(dedent(chromeFree(output.split('\n').map(line => line.replace(/\s+$/, '')))));
 }
 
 /**
@@ -331,11 +331,25 @@ export function compactOutput(output: string): string {
  */
 export function tidyOutput(output: string): string {
   const lines = output.split('\n').map(line => line.replace(/\s+$/, ''));
-  return collapseBlanks(detectUi(output) ? chromeFree(lines) : lines);
+  return collapseBlanks(detectUi(output) ? dedent(chromeFree(lines)) : lines);
+}
+
+/**
+ * opencode draws its messages behind a "┃" gutter and indents the rest: without
+ * the gutter, and with the indentation every line shares taken off, the text is
+ * the same and shorter. Only done when every line is indented, so unrelated
+ * text keeps its layout.
+ */
+function dedent(lines: string[]): string[] {
+  const plain = lines.map(line => line.replace(/^(\s*)┃ ?/, '$1'));
+  const body = plain.filter(line => line.trim() !== '');
+  const indent = body.length ? Math.min(...body.map(line => line.match(/^ */)![0].length)) : 0;
+  return indent >= 2 ? plain.map(line => line.slice(Math.min(indent, line.length))) : plain;
 }
 
 function chromeFree(lines: string[]): string[] {
   return lines
+    .filter(line => !/^\s*Press ctrl\+b to move running work to the background\s*$/.test(line))
     .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
     .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
     .filter(line => !/^\s*[❯>]\s*$/.test(line))
