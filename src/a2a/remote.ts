@@ -326,6 +326,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
         canceled = await client.cancelTask(remote.taskId);
       } catch (error) {
         noteFailure(input.projectId, task, remote.label, 'The cancel request', error as Error);
+        if ((error as Error).name === 'TaskNotCancelableError') {
+          // It finished on its side already: look now, so the mirror says so.
+          follow(input.projectId, task, remote);
+          entry.follower?.wake();
+        }
         throw error;
       }
       entry.failures = 0;

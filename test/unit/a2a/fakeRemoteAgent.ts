@@ -16,6 +16,8 @@ export async function startFakeRemote(options = {}) {
     tasks,
     requests,
     failing: false,
+    /** Fail this many more calls, then work again. */
+    failNext: 0,
     brokenStreams: false,
     rpc: (method) => requests.filter(r => r.body?.method === method),
     url: '',
@@ -72,6 +74,7 @@ export async function startFakeRemote(options = {}) {
       if (opts.token && req.headers.authorization !== `Bearer ${opts.token}`) {
         return json(res, 401, { error: 'unauthorized' }, { 'WWW-Authenticate': 'Bearer' });
       }
+      if (agent.failNext > 0) { agent.failNext--; return json(res, 500, { error: 'boom' }); }
       if (agent.failing) return json(res, 500, { error: 'boom' });
       const { id, method, params } = body;
       if (method === 'SendMessage') {
