@@ -106,11 +106,6 @@ export interface TaskEventData {
   stalled?: boolean;
 }
 
-/** On when ITERM_MCP_A2A=1. Every task_* tool, the monitor's task checks and the A2A team-file rules depend on this. */
-export function a2aEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.ITERM_MCP_A2A === '1';
-}
-
 /** The first line of `text`, cut to `max` characters with an ellipsis. */
 export function summarize(text: string, max = 120): string {
   const line = text.trim().split(/\r?\n/, 1)[0].trim();

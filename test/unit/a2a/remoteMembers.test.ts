@@ -41,8 +41,6 @@ beforeEach(() => {
 afterEach(async () => {
   await agent?.close();
   agent = undefined;
-  delete process.env.ITERM_MCP_A2A;
-  delete process.env.ITERM_MCP_A2A_HTTP;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -156,7 +154,6 @@ describe('refreshCard', () => {
 describe('the monitor skips remote members', () => {
   test('never reads, nudges or flags a remote member or its tasks', async () => {
     addRemote();
-    process.env.ITERM_MCP_A2A = '1';
     const t = store.create('team', { from: 'orchestrator', to: 'helper', message: 'work', idPrefix: 'R', remote: { label: 'helper', taskId: 'rt-1', cardUrl: 'http://x' } });
     const log = new EventLog(home);
     const read = [];
