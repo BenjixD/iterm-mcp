@@ -19,6 +19,7 @@ import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
+import { toolError } from "./ToolError.js";
 import { paneRow, projectView, readPaneText, tidyPaneText } from "./Replies.js";
 import { traceToolCall } from "./Trace.js";
 import { SpawnCounts, countSpawns } from "./Spawns.js";
@@ -45,7 +46,7 @@ async function describeProject(project: Project, outputLines = 0) {
     try {
       outputs = await TtyOutputReader.callMany(liveIds);
     } catch (error) {
-      outputError = (error as Error).message;
+      outputError = (toolError(error) as Error).message;
     }
   }
   const sessions = project.sessions.map(s => {
@@ -352,7 +353,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         sessionIds: Array.isArray(args.sessionIds) ? args.sessionIds.map(String) : [],
         timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
         settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
-        outputLines: clamp(args.outputLines, 40, 1, 200),
+        outputLines: clamp(args.outputLines, 25, 1, 200),
         returnOnApproval: args.returnOnApproval !== false,
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
@@ -388,7 +389,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const results = await new SessionIO().wait({
         sessionIds: [...labels.keys()],
         timeoutMs: clamp(args.timeoutSeconds, 60, 1, 600) * 1000,
-        outputLines: clamp(args.outputLines, 30, 1, 200),
+        outputLines: clamp(args.outputLines, 15, 1, 200),
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
@@ -612,7 +613,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (result.problem) {
         return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
       }
-      return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? `\nModel: ${result.model}` : ""}${result.warning ? `\nWarning: ${result.warning}` : ""}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}\nIt may take a few seconds to start (and may stop at a trust or permission prompt).${result.briefDelivery ? " The brief is typed in automatically once the agent's input box is ready, i.e. after any trust or permission prompt is answered." : ""} Check it with read_terminal_output.`);
+      return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? ` Model: ${result.model}.` : ""}${result.warning ? ` Warning: ${result.warning}` : ""}${result.briefPath ? ` Brief: ${result.briefPath}` : ""}${result.projectSession ? ` Registered in project ${args.projectId}.` : ""} It may stop at a trust or permission prompt${result.briefDelivery ? "; its brief is typed in once the input box is ready" : ""}. Check with wait_for_sessions.`);
     }
     default:
       throw new Error("Unknown tool");
@@ -684,7 +685,7 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
     return result;
   } catch (error) {
     traceToolCall(request.params.name, request.params.arguments, started, undefined, error, spawns);
-    throw error;
+    throw toolError(error);
   }
 };
 
