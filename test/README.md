@@ -14,6 +14,7 @@ We use Jest as our testing framework with TypeScript support via ts-jest. This g
 ## Directory Structure
 
 - `test/unit/`: Contains unit tests for individual components
+- `test/fixtures/`: Captured pane screens and team-file text the tests compare against
 - `test/tsconfig.json`: TypeScript configuration specific to tests
 
 ## Running Tests
@@ -29,9 +30,6 @@ yarn test:watch
 
 # Run tests with coverage report
 yarn test:coverage
-
-# Run e2e tests
-yarn e2e
 ```
 
 ## Writing Tests
