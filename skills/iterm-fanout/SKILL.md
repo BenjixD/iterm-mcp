@@ -53,10 +53,12 @@ Fewer workers than items, each able to run without waiting on another:
   argument); hard limit 12 per window.
 - If the whole plan is one small edit, say so and offer to do it yourself.
 
-The server lays out the panes: `create_session` with `workers: W` keeps your
-pane larger and puts the workers beside it (up to ~4), below it (~5-6), or in a
-new window. Count a spare pane the user wants (logs, dev server, shell) in `W`.
-Pass `layout` (`side`, `bottom`, `window`) only if the user asked for one.
+The server lays out the panes (`launch_agents` entries without `sessionId`, or
+`create_session` with `workers: W`): your pane stays larger and the workers go
+beside it (up to ~4), below it (~5-6), or in a new window. If the user wants a
+spare pane (logs, dev server, shell), call `create_session` with `workers: W`
+counting it first and pass each worker's pane as `sessionId`. Pass `layout`
+(`side`, `bottom`, `window`) only if the user asked for one.
 
 ## 3. Confirm with the user
 
@@ -73,22 +75,22 @@ unless the user explicitly asks). Adjust if they push back.
 
 0. Your own pane: Claude Code's server already knows it. In opencode run
    `echo $ITERM_SESSION_ID` once (the part after the colon) and pass it as
-   `orchestratorSessionId` and `sessionId` below; without a shell, leave them
-   out. Don't call `list_sessions` to find yourself.
+   `orchestratorSessionId` below; without a shell, leave it out. Don't call `list_sessions` to find yourself.
 1. `create_project`: `name`, one-line `description`, `orchestratorSessionId`,
    `designDoc` (absolute path), and `context`: what every worker shares (goal,
    key decisions, conventions, shared contracts, order of work). The server
    writes it to `TEAM.md` with a roster it keeps current. Change it later with
    `set_project_context` and tell workers to re-read the file.
-2. `create_session` with `workers: W` (and `sessionId`). It returns only the
-   worker panes, in order; assign them in that order. Never launch or type into
-   your own pane.
-3. Write every brief first (section 5), then **one** `launch_agents` call, one
-   entry per worker:
-   - `sessionId` (its pane), `workingDirectory` (repo root), `projectId`
+2. Write every brief first (section 5), then **one** `launch_agents` call, one
+   entry per worker (plus `orchestratorSessionId` in opencode). Leave `sessionId`
+   out: the server opens one worker pane per entry, in order, never using your
+   own pane. Entry:
+   - `workingDirectory` (repo root), `projectId`
    - `label`: unique short kebab-case, e.g. `api-auth`
    - `role`: one line on what it owns; shown in the roster
    - `prompt`: the brief (template below)
+   - `task`: its assignment and what done looks like (it may just say "Do the
+     Task section of your brief"); sent once the agent is up (section 6)
    - `extraArgs`: only if the user picked a permission mode, e.g.
      `--permission-mode plan`. Workers running setup commands (installs,
      builds) stop at a permission prompt for each, and only the user can answer;
@@ -105,7 +107,7 @@ unless the user explicitly asks). Adjust if they push back.
    `model-unavailable` or `unsent`, reason in `error`): don't launch again;
    `relaunch_agent` with its `sessionId` (for `model-unavailable`, a `model`
    from the error or `opencode models` in that directory).
-4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
+3. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
 
 ## 5. Write each brief
 
@@ -136,25 +138,24 @@ exists (`command -v <name>`). macOS lacks `shuf`, `timeout`, `sha256sum` and its
 `sed`/`date` flags differ; name the macOS-safe command in the brief (`jot -r 1 1
 10`, `shasum -a 256`).
 
-## 6. Check they started
+## 6. Check they started, and assign the work
 
-Call `wait_for_sessions` once with all worker session ids, `timeoutSeconds: 60`,
-`outputLines: 15`. It returns early if a worker stops at an approval prompt
-(`needsApproval`: a permission request or "Do you trust the files in this
-folder?"). Don't answer it and don't ask whether to continue: tell the user in
-one line per pane which pane (row, column, label) and what it asks, without
-blocking; the watching in step 8 reports it. Claude Code asks about trust only
-the first time in a directory. opencode has no trust prompt; its permission
-requests show "Permission required" with "Allow once / Always allow / Reject".
+With `task` entries, `launch_agents` checks that the agents came up (up to 60 s)
+and `task_send`s each healthy one its task; every entry comes back with
+`task.taskId` or `task.sent: false` and why. Never use `send_to_sessions` for
+work. An entry with `health.needsApproval` is at an approval prompt (a
+permission request or "Do you trust the files in this folder?"; Claude Code also
+asks about the project folder it is given). Don't answer it and don't ask
+whether to continue: tell the user in one line per pane which pane (row, column,
+label) and what it asks, without blocking; the watching in step 7 reports it.
+Once they've answered, `task_send` that worker its task (`to` a label or array
+of labels). opencode has no trust prompt; its permission requests show
+"Permission required" with "Allow once / Always allow / Reject".
 
-## 7. Assign the work
+Without `task` entries, call `wait_for_sessions` once with all worker session
+ids, `timeoutSeconds: 60`, `outputLines: 15`, then `task_send` as above.
 
-`task_send` with `to` (a label or array of labels) and `message` (the
-assignment and what done looks like). One call when the message is the same (it
-may just say "Do the Task section of your brief"); separate calls otherwise.
-Never use `send_to_sessions` for work.
-
-## 8. Hand over, then watch
+## 7. Hand over, then watch
 
 Give the user: the project id and where the workers are (this window around
 your pane, or which new window); a table of pane position (row, column), label,
