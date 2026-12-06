@@ -162,7 +162,7 @@ describe('withCaller', () => {
 import { checkOpencodeTab } from '../../src/OpencodeCaller.js';
 
 describe('checkOpencodeTab', () => {
-  const deps = (title, active = []) => ({ sessionTitle: async () => title, active: async () => new Set(active) });
+  const deps = (title: string | undefined, active: string[] = []) => ({ sessionTitle: async () => title, active: async () => new Set(active) });
   test('a pane showing its own session is fine', async () => {
     expect(await checkOpencodeTab('OC | Sandbox proxy JWT plan (opencode)', 'ses_1', deps('Sandbox proxy JWT plan'))).toBeUndefined();
   });
@@ -191,10 +191,10 @@ describe('opencodeExecutable', () => {
 
 describe('paneRunsAgent', () => {
   test('reads the one pane\'s tty, not the whole pane list', async () => {
-    const run = jest.fn(async () => '\n');
+    const run = jest.fn(async (_script: string) => '\n');
     expect(await paneRunsAgent('PANE-1', run)).toBeUndefined();
     expect(run).toHaveBeenCalledTimes(1);
-    const script = run.mock.calls[0][0] as string;
+    const script = run.mock.calls[0][0];
     expect(script).toContain('return tty');
     expect(script).toContain('is "PANE-1" then');
     expect(script).not.toContain('"ROW"');
