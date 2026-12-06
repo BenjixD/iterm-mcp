@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
-import { rmSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
 
@@ -61,6 +62,29 @@ describe('auth and headers', () => {
     world.projects.create({ name: 'Other' });
     expect((await c.call('GetTask', { id: 'T-1' }, { project: 'other' })).status).toBe(401);
     expect((await c.call('GetTask', { id: 'T-1' }, { project: 'nope' })).status).toBe(401);
+  });
+
+  test('a project that is not in the registry is not served, even if its files exist', async () => {
+    const dir = join(world.home, 'projects', 'ghost');
+    mkdirSync(join(dir, 'a2a'), { recursive: true });
+    const token = world.tokens.issue('ghost', 'orchestrator');
+    writeFileSync(join(dir, 'TEAM.md'), '# ghost');
+    expect(world.tokens.resolve('ghost', token)).toBe('orchestrator');
+    expect((await c.call('GetTask', { id: 'T-1' }, { project: 'ghost', token, label: 'orchestrator' })).status).toBe(401);
+    expect((await fetch(`${c.base}/p/ghost/agents/orchestrator/.well-known/agent-card.json`)).status).toBe(404);
+    const exec = await fetch(`${c.base}/_agent/p/ghost/orchestrator/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'agent/listTasks', params: {} }),
+    });
+    expect(exec.status).toBe(401);
+  });
+
+  test('a deleted project is not served, and its tokens are archived with it', async () => {
+    world.projects.delete('team');
+    expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(401);
+    expect((await fetch(`${c.base}/p/team/agents/api/.well-known/agent-card.json`)).status).toBe(404);
+    expect(world.tokens.resolve('team', world.guest)).toBeUndefined();
   });
 
   test('a token for a member that left the roster is 401', async () => {

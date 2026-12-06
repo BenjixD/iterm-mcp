@@ -1,11 +1,12 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
 import { SERVER_INSTRUCTIONS } from '../../src/instructions.js';
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
+import { TokenStore } from '../../src/a2a/tokens.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
@@ -63,6 +64,50 @@ describe('ProjectStore', () => {
     const p = store.create({ name: 'P' });
     store.delete(p.id);
     expect(store.list()).toEqual([]);
+  });
+
+  describe('deleting a project and its folder', () => {
+    test('old remote tokens do not come back when a project of the same name is created', () => {
+      const tokens = new TokenStore(home);
+      const p = store.create({ name: 'Team' });
+      const token = tokens.issue(p.id, 'guest');
+      expect(tokens.resolve(p.id, token)).toBe('guest');
+      store.delete(p.id);
+      const again = store.create({ name: 'Team' });
+      expect(again.id).toBe(p.id);
+      expect(tokens.resolve(again.id, token)).toBeUndefined();
+      expect(tokens.has(again.id, 'guest')).toBe(false);
+    });
+
+    test('moves the whole folder to archive/<id>-<timestamp>', () => {
+      const p = store.create({ name: 'Team' });
+      const dir = join(home, 'projects', p.id);
+      new TokenStore(home).issue(p.id, 'guest');
+      mkdirSync(join(dir, 'tasks'), { recursive: true });
+      writeFileSync(join(dir, 'tasks', 'T-1.json'), '{}');
+      writeFileSync(join(dir, 'events.jsonl'), 'e\n');
+      const { archivedTo } = store.delete(p.id);
+      expect(existsSync(dir)).toBe(false);
+      expect(archivedTo).toMatch(/archive[\\/]team-\d{4}-\d{2}-\d{2}T[\d-]+Z$/);
+      expect(readdirSync(join(home, 'archive'))).toHaveLength(1);
+      for (const f of ['TEAM.md', 'events.jsonl', join('tasks', 'T-1.json'), join('a2a', 'tokens.json')]) expect(existsSync(join(archivedTo, f))).toBe(true);
+    });
+
+    test('deleting twice in a row archives to two folders', () => {
+      const first = store.create({ name: 'Team' });
+      const a = store.delete(first.id).archivedTo;
+      const second = store.create({ name: 'Team' });
+      const b = store.delete(second.id).archivedTo;
+      expect(a).not.toBe(b);
+      expect(readdirSync(join(home, 'archive'))).toHaveLength(2);
+    });
+
+    test('create never reuses a folder that exists without a registry entry', () => {
+      mkdirSync(join(home, 'projects', 'team'), { recursive: true });
+      mkdirSync(join(home, 'projects', 'team-2'), { recursive: true });
+      expect(store.create({ name: 'Team' }).id).toBe('team-3');
+      expect(store.create({ name: 'Team' }).id).toBe('team-4');
+    });
   });
 
   test('slugify', () => {

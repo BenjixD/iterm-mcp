@@ -147,7 +147,8 @@ export default class ProjectStore {
     return this.mutate((data, touch) => {
       const base = slugify(name);
       let id = base;
-      for (let n = 2; data.projects.some(p => p.id === id); n++) {
+      // A folder with no registry entry (left by a crash, or restored by hand) is never reused: its tokens, tasks and events are not this project's.
+      for (let n = 2; data.projects.some(p => p.id === id) || existsSync(join(this.home, 'projects', id)); n++) {
         id = `${base}-${n}`;
       }
       const project: Project = {
@@ -290,13 +291,31 @@ export default class ProjectStore {
     });
   }
 
-  delete(projectId: string): Project {
-    return this.mutate(data => {
+  /**
+   * Removes the project from the registry and moves its folder (tokens, tasks,
+   * events, cards) to $ITERM_MCP_HOME/archive/<id>-<timestamp>/, so nothing is
+   * lost and all of its tokens stop working. Returns where the folder went
+   * (undefined if the project had none).
+   */
+  delete(projectId: string): { project: Project; archivedTo?: string } {
+    const project = this.mutate(data => {
       const index = data.projects.findIndex(p => p.id === projectId);
       if (index === -1) throw new Error(`Unknown project: ${projectId}`);
       const [removed] = data.projects.splice(index, 1);
       return removed;
     });
+    const dir = join(this.home, 'projects', project.id);
+    if (!existsSync(dir)) return { project };
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    let target = join(this.home, 'archive', `${project.id}-${stamp}`);
+    for (let n = 2; existsSync(target); n++) target = join(this.home, 'archive', `${project.id}-${stamp}-${n}`);
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+      renameSync(dir, target);
+    } catch (error) {
+      throw new Error(`Project ${project.id} was removed from the registry, but its folder ${dir} could not be moved to ${target}: ${(error as Error).message}. Move it by hand; create_project will not reuse it.`);
+    }
+    return { project, archivedTo: target };
   }
 
   /** Records the pane of an agent launched with a known session id. One record per pane. */

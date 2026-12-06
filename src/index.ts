@@ -708,7 +708,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "delete_project",
-        description: "Deletes a project from the registry. Panes stay open unless closeSessions is true. Only set closeSessions after the user has confirmed closing the project's panes.",
+        description: "Deletes a project from the registry and moves its folder (tokens, tasks, events) to $ITERM_MCP_HOME/archive/, so all its tokens stop working. Panes stay open unless closeSessions is true. Only set closeSessions after the user has confirmed closing the project's panes.",
         inputSchema: {
           type: "object",
           properties: {
@@ -1116,9 +1116,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
           }
         }
       }
-      store.delete(project.id);
-      for (const label of ["orchestrator", ...project.sessions.filter(s => s.kind === "agent").map(s => s.label)]) dropMemberToken(project.id, label, store.home);
-      return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
+      const { archivedTo } = store.delete(project.id);
+      return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}`);
     }
     case "relaunch_agent": {
       const args = request.params.arguments ?? {};
