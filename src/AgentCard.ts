@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import {
-  A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, MCP_TASKS_BINDING_URI, Message, TEAM_EXTENSION_URI, memberInterfaceUrl,
+  A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, Message, TEAM_EXTENSION_URI, memberInterfaceUrl,
 } from './A2ATypes.js';
 import type ProjectStore from './ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from './ProjectStore.js';
@@ -17,6 +17,8 @@ import { slugify } from './ProjectStore.js';
  *   <project dir>/agents/<label>/agent-card.json
  *
  * Cards hold no pane ids, paths or other local data; those stay in projects.json.
+ * Their one interface is JSON-RPC, with a placeholder URL: the daemon serves
+ * the card with its real address (src/a2a/servedCard.ts).
  *
  * A remote member we call (kind 'remote' with a cardUrl) has the card it
  * published instead: fetched once, stored as its agent-card.json, and
@@ -135,7 +137,7 @@ export function buildAgentCard(project: Project, member: ProjectSession | typeof
     description,
     supportedInterfaces: [{
       url: memberInterfaceUrl(project.id, label),
-      protocolBinding: MCP_TASKS_BINDING_URI,
+      protocolBinding: JSONRPC_BINDING,
       protocolVersion: A2A_PROTOCOL_VERSION,
     }],
     version: packageVersion(),
