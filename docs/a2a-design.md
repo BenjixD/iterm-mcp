@@ -191,7 +191,7 @@ results:
 
 | Event | Nudge typed into | Text after the sender marker |
 | --- | --- | --- |
-| new task | assignee | `T-7: <summary> (task_get "T-7" for the full task)` |
+| new task | assignee | `T-7: <summary> (task_get T-7)` |
 | reply | assignee | `T-7 reply: <summary> (task_get "T-7" for the full text)` |
 | cancel | assignee | `T-7 canceled: <reason or "no reason given">. Stop work on it.` |
 | assignee sets input-required / auth-required / completed / failed / rejected | sender, **only if the sender is a worker** | `T-7 <state>: <summary>` |

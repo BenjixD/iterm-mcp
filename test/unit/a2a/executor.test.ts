@@ -307,7 +307,7 @@ describe('local members on the A2A endpoint', () => {
     expect(status).toBe(200);
     expect(body.result.task.metadata[ITERM_META]).toEqual({ from: 'api', to: 'web' });
     expect(store.get('team', 'T-1').metadata[ITERM_META]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
-    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get "T-1" for the full task)' }]);
+    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get T-1)' }]);
   });
 
   test('local callers get the nudge result next to the task; remote callers get the plain shape', async () => {
