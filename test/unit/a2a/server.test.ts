@@ -1,6 +1,7 @@
 // @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { issueRemoteToken } from '../../../src/a2a/tokens.js';
 import { join } from 'node:path';
 import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
@@ -85,6 +86,41 @@ describe('auth and headers', () => {
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(401);
     expect((await fetch(`${c.base}/p/team/agents/api/.well-known/agent-card.json`)).status).toBe(404);
     expect(world.tokens.resolve('team', world.guest)).toBeUndefined();
+  });
+
+  test('an expired token is 401 with the RFC 6750 header, on the A2A and the executor endpoint', async () => {
+    const tokensFile = join(world.home, 'projects', 'team', 'a2a', 'tokens.json');
+    const data = JSON.parse(readFileSync(tokensFile, 'utf8'));
+    for (const t of data.tokens) if (t.label === 'guest' || t.label === 'api') t.expiresAt = new Date(Date.now() - 1000).toISOString();
+    writeFileSync(tokensFile, JSON.stringify(data));
+    const expected = 'Bearer error="invalid_token", error_description="expired"';
+    const a2a = await c.call('GetTask', { id: 'T-1' });
+    expect(a2a.status).toBe(401);
+    expect(a2a.headers.get('www-authenticate')).toBe(expected);
+    const exec = await fetch(`${c.base}/_agent/p/team/api/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${world.local.api}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'agent/listTasks', params: {} }),
+    });
+    expect(exec.status).toBe(401);
+    expect(exec.headers.get('www-authenticate')).toBe(expected);
+    expect((await c.call('GetTask', { id: 'T-1' }, { token: world.other })).status).toBe(200);
+    const wrong = await c.call('GetTask', { id: 'T-1' }, { token: 'itm_wrong' });
+    expect(wrong.headers.get('www-authenticate')).toBe('Bearer realm="a2a", error="invalid_token"');
+  });
+
+  test('a rotated-out token works until its grace window ends, then is 401', async () => {
+    const next = issueRemoteToken(world.projects, world.tokens, 'team', 'guest').token;
+    expect((await c.call('GetTask', { id: 'T-1' }, { token: next })).status).toBe(200);
+    expect((await c.call('GetTask', { id: 'T-1' }, { token: world.guest })).status).toBe(200);
+    const tokensFile = join(world.home, 'projects', 'team', 'a2a', 'tokens.json');
+    const data = JSON.parse(readFileSync(tokensFile, 'utf8'));
+    for (const t of data.tokens) if (t.graceUntil) t.graceUntil = new Date(Date.now() - 1000).toISOString();
+    writeFileSync(tokensFile, JSON.stringify(data));
+    const old = await c.call('GetTask', { id: 'T-1' }, { token: world.guest });
+    expect(old.status).toBe(401);
+    expect(old.headers.get('www-authenticate')).not.toMatch(/expired/);
+    expect((await c.call('GetTask', { id: 'T-1' }, { token: next })).status).toBe(200);
   });
 
   test('a token for a member that left the roster is 401', async () => {

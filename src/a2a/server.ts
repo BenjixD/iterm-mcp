@@ -201,7 +201,8 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     sendJson(res, 200, servedCard(stored, port, project.id, label), { 'Cache-Control': 'no-cache' });
   }
 
-  function unauthorized(res: ServerResponse, token: string | undefined): void {
+  function unauthorized(res: ServerResponse, token: string | undefined, expired = false): void {
+    if (expired) return sendJson(res, 401, { error: 'Token expired' }, { 'WWW-Authenticate': 'Bearer error="invalid_token", error_description="expired"' });
     sendJson(res, 401, { error: token ? 'Invalid or revoked token' : 'Missing bearer token' }, {
       'WWW-Authenticate': token ? 'Bearer realm="a2a", error="invalid_token"' : 'Bearer realm="a2a"',
     });
@@ -212,7 +213,9 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
 
     const token = bearer(req);
     const project = service.projects.get(projectId);
-    const sender = token && project ? tokens.resolve(project.id, token) : undefined;
+    const check = token && project ? tokens.lookup(project.id, token) : undefined;
+    if (check?.status === 'expired') return unauthorized(res, token, true);
+    const sender = check?.status === 'valid' ? check.label : undefined;
     const senderMember = sender && project ? member(project, sender) : undefined;
     if (!project || !sender || !senderMember) return unauthorized(res, token);
     if (!member(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
@@ -231,10 +234,10 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     const token = bearer(req);
     const project = service.projects.get(projectId);
     if (!project || !token || !member(project, label)) return unauthorized(res, token);
-    if (!tokens.verify(project.id, label, token)) {
-      if (tokens.resolve(project.id, token)) return sendJson(res, 403, { error: `This token does not belong to ${label}` });
-      return unauthorized(res, token);
-    }
+    const check = tokens.lookup(project.id, token);
+    if (check.status === 'expired') return unauthorized(res, token, true);
+    if (check.status !== 'valid') return unauthorized(res, token);
+    if (check.label !== label) return sendJson(res, 403, { error: `This token does not belong to ${label}` });
 
     return serveRpc(req, res, async (request, signal) => {
       if (!isExecutorMethod(request.method)) throw new RpcError(RPC_CODES.MethodNotFound, `Method not found: ${request.method}`);

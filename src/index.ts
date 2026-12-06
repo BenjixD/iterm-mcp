@@ -281,20 +281,22 @@ const remoteToolSchemas = (): ListToolsResult["tools"] => [
 const tokenToolSchemas = (): ListToolsResult["tools"] => [
   {
     name: "a2a_issue_token",
-    description: "Orchestrator only. Lets a remote A2A agent (built on an A2A SDK, running outside iTerm) send tasks to this project's members over HTTP. Adds the remote member `label` to the project if it is not there, and returns a bearer token, once; only its hash is kept. Issuing again for the same label replaces the token. The token decides who the sender is: tasks from it come from `label`. Returns the token and URL templates for the members' Agent Cards.",
+    description: "Orchestrator only. Lets a remote A2A agent (built on an A2A SDK, running outside iTerm) send tasks to this project's members over HTTP. Adds the remote member `label` to the project if it is not there, and returns a bearer token, once, with its expiresAt; only its hash is kept. Issuing again for the same label rotates it: you get a new token, and the old one keeps working for graceMinutes, then is dropped. An expired token gets 401. The token decides who the sender is: tasks from it come from `label`. Returns the token and URL templates for the members' Agent Cards.",
     inputSchema: {
       type: "object",
       properties: {
         projectId: projectIdProperty,
         label: { type: "string", description: "The remote member's name, e.g. 'adk-reviewer'. Letters, digits, '.', '_', '-'. Not 'orchestrator'." },
-        role: { type: "string", description: "One line on what this remote agent does. Listed in the team file." }
+        role: { type: "string", description: "One line on what this remote agent does. Listed in the team file." },
+        ttlDays: { type: "number", description: "Days the token is valid (default 30, max 365)." },
+        graceMinutes: { type: "number", description: "When rotating: minutes the label's previous token keeps working (default 10, max 1440; 0 revokes it at once)." }
       },
       required: ["projectId", "label"]
     }
   },
   {
     name: "a2a_revoke_token",
-    description: "Orchestrator only. Revokes the bearer token of a remote A2A member: its next request gets 401. The member stays on the roster and keeps its tasks.",
+    description: "Orchestrator only. Revokes the bearer token of a remote A2A member, one in a rotation grace window too: its next request gets 401. The member stays on the roster and keeps its tasks.",
     inputSchema: {
       type: "object",
       properties: {
@@ -302,6 +304,17 @@ const tokenToolSchemas = (): ListToolsResult["tools"] => [
         label: { type: "string", description: "The remote member's name." }
       },
       required: ["projectId", "label"]
+    }
+  },
+  {
+    name: "a2a_list_tokens",
+    description: "Orchestrator only. Lists the project's tokens by label: kind (member or remote), createdAt, expiresAt, and whether a rotation grace window is open. Never shows tokens or hashes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty
+      },
+      required: ["projectId"]
     }
   }
 ];
