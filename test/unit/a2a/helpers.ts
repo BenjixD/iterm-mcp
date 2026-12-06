@@ -42,7 +42,7 @@ export function makeWorld(options = {}) {
     store, projects, events, gateway,
     send: async (messages) => messages.map(m => { sent.push(m); return { sessionId: m.sessionId, ok: true }; }),
   });
-  const server = createA2AServer({ home, service, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens });
+  const server = createA2AServer({ home, service, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens, ...(options.maxOpen ? { maxOpen: options.maxOpen } : {}) });
   return { home, projects, events, store, tokens, service, sent, gateway, gatewayCalls, server, guest, other, local };
 }
 

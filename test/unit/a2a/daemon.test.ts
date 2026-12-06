@@ -1,11 +1,12 @@
 // @ts-nocheck
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
-import { AlreadyRunningError, startDaemon } from '../../../src/a2a/daemon.js';
+import { EventEmitter } from 'node:events';
+import { AlreadyRunningError, guardAgainstCrashes, startDaemon } from '../../../src/a2a/daemon.js';
 import { daemonInfoPath, daemonRequest, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
 
 let home, daemons, gatewayState;
@@ -222,5 +223,25 @@ describe('daemonClient', () => {
     await expect(daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'bad', message: 'hi' }, options)).rejects.toThrow('TaskNotFoundError: no such remote');
     await expect(daemonRequest('/_admin/remote/send', { projectId: 'p' }, options)).rejects.toThrow(/^Error: from is required|^Error: .*required/);
     await expect(daemonRequest('/_admin/nope', {}, options)).rejects.toThrow(/^Error: Unknown admin endpoint/);
+  });
+});
+
+describe('guardAgainstCrashes', () => {
+  test('a stray rejection is logged and the daemon keeps serving; an uncaught exception stops it cleanly', async () => {
+    const proc = new EventEmitter();
+    const stop = jest.fn(async () => {});
+    const exit = jest.fn();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    guardAgainstCrashes({ stop }, proc as never, exit);
+
+    proc.emit('unhandledRejection', new Error('a store error'));
+    expect(stop).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringContaining('a store error'));
+
+    proc.emit('uncaughtException', new Error('boom'));
+    await new Promise(r => setTimeout(r, 10));
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(exit).toHaveBeenCalledWith(1);
+    log.mockRestore();
   });
 });

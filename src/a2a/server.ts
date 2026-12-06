@@ -46,6 +46,8 @@ export interface A2AServerDeps {
   holdMs?: number;
   /** Comment line on idle streams. Default 15 s. */
   keepAliveMs?: number;
+  /** Requests served at once (streams and held requests count); more get 503. Default 256. */
+  maxOpen?: number;
 }
 
 export interface A2AServer {
@@ -59,6 +61,7 @@ export interface A2AServer {
 
 const MAX_BODY = 1024 * 1024;
 export const DEFAULT_HOLD_MS = 10 * 60 * 1000;
+export const DEFAULT_MAX_OPEN = 256;
 const HOST = '127.0.0.1';
 
 const PUSH_METHODS = ['CreateTaskPushNotificationConfig', 'GetTaskPushNotificationConfig', 'ListTaskPushNotificationConfigs', 'DeleteTaskPushNotificationConfig'];
@@ -153,6 +156,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   const home = deps.home;
   const tokens = deps.tokens ?? new TokenStore(home);
   const holdMs = deps.holdMs ?? DEFAULT_HOLD_MS;
+  const maxOpen = deps.maxOpen ?? DEFAULT_MAX_OPEN;
   const streamDeps: StreamDeps = { store: service.store, events: service.events, home, pollMs: deps.pollMs ?? 500, keepAliveMs: deps.keepAliveMs ?? 15_000 };
   const aborts = new Set<AbortController>();
   /** Requests being served, with the token that let them in: a token that stops being valid ends them (cutOff). */
@@ -278,15 +282,20 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   }
 
   function sweep(): void {
-    const checks = new Map<string, TokenCheck>();
-    for (const entry of [...open]) {
-      const key = `${entry.projectId}\n${entry.token}`;
-      let check = checks.get(key);
-      if (!check) {
-        check = service.projects.get(entry.projectId) ? tokens.lookup(entry.projectId, entry.token) : { status: 'unknown' };
-        checks.set(key, check);
+    // A timer callback that throws takes the whole daemon down; a failed look (a file being replaced) is retried on the next tick.
+    try {
+      const checks = new Map<string, TokenCheck>();
+      for (const entry of [...open]) {
+        const key = `${entry.projectId}\n${entry.token}`;
+        let check = checks.get(key);
+        if (!check) {
+          check = service.projects.get(entry.projectId) ? tokens.lookup(entry.projectId, entry.token) : { status: 'unknown' };
+          checks.set(key, check);
+        }
+        if (check.status !== 'valid') cutOff(entry, check.status === 'expired');
       }
-      if (check.status !== 'valid') cutOff(entry, check.status === 'expired');
+    } catch {
+      // retried on the next tick
     }
   }
 
@@ -301,6 +310,10 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   async function serveRpc(req: IncomingMessage, res: ServerResponse, auth: { projectId: string; token: string }, run: (request: RpcRequest, signal: AbortSignal) => Promise<void>): Promise<void> {
     if (!/^application\/(json|[\w.+-]+\+json)\s*(;|$)/i.test(req.headers['content-type'] ?? '')) {
       return sendJson(res, 415, rpcFailure(null, a2aError('ContentTypeNotSupportedError', 'Content-Type must be application/json')));
+    }
+
+    if (open.size >= maxOpen) {
+      return sendJson(res, 503, rpcFailure(null, new RpcError(RPC_CODES.InternalError, 'Too many open requests; try again shortly')), { 'Retry-After': '5' });
     }
 
     let id: RpcId = null;

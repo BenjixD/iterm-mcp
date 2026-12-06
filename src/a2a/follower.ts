@@ -281,7 +281,7 @@ export class TaskFollower {
         } catch (error) {
           if (this.stopped) break;
           if (error instanceof A2AClientError && error.name === 'UnsupportedOperationError') this.noStream = true;
-          else this.options.onFailure(error as Error);
+          else this.fail(error as Error);
         }
         if (this.stopped) break;
         this.delay = changed ? this.min : Math.min(this.delay * 2, this.max);
@@ -289,6 +289,15 @@ export class TaskFollower {
       }
     } finally {
       this.stopped = true;
+    }
+  }
+
+  /** Reports a failure; the report itself failing (a store error) must not end the loop or reject done. */
+  private fail(error: Error): void {
+    try {
+      this.options.onFailure(error);
+    } catch {
+      // keep following; the next attempt reports again
     }
   }
 
