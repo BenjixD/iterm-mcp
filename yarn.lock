@@ -1825,6 +1825,7 @@ __metadata:
     zod: "npm:^4.2.0"
   bin:
     iterm-mcp: ./build/index.js
+    iterm-mcp-a2a: ./build/a2a/daemon.js
   languageName: unknown
   linkType: soft
 

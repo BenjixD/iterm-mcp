@@ -1,6 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import { compactOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../src/PaneState.js';
+import { compactOutput, tidyOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../src/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
 import { paneRunner } from './paneRunner.js';
 
@@ -182,6 +182,48 @@ describe('compactOutput', () => {
   test('drops agent UI chrome', () => {
     const raw = '\n  Ran 1 shell command\n\n⏺ [q1] no\n\n✻ Brewed for 3s · done 3:35 AM\n\n──────────────────────────────── Eval guess game · p1 ─\n❯ ';
     expect(compactOutput(raw)).toBe('  Ran 1 shell command\n\n⏺ [q1] no');
+  });
+});
+
+describe('tidyOutput', () => {
+  test('cuts trailing spaces and collapses blank runs on a plain shell pane, but keeps its rule lines', () => {
+    expect(tidyOutput('\n\n$ ls   \na\n\n\n\n--------------------\nb  \n\n\n')).toBe('$ ls\na\n\n--------------------\nb');
+  });
+
+  test('drops agent chrome when an agent UI is on screen', () => {
+    const raw = '\n  Ran 1 shell command\n\n⏺ [q1] no\n\n✻ Brewed for 3s · done 3:35 AM\n\n──────────── Eval · p1 ─\n❯ \n  ⏵⏵ accept edits on (shift+tab to cycle)';
+    expect(tidyOutput(raw)).toBe('  Ran 1 shell command\n\n⏺ [q1] no');
+  });
+});
+
+describe('compactOutput: opencode gutter and indentation', () => {
+  test('drops the ┃ gutter, the indentation every line shares and the background hint', () => {
+    const raw = '  ┃  [from orchestrator] T-1: do it\n\n     + 2 commands\n\n     Done here.\n     Press ctrl+b to move running work to the background';
+    expect(compactOutput(raw)).toBe('[from orchestrator] T-1: do it\n\n  + 2 commands\n\n  Done here.');
+  });
+
+  test('keeps the layout of text that is not indented throughout', () => {
+    expect(compactOutput('a\n    b')).toBe('a\n    b');
+  });
+});
+
+describe('tidyOutput on opencode screens', () => {
+  test('drops the input box, border and footer, keeping the conversation', () => {
+    const out = tidyOutput(opencode(['Done: 3 files changed.']));
+    expect(out).toContain('Done: 3 files changed.');
+    expect(out).not.toMatch(/╹▀|ctrl\+p|Build ·/);
+  });
+
+  test('keeps the model line when opencode calls the model unavailable, and text typed in the box', () => {
+    const screen = fixture('opencode-model-unavailable.txt');
+    const out = tidyOutput(screen);
+    expect(out).toMatch(/\[input box\] Reply with exactly: hello there/);
+    expect(out).toMatch(/\[input box\] .*\(unavailable\)/);
+    expect(out).not.toMatch(/╹▀/);
+  });
+
+  test('keepChrome leaves the screen whole', () => {
+    expect(tidyOutput(opencode(['x']), { keepChrome: true })).toMatch(/╹▀/);
   });
 });
 

@@ -102,13 +102,13 @@ describe('task_send', () => {
     const [r] = await call('task_send', { to: 'api', message: 'Add retry to the billing client\nwith backoff' });
     expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: true });
     expect(store.get('team', 'T-1').status.state).toBe('TASK_STATE_SUBMITTED');
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get "T-1" for the full task)' }]);
+    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get T-1)' }]);
     expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBe(API);
   });
 
   test('cuts the summary to 120 characters', async () => {
     await call('task_send', { to: 'api', message: 'x'.repeat(300) });
-    expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get "T-1" for the full task)`);
+    expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get T-1)`);
     expect(sent[0].text.length).toBeLessThan(220);
   });
 
@@ -120,7 +120,7 @@ describe('task_send', () => {
       { taskId: 'T-2', to: 'web', nudged: true },
     ]);
     expect(sent.map(m => m.sessionId)).toEqual([WEB]);
-    expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get "T-2" for the full task)');
+    expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get T-2)');
     expect(store.get('team', 'T-1').metadata[ITERM_META].toSessionId).toBeUndefined();
   });
 
@@ -327,7 +327,7 @@ describe('task_reply', () => {
   test('adds the message, puts an input-required task back to working and nudges the assignee', async () => {
     const r = await call('task_reply', { taskId: 'T-1', message: '60s\nplease' });
     expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: true });
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get "T-1" for the full text)' }]);
+    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get T-1)' }]);
     expect(store.get('team', 'T-1').history.at(-1).parts[0].text).toBe('60s\nplease');
   });
 
