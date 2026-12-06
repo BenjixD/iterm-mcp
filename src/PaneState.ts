@@ -23,7 +23,7 @@ export type AgentUi = 'claude' | 'opencode';
 export type PaneState = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
-export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
+export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on|· \/effort|← for agents/i;
 const OPENCODE_UI_PATTERN = /ctrl\+p commands|esc interrupt|╹▀▀▀/;
 
 const CLAUDE_BUSY = /esc to interrupt/i;

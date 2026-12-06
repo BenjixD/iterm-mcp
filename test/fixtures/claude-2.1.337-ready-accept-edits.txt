@@ -1,0 +1,13 @@
+Last login: Sun Dec  6 00:59:31 on ttys015
+Sigma Computing
+Authorized use only. Activity may be monitored.
+
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Sonnet 5.5 · Claude Enterprise
+ ▝▝   ▝▝   /…/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T/opencode/cap
+
+────────────────────────────────────────────────────────────────────── capture ─
+❯ Try "refactor <filepath>"
+────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)
+

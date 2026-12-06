@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
+import * as fs from 'node:fs';
 import { paneRunner } from './paneRunner.js';
 import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../src/SessionIO.js';
 
@@ -258,6 +259,13 @@ describe('detectApprovalPrompt', () => {
     expect(prompt).toContain('Do you want to proceed?');
     expect(prompt).toContain('1. Yes');
     expect(detectApprovalPrompt(TRUST)).toContain('Do you trust the files in this folder?');
+  });
+
+  test('recognises the real Claude Code 2.1.337 trust question and read permission', () => {
+    const fx = (name: string) => fs.readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), 'utf8');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-trust-prompt'))).toContain('Is this a project you created or one you trust?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-permission-read'))).toContain('Do you want to proceed?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-ready-accept-edits'))).toBeNull();
   });
 
   test('recognises Claude Code\'s add-directory prompt', () => {
