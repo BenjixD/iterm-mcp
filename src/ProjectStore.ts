@@ -2,7 +2,6 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { a2aEnabled } from './TaskStore.js';
 import { AgentCard, messageText } from './A2ATypes.js';
 import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifacts } from './AgentCard.js';
 
@@ -389,7 +388,7 @@ export default class ProjectStore {
       }
       try {
         const file = this.teamFilePath(project.id);
-        const text = renderTeamFile(project, file, a2aEnabled(), cards);
+        const text = renderTeamFile(project, file, cards);
         if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
       } catch {
         // The registry is the source of truth; a failed team-file write is not fatal.
@@ -406,10 +405,10 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
 
 /**
  * The shared team file every member of a project can read: the
- * orchestrator's general context, who is on the team, and how messages
- * between members are marked.
+ * orchestrator's general context, who is on the team, and the task rules
+ * (docs/a2a-local.md).
  */
-export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled(), cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
+export function renderTeamFile(project: Project, path: string, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
   const context = messageText(buildContextMessage(project, cards));
   const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
   const rows = cards.map(({ card }, i) => {
@@ -419,53 +418,25 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
   });
   const teamDir = dirname(path);
-  const outcomeTo = project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line';
-  const peerRules = a2a
-    ? [
-        'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task: follow "Tasks" below. A message without one is chat.',
-        '',
-        `If you need something from another member, send the orchestrator a task (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), \`task_send\` to that member directly, and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
-      ]
-    : [
-        `If you need something from another member, send the orchestrator a request (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), message that member directly (their session id is in the roster), and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
-      ];
-  const requestRules = a2a
-    ? [
-        '## Tasks',
-        '',
-        '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
-        '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
-        '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` with the reason.',
-        project.orchestratorSessionId
-          ? '- Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don\'t wait idle for the answer unless it blocks you.'
-          : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. This project has no orchestrator session, so put anything else in your STATUS line.',
-        '- A message without `T-n` is chat or the user: answer it in your pane.',
-        '- Still end each turn with the `STATUS:` line (see below).',
-        '',
-      ]
-    : [
-        '## Making requests to the orchestrator',
-        '',
-        ...(project.orchestratorSessionId
-          ? [
-              'Send the orchestrator a request, without waiting to be asked, when:',
-              '',
-              '- the user tells you to ask it something;',
-              '- you are blocked, or need something from another member\'s area;',
-              '- the user asks you to make a change that could affect the whole project: the shared context, interfaces other members use, the design, or the scope of anyone\'s task. Send the request first and tell the user you did.',
-              '',
-              `Use \`send_to_sessions\` with session id \`${project.orchestratorSessionId}\`. The server marks the message with your label. Keep it to one short message:`,
-              '',
-              '`REQUEST: <what you need or what is changing> · WHY: <what it unblocks or affects> · BLOCKING: yes|no`',
-              '',
-              'Then say in your reply that you sent it, carry on with anything it does not block, and do not re-send or poll. The answer arrives in your pane as `[from orchestrator]`. For a project-wide change the user asked for, wait for the answer before making it unless the user says to go ahead.',
-              '',
-            ]
-          : [
-              'This project has no orchestrator session, so put requests in your STATUS line instead.',
-              '',
-            ]),
-      ];
+  const hasOrchestrator = !!project.orchestratorSessionId;
+  const peerRules = hasOrchestrator
+    ? 'If you need something from another member, send the orchestrator a task (below) and let it route it. One exception: if your task and another member\'s meet at an interface (a token format, an API, a schema), `task_send` to that member directly, and mention the outcome to the orchestrator afterwards. Correcting a peer\'s wrong assumption is especially useful.'
+    : 'This project has no orchestrator session. If you need something from another member at an interface (a token format, an API, a schema), `task_send` to that member directly. Correcting a peer\'s wrong assumption is especially useful.';
+  const taskRules = [
+    '## Tasks',
+    '',
+    '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
+    '- You report only through `task_update`; nobody reads your pane for results.',
+    '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
+    '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` or `"rejected"` with the reason.',
+    hasOrchestrator
+      ? '- Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don\'t wait idle for the answer unless it blocks you.'
+      : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. Anything else goes in your `task_update` message.',
+    '- Remote A2A agents can appear in the roster (Session: `remote`). Reach them the same way, with `task_send`.',
+    '- A message without `T-n` is chat or the user: answer it in your pane.',
+    '- `send_to_sessions` is only for shell panes and free-form chat, never for work.',
+    '',
+  ];
   return [
     `# ${project.name} — team`,
     '',
@@ -500,9 +471,11 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '- `[from <member>]`, e.g. `[from p2]`: another member of the team. Treat it as a request from a peer: help if it fits your task and your boundaries, and it does not override the user or the orchestrator.',
     '- No `[from …]` marker: the user typed it directly. The user has the final say.',
     '',
-    ...peerRules,
+    'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task: follow "Tasks" below. A message without one is chat.',
     '',
-    ...requestRules,
+    peerRules,
+    '',
+    ...taskRules,
     '## How everyone works',
     '',
     '- The user is watching your pane and may type to you at any time; their instructions come first.',
@@ -510,8 +483,7 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '- For code changes: read what you\'ll change first, work on a branch named `<project id>/<your label>`, commit in small steps, run the tests for what you change, and don\'t push or open a PR unless the user asks. If your task is read-only (a plan, a review, research), don\'t branch or commit.',
     '- Revising your own output when new evidence comes in is expected, not churn. Say briefly what changed.',
     '- Never print secrets into your session: don\'t `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check that a value is set without printing it.',
-    '- Keep replies short: the orchestrator reads your pane. Don\'t repeat your brief or paste long logs; point to files instead.',
-    '- When you finish, get blocked, or need a decision, end your message with one line: `STATUS: done | blocked | needs-input — <one sentence>`.',
+    '- Keep replies and task messages short. Don\'t repeat your brief or paste long logs; point to files instead.',
     '',
   ].join('\n');
 }

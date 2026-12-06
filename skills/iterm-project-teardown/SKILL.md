@@ -2,7 +2,7 @@
 name: iterm-project-teardown
 description: Wind down a whole iTerm project — check for unfinished or uncommitted work, then, after the user confirms, close some or all of its panes and remove the project. Use when the user asks to close, clean up, stop or tear down a project, or when every worker in a project reports done. For closing a single finished worker, use iterm-project-status.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__task_list
 ---
 
 # Tear down a project
@@ -19,9 +19,11 @@ delete the project without the user's explicit yes in this conversation**,
 even if you started this skill yourself because the work looked finished.
 
 1. **Find the project** from `$ARGUMENTS`, or `list_projects` and ask.
-2. **Check each open pane.** `get_project` with `outputLines: 30`. Note any
-   worker that is still working, waiting for input, or reported
-   `STATUS: blocked`/`needs-input`.
+2. **Check for open tasks.** `task_list` with the project id (the
+   orchestrator sees every task). Note any task not `completed`, `failed`,
+   `canceled` or `rejected`, and which worker holds it, especially
+   `input-required`. Then `get_project` with `outputLines: 15` for pane health
+   only: a permission prompt, a crash.
 3. **Check for unsaved work.** For each agent session with a
    `workingDirectory`, see whether the repo has uncommitted changes or
    unpushed commits (`git -C <dir> status --short` and
