@@ -344,13 +344,13 @@ describe('compare', () => {
       report('a2a', true, { costUsd: 1.5, wallSeconds: 250, toolResultBytes: 3500, tasksCreated: 10, stalledTasks: 1, stallNudges: 3 }, '/runs/a2'),
     ], new Date('2026-12-05T10:00:00Z'));
     expect(text).toContain('3 screen run(s), 2 A2A run(s); 3 players, model test.');
-    expect(text).toContain('| Pass rate | 2/3 (67%) | 2/2 (100%) | |');
+    expect(text).toContain('| Pass rate | 2/3 (67%) | 2/2 (100%) | - |');
     expect(text).toContain('| Orchestrator cost (USD) | 2 | 1.25 | -37% |');
     expect(text).toContain('| Wall time (s) | 200 | 200 | 0% |');
     expect(text).toContain('| Tool result bytes received | 10000 | 3000 | -70% |');
-    expect(text).toContain('| Input tokens | n/a | n/a | |');
-    expect(text).toContain('| Tasks created | - | 9 | |');
-    expect(text).toContain('| Stalled tasks | - | 0.5 | |');
+    expect(text).toContain('| Input tokens | n/a | n/a | - |');
+    expect(text).toContain('| Tasks created | - | 9 | - |');
+    expect(text).toContain('| Stalled tasks | - | 0.5 | - |');
     expect(text).toContain('| screen | /runs/s3 | FAIL | numbers_found |');
     expect(text).toContain('| a2a | /runs/a1 | PASS | - |');
   });
@@ -358,7 +358,7 @@ describe('compare', () => {
   test('without A2A runs the A2A-only rows are left out', () => {
     const text = renderComparison([report('screen', true, {})]);
     expect(text).not.toContain('Tasks created');
-    expect(text).toContain('| Pass rate | 1/1 (100%) | n/a | |');
+    expect(text).toContain('| Pass rate | 1/1 (100%) | n/a | - |');
   });
 });
 

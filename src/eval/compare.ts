@@ -43,8 +43,8 @@ const medianOf = (reports: Report[], key: Numeric) =>
   median(reports.flatMap(r => (typeof r.metrics[key] === 'number' ? [r.metrics[key] as number] : [])));
 
 function change(screen: number | undefined, a2a: number | undefined): string {
-  if (screen === undefined || a2a === undefined) return '';
-  if (screen === 0) return a2a === 0 ? '0%' : '';
+  if (screen === undefined || a2a === undefined) return '-';
+  if (screen === 0) return a2a === 0 ? '0%' : '-';
   const pct = Math.round(((a2a - screen) / screen) * 100);
   return `${pct > 0 ? '+' : ''}${pct}%`;
 }
@@ -68,13 +68,13 @@ export function renderComparison(reports: Report[], generatedAt: Date = new Date
     '',
     '| Metric | Screen | A2A | Change |',
     '| --- | --- | --- | --- |',
-    `| Pass rate | ${rate(screen)} | ${rate(a2a)} | |`,
+    `| Pass rate | ${rate(screen)} | ${rate(a2a)} | - |`,
   ];
   for (const row of ROWS) {
     const s = row.a2aOnly ? undefined : medianOf(screen, row.key);
     const a = medianOf(a2a, row.key);
     if (row.a2aOnly && a === undefined) continue;
-    lines.push(`| ${row.label} | ${row.a2aOnly ? '-' : show(s)} | ${show(a)} | ${row.a2aOnly ? '' : change(s, a)} |`);
+    lines.push(`| ${row.label} | ${row.a2aOnly ? '-' : show(s)} | ${show(a)} | ${row.a2aOnly ? '-' : change(s, a)} |`);
   }
 
   lines.push('', '## Runs', '', '| Mode | Run | Result | Failed checks |', '| --- | --- | --- | --- |');
