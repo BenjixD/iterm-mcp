@@ -21,6 +21,8 @@ import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
+import { a2aHttpEnabled } from "./a2a/contracts.js";
+import { isTokenTool, runTokenTool } from "./a2a/tokens.js";
 
 const projectIdProperty = {
   type: "string",
@@ -256,6 +258,35 @@ const taskProjectIdProperty = {
   type: "string",
   description: "Project id. Leave it out: it is the project you are a member of (an error if none or several)."
 };
+
+/** The token tools for remote A2A callers (docs/a2a-phase2.md), only listed when a2aHttpEnabled(). */
+const tokenToolSchemas = (): ListToolsResult["tools"] => [
+  {
+    name: "a2a_issue_token",
+    description: "Orchestrator only. Lets a remote A2A agent (built on an A2A SDK, running outside iTerm) send tasks to this project's members over HTTP. Adds the remote member `label` to the project if it is not there, and returns a bearer token, once; only its hash is kept. Issuing again for the same label replaces the token. The token decides who the sender is: tasks from it come from `label`. Returns the token and URL templates for the members' Agent Cards.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty,
+        label: { type: "string", description: "The remote member's name, e.g. 'adk-reviewer'. Letters, digits, '.', '_', '-'. Not 'orchestrator'." },
+        role: { type: "string", description: "One line on what this remote agent does. Listed in the team file." }
+      },
+      required: ["projectId", "label"]
+    }
+  },
+  {
+    name: "a2a_revoke_token",
+    description: "Orchestrator only. Revokes the bearer token of a remote A2A member: its next request gets 401. The member stays on the roster and keeps its tasks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty,
+        label: { type: "string", description: "The remote member's name." }
+      },
+      required: ["projectId", "label"]
+    }
+  }
+];
 
 /** The task_* tools (docs/a2a-design.md), only listed when ITERM_MCP_A2A=1. */
 const taskToolSchemas = (): ListToolsResult["tools"] => [
@@ -720,7 +751,8 @@ const listTools = async (): Promise<ListToolsResult> => {
           required: ["sessionId", "workingDirectory"]
         }
       },
-      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never))
+      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never)),
+      ...(a2aHttpEnabled() ? tokenToolSchemas() : [])
     ]
   };
 };
@@ -729,6 +761,10 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
   if (isTaskTool(request.params.name)) {
     if (!listedTaskTools().includes(request.params.name)) throw new Error("Unknown tool");
     return text(JSON.stringify(await new TaskTools().call(request.params.name, request.params.arguments ?? {})));
+  }
+  if (isTokenTool(request.params.name)) {
+    if (!a2aHttpEnabled()) throw new Error("Unknown tool");
+    return text(JSON.stringify(await runTokenTool(request.params.name, request.params.arguments ?? {})));
   }
   switch (request.params.name) {
     case "write_to_terminal": {
