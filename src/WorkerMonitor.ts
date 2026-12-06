@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from './EventLog.js';
 import ProjectStore, { Project } from './ProjectStore.js';
@@ -9,7 +9,8 @@ import { ITERM_META, ItermTaskMeta, Task } from './A2ATypes.js';
 
 /**
  * Watches the agent panes of projects and writes worker events to each
- * project's event log:
+ * project's event log. It runs in the A2A daemon (src/a2a/daemon.ts), one
+ * per $ITERM_MCP_HOME, which polls it for every project with agent panes:
  *
  * - worker.status: the agent wrote a new STATUS line.
  * - worker.done: that STATUS line says done.
@@ -358,56 +359,4 @@ export default class WorkerMonitor {
 
 function stripUndefined<T extends object>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T;
-}
-
-/**
- * One monitor across all server processes: Claude Code starts a copy of this
- * server per agent, so without this every copy would write the same events.
- * The holder refreshes the lock on each poll; a lock whose process is gone,
- * or that hasn't been refreshed for staleMs, can be taken over.
- */
-export class MonitorLock {
-  private file: string;
-  private staleMs: number;
-
-  constructor(home: string, staleMs = 30_000) {
-    this.file = join(home, 'monitor.lock');
-    this.staleMs = staleMs;
-  }
-
-  /** True if this process holds the lock (now or already). */
-  acquire(now = Date.now()): boolean {
-    const current = this.read();
-    if (current && current.pid !== process.pid && alive(current.pid) && now - current.at < this.staleMs) return false;
-    mkdirSync(join(this.file, '..'), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: now }));
-    renameSync(tmp, this.file);
-    // Two processes may have taken over at once; the last write wins.
-    return this.read()?.pid === process.pid;
-  }
-
-  release(): void {
-    if (this.read()?.pid === process.pid) {
-      try { unlinkSync(this.file); } catch { /* already gone */ }
-    }
-  }
-
-  private read(): { pid: number; at: number } | undefined {
-    try {
-      const parsed = JSON.parse(readFileSync(this.file, 'utf8'));
-      return typeof parsed?.pid === 'number' && typeof parsed?.at === 'number' ? parsed : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }

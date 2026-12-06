@@ -1,10 +1,11 @@
 // @ts-nocheck
 /**
- * End to end over stdio against the built server: a modern (2026-07-28)
- * client discovers the events extension, subscribes with events/stream, a
- * fake worker pane writes a STATUS line and the event arrives. Then the
- * server is restarted, the worker writes again while it is down, and a new
- * subscription from the last cursor gets the missed event and nothing twice.
+ * End to end over stdio against the built server and the built daemon: a
+ * modern (2026-07-28) client discovers the events extension, subscribes with
+ * events/stream, a fake worker pane writes a STATUS line, the daemon's monitor
+ * logs it and the event arrives. Then the server is restarted, the worker
+ * writes again while it is down, and a new subscription from the last cursor
+ * gets the missed event and nothing twice.
  */
 import { describe, expect, test, beforeAll, afterAll } from '@jest/globals';
 import { execSync, spawn } from 'node:child_process';
@@ -13,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ProjectStore from '../../src/ProjectStore.js';
+import EventLog from '../../src/EventLog.js';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const V = '2026-07-28';
@@ -26,11 +28,11 @@ const screen = (body: string[]) => [
   ...body.map(l => `     ${l}`), '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(80), '  …/repo  ctrl+p commands',
 ].join('\n');
 
-let home, screens;
+let home, screens, daemon;
 
 function startServer() {
   const child = spawn(process.execPath, [join(repo, 'build', 'index.js')], {
-    env: { ...process.env, ITERM_MCP_HOME: home, ITERM_MCP_TEST_SCREENS: screens, ITERM_MCP_EVENT_POLL_MS: '100', ITERM_MCP_EVENT_TAIL_MS: '50', ITERM_MCP_NO_INSTRUCTIONS: '1', ITERM_SESSION_ID: '' },
+    env: { ...process.env, ITERM_MCP_HOME: home, ITERM_MCP_EVENT_TAIL_MS: '50', ITERM_MCP_NO_INSTRUCTIONS: '1', ITERM_SESSION_ID: '' },
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const messages = [];
@@ -59,6 +61,14 @@ function startServer() {
   return { messages, send, request, waitFor, stop };
 }
 
+/** The daemon runs the monitor: its panes are the files in `screens`. */
+function startDaemon() {
+  return spawn(process.execPath, [join(repo, 'build', 'a2a', 'daemon.js')], {
+    env: { ...process.env, ITERM_MCP_HOME: home, ITERM_MCP_TEST_SCREENS: screens, ITERM_MCP_EVENT_POLL_MS: '100' },
+    stdio: 'ignore',
+  });
+}
+
 beforeAll(() => {
   execSync('npx tsc -p .', { cwd: repo, stdio: 'pipe' });
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-e2e-'));
@@ -68,8 +78,12 @@ beforeAll(() => {
   store.create({ name: 'Team' });
   store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
   writeFileSync(join(screens, 'W1'), screen(['Working on it.']));
+  daemon = startDaemon();
 }, 120_000);
-afterAll(() => rmSync(home, { recursive: true, force: true }));
+afterAll(() => {
+  daemon?.kill('SIGKILL');
+  rmSync(home, { recursive: true, force: true });
+});
 
 describe('events end to end', () => {
   test('STATUS reaches a subscriber, and a restarted server replays from the cursor', async () => {
@@ -88,13 +102,15 @@ describe('events end to end', () => {
     expect(typeof first.params.cursor).toBe('string');
     await server.stop();
 
-    // While no server runs, the worker finishes again.
+    // While no server runs, the worker finishes again and the daemon logs it.
     writeFileSync(join(screens, 'W1'), screen(['STATUS: done — first', 'more work', 'STATUS: done — second']));
+    const log = new EventLog(home);
+    for (let i = 0; i < 100 && log.lastSeq('team') < 4; i++) await new Promise(r => setTimeout(r, 100));
+    expect(log.lastSeq('team')).toBe(4);
 
     server = startServer();
     await server.request('server/discover', {});
-    // The monitor only runs while someone is subscribed, so this subscription
-    // (from the cursor) also brings it back; the change is caught on its first rounds.
+    // The subscription from the cursor gets what was logged while the server was down.
     server.send('events/stream', { name: 'worker.done', arguments: { projectId: 'team' }, cursor: first.params.cursor, maxAgeMs: 3_600_000 });
     const active = await server.waitFor(m => m.method === 'notifications/events/active');
     expect(active.params.truncated).toBe(false);
