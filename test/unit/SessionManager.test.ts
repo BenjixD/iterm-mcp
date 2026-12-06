@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager from '../../src/SessionManager.js';
 import { withSession, normalizeSessionId, ownSessionId, retryTransient, isTransientItermError } from '../../src/ItermScript.js';
