@@ -1,7 +1,7 @@
 # iterm-mcp
 A Model Context Protocol server that gives the model access to your iTerm sessions: it can run commands, read output, and open new windows, tabs and split-pane grids.
 
-> **This is a fork.** It adds window, tab and pane management (`create_session`, `list_sessions`, `close_session`) and per-pane targeting to the original [iterm-mcp](https://github.com/ferrislucas/iterm-mcp). The npm package and Smithery listing install the original, so build this fork from source to get these features (see [Installation](#installation)).
+> **This is a fork.** It adds window, tab and pane management (`create_session`, `list_sessions`, `close_sessions`) and per-pane targeting to the original [iterm-mcp](https://github.com/ferrislucas/iterm-mcp). The npm package and Smithery listing install the original, so build this fork from source to get these features (see [Installation](#installation)).
 
 ![Main Image](.github/images/demo.gif)
 
@@ -55,9 +55,8 @@ The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which 
 | --- | --- | --- |
 | `create_session` | `workers?` (1-12), `layout?` (`"auto"`, `"side"`, `"bottom"`, `"window"`), `addTo?`, `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | With `workers: N`, opens exactly N panes for agent workers, grouped together, and returns only those. It reads your pane's size: up to about 4 workers stack beside your pane, 5-6 go below it, and more (or any that wouldn't stay at least 80x12 characters) go to a new window, planned at that window's real size. Your pane keeps at least half the window and at least 80x20. `addTo` adds workers to an existing group by splitting one of its panes, so your pane isn't split again. Without `workers`, it splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
 | `list_sessions` | `projectId?` | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent`. Panes in a project also show `projectId` and `label`, and the server's own pane is marked `isSelf`. `projectId` lists only that project's panes. |
-| `close_session` | `sessionId` | Closes one pane. |
 | `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
-| `close_sessions` | `sessionIds` | Closes several panes at once. |
+| `close_sessions` | `sessionIds` | Closes one or more panes. (`close_session` with a single `sessionId` still works but is no longer listed, to keep the tool list small.) |
 
 Example `create_session` result for `rows: 1, columns: 2`, splitting the current pane:
 
@@ -201,7 +200,7 @@ Install them as symlinks in `~/.claude/skills`, so `git pull` keeps them current
 yarn install-skills
 ```
 
-The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and task tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_session(s)` still ask for permission, unless you allow them in your Claude Code settings.
+The skills refer to the tools as `mcp__iterm-mcp__<tool>`, so register the server under the name `iterm-mcp` as shown above. They pre-approve only the read-only and task tools. `create_session(s)`, `launch_agent(s)`, `write_to_terminal`, `send_to_sessions` and `close_sessions` still ask for permission, unless you allow them in your Claude Code settings.
 
 To keep the orchestrator from stopping for its own permission prompts during a long run, allow the tools it uses in a loop. For example, in `~/.claude/settings.json`:
 
@@ -220,7 +219,7 @@ To keep the orchestrator from stopping for its own permission prompts during a l
 }
 ```
 
-Allowing the task tools lets the orchestrator assign work without asking. Leave `close_session(s)`, `send_to_sessions` and `send_keys` on ask.
+Allowing the task tools lets the orchestrator assign work without asking. Leave `close_sessions`, `send_to_sessions` and `send_keys` on ask.
 
 Workers start in your normal permission mode. They may stop at Claude Code's "trust this folder" prompt the first time they open a repo, which you answer in that pane.
 
