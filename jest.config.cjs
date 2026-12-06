@@ -14,7 +14,7 @@ module.exports = {
   moduleNameMapper: {
     '^(\\.{1,2}/.*)\\.js$': '$1',
   },
-  testMatch: ['**/test/unit/*.test.ts'],
+  testMatch: ['**/test/unit/**/*.test.ts'],
   // Coverage collection
   collectCoverage: false,
   coverageDirectory: 'coverage',
