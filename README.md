@@ -1,8 +1,4 @@
-<div align="center">
-  <img src="docs/assets/logo.svg" alt="iterm-mcp logo" width="120" />
-
-  <h1>iterm-mcp</h1>
-</div>
+# iterm-mcp
 
 <p>
   <a href="https://github.com/BenjixD/iterm-mcp/actions/workflows/ci.yml"><img src="https://github.com/BenjixD/iterm-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
