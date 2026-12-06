@@ -101,3 +101,34 @@ daemon (single writer of the task store) ── nudges panes, runs the pane moni
   label)` removes it. Called at create_project (orchestrator), launch and
   relaunch (worker), add_session_to_project (agent), and when a member is
   removed or its project deleted.
+
+## Tokens
+
+All tokens live in `projects/<id>/a2a/tokens.json` (sha256 only, mode 0600),
+behind `TokenStore` (`issue`, `resolve`, `lookup`, `revoke`, `list`), so the
+token format can change without touching callers. Every entry has an
+`expiresAt`; entries from before expiry existed expire 30 days after
+`createdAt` (at once if that is missing).
+
+- **Member tokens** (local panes, also in `members.json`): last 7 days. A launch
+  or relaunch of the member rotates the token: a new one in `members.json`, the
+  old one revoked at once. `ensureMemberToken` renews it silently when it has
+  less than a day left, so an active member never notices.
+- **Remote tokens** (`a2a_issue_token`): `ttlDays`, default 30, max 365; the
+  result shows `expiresAt`. Issuing again for the same label rotates without
+  downtime: the new token works at once, the old one for `graceMinutes`
+  (default 10, max 1440; 0 revokes it at once), then it is dropped.
+- **Revocation:** `a2a_revoke_token` removes every token of the label, those in a
+  grace window too. A member that leaves loses its token.
+- **List:** `a2a_list_tokens { projectId }` (orchestrator only) shows each label's
+  kind, `createdAt`, `expiresAt` and whether a grace window is open. Never
+  tokens or hashes.
+- **Expired tokens** get HTTP 401 with `WWW-Authenticate: Bearer
+  error="invalid_token", error_description="expired"` (RFC 6750), on the A2A
+  endpoint and the executor API. Unknown, revoked and dropped tokens get 401
+  without the description.
+- **Delete:** `delete_project` moves the project's whole folder (tokens, tasks,
+  events, cards) to `$ITERM_MCP_HOME/archive/<id>-<timestamp>/`, so nothing is
+  lost and all its tokens stop working. `create_project` never reuses a
+  `projects/<id>/` folder that has no registry entry: it takes the next free id.
+  The daemon serves only projects in the registry, whatever files exist.
