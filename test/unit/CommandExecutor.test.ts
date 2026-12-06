@@ -15,16 +15,27 @@ jest.mock('../../src/TtyOutputReader.js', () => ({
   }
 }));
 
-import { jest, describe, expect, test, beforeEach } from '@jest/globals';
+import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 
 // Use dynamic import for ESM compatibility and to ensure mocks are in place
+
+// The executor polls and sleeps; fake timers let those waits pass at once.
+const settle = async (promise) => {
+  let done = false;
+  promise.then(() => { done = true; }, () => { done = true; });
+  while (!done) await jest.advanceTimersByTimeAsync(100);
+  return promise;
+};
 
 describe('CommandExecutor', () => {
   let CommandExecutor;
   let commandExecutor;
   let TtyOutputReader;
 
+  afterEach(() => { jest.useRealTimers(); });
+
   beforeEach(async () => {
+    jest.useFakeTimers();
     jest.clearAllMocks();
     // Dynamically import after mocks
     CommandExecutor = (await import('../../src/CommandExecutor.js')).default;
@@ -44,7 +55,7 @@ describe('CommandExecutor', () => {
 
   test('executeCommand passes the command to execPromise', async () => {
     const testCommand = 'echo "Hello World"';
-    await commandExecutor.executeCommand(testCommand);
+    await settle(commandExecutor.executeCommand(testCommand));
     // Find the call that contains osascript and the user's command (escaped)
     const calledWith = mockExecPromiseFn.mock.calls.find(call =>
       call[0].includes('osascript') && call[0].includes('Hello World')
@@ -90,7 +101,7 @@ describe('CommandExecutor', () => {
   });
 
   test('executeCommand sends control characters as a parenthesised expression', async () => {
-    await commandExecutor.executeCommand('a\tb\x1bc');
+    await settle(commandExecutor.executeCommand('a\tb\x1bc'));
     const script = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ("a'));
     expect(script).toContain('write text ("a\\tb" & (ASCII character 27) & "c") newline NO');
     expect(script).not.toMatch(/\\u00/);
@@ -98,7 +109,7 @@ describe('CommandExecutor', () => {
 
   test('a single-line command with a tab, ESC and a single quote builds a valid script and survives the shell', async () => {
     const { execFileSync } = await import('node:child_process');
-    await commandExecutor.executeCommand("echo it's\tdone\x1b[0m");
+    await settle(commandExecutor.executeCommand("echo it's\tdone\x1b[0m"));
     const typed = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ('));
     expect(typed).toBeTruthy();
     // The shell sees the single quote closed, escaped and reopened: it'\''s
@@ -128,7 +139,7 @@ describe('CommandExecutor', () => {
     test('returns the buffer unchanged when the command finishes', async () => {
       withPs(quietPs);
       const started = Date.now();
-      const out = await commandExecutor.executeCommand('ls', undefined, { timeoutMs: 10_000 });
+      const out = await settle(commandExecutor.executeCommand('ls', undefined, { timeoutMs: 10_000 }));
       expect(out).toBe('Mocked terminal output');
       expect(Date.now() - started).toBeLessThan(5000);
     });
@@ -144,7 +155,7 @@ describe('CommandExecutor', () => {
         }
         return Promise.resolve({ stdout: '' });
       });
-      await commandExecutor.executeCommand('make', undefined, { timeoutMs: 20_000 });
+      await settle(commandExecutor.executeCommand('make', undefined, { timeoutMs: 20_000 }));
       const scripts = mockExecPromiseFn.mock.calls.map(c => c[0]);
       expect(scripts.length).toBe(1 + 6); // typing the command, then 6 checks; no separate tty lookup
       expect(scripts.some(s => s.includes('return (get tty)'))).toBe(false);
@@ -156,7 +167,7 @@ describe('CommandExecutor', () => {
     test('a command that keeps the CPU busy returns after the timeout with a note', async () => {
       withPs(busyPs);
       const started = Date.now();
-      const out = await commandExecutor.executeCommand('make', undefined, { timeoutMs: 600 });
+      const out = await settle(commandExecutor.executeCommand('make', undefined, { timeoutMs: 600 }));
       expect(Date.now() - started).toBeLessThan(5000);
       expect(out.startsWith('Mocked terminal output\n\n[iterm-mcp: ')).toBe(true);
       expect(out).toContain('may still be running');
@@ -164,18 +175,18 @@ describe('CommandExecutor', () => {
 
     test('iTerm reporting "is processing" forever also hits the timeout', async () => {
       withPs(quietPs, 'true');
-      const out = await commandExecutor.executeCommand('sleep 999', undefined, { timeoutMs: 400 });
+      const out = await settle(commandExecutor.executeCommand('sleep 999', undefined, { timeoutMs: 400 }));
       expect(out).toContain('may still be running');
       expect(mockCpu).not.toHaveBeenCalled();
     });
 
     test('isWaitingForUserInput returns real values', async () => {
       withPs(busyPs);
-      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 400)).toBe(false);
+      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 400))).toBe(false);
       withPs(quietPs);
-      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 10_000)).toBe(true);
+      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 10_000))).toBe(true);
       withPs(null);
-      expect(await commandExecutor.isWaitingForUserInput('/dev/ttys000')).toBe(true);
+      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000'))).toBe(true);
       expect(mockCpu).toHaveBeenLastCalledWith('/dev/ttys000');
     });
   });
