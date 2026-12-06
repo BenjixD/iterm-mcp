@@ -1,158 +1,121 @@
 ---
 name: iterm-fanout
-description: Start several agent workers (Claude Code or opencode, matching yours) as separate conversations in iTerm panes the user can watch, type to, and resume later, grouped into one project. Use when the user wants several other sessions, agents, workers or players to do something themselves, in parallel or interacting (a plan's action items, features built in parallel, competing approaches, a game or debate between agents), or asks to fan out, parallelize, split up or kick off work. Prefer this over built-in subagents whenever the user may want to follow, steer or continue the workers. Not for agents that only search, read or summarise and report back to you: use subagents for those. For one worker, use iterm-spawn.
+description: Start several agent workers (Claude Code or opencode, matching yours) in iTerm panes the user can watch, steer and resume, grouped into one project. Use when the user wants several other sessions, agents or workers to do work themselves, in parallel or interacting (a plan's action items, parallel features, a game or debate between agents), or says fan out, parallelize or split up. Prefer over built-in subagents when the user may follow or steer the workers; not for agents that only search/read and report back. One worker: iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
 allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get
 ---
 
 # Fan out a plan into parallel iTerm workers
 
-In opencode with Code Mode, these tools live under `tools["iterm-mcp"]`: call
-them inside `execute` as `await tools["iterm-mcp"].<tool>({ ... })`, with the
-arguments this skill gives. You don't need to `search` for them first. Do
-several calls in one `execute` when they don't depend on each other's
-results.
+In opencode with Code Mode, call tools inside `execute` as
+`await tools["iterm-mcp"].<tool>({ ... })` (no `search` needed); batch
+independent calls in one `execute`.
 
-You are the **orchestrator**. You turn a plan into a small team of agent
-workers, each running in its own iTerm pane, grouped into one project. Workers
-run the same agent CLI you do (Claude Code or opencode); `launch_agents` picks
-it, so leave `command` out. The user
-will watch and steer the workers directly, so your job is a clean start: the
-right split, a good brief for each worker, and a clear map of who is where.
-
-This skill uses the `iterm-mcp` MCP server tools: `create_project`,
-`create_session` / `create_sessions`, `launch_agents`, `wait_for_sessions`,
-`get_project`, `add_session_to_project`, `close_sessions`. Prefer the batch
-tools: one call for all workers, not one call per worker. All work after the
-launch is A2A tasks: `task_send`, `task_wait`, `task_reply` (see
-`iterm-project-status`).
+You are the **orchestrator**: turn a plan into a small team of workers, each in
+its own iTerm pane, grouped into one project. Workers run the same agent CLI
+you do; `launch_agents` picks it, so leave `command` out. The user watches and
+steers the workers directly, so aim for a clean start: the right split, a good
+brief each, a clear map of who is where. Use the batch tools (one call for all
+workers). After launch, all work is A2A tasks (`task_send`, `task_wait`,
+`task_reply`; see `iterm-project-status`).
 
 ## When to stop and ask
 
-Keep the work moving. Stop and ask the user only:
+Ask the user only: (1) to approve the plan before opening panes; (2) before
+closing panes or deleting the project; (3) when a worker needs a decision you
+can't make from the design doc or the user's instructions; (4) when something
+fails that you can't fix (a persistent tool error, a worker clearly off track).
 
-1. To approve the plan, before opening panes.
-2. Before closing panes or deleting the project.
-3. When a worker needs a decision you can't make from the design doc or the
-   user's instructions.
-4. When something goes wrong that you can't fix: a tool error that persists,
-   or a worker clearly off track.
-
-Everything else, do without asking: launching once the plan is approved,
-waiting, waiting again after a timeout, answering a worker's
-question from the design doc, and sending the next step the plan already
-calls for. Don't end a turn with "Should I continue?", "Want me to keep
-waiting?" or "Let me know when…". If you're waiting on the user (for
-example to answer an approval prompt in a worker's pane), say in one line
-what you're waiting for and keep watching.
+Do everything else without asking: launching once approved, waiting (again
+after a timeout), answering a worker from the design doc, sending the next step
+the plan calls for. Never end a turn with "Should I continue?" or "Let me know
+when…". If you're waiting on the user (e.g. an approval prompt in a worker's
+pane), say in one line what for and keep watching.
 
 ## 1. Gather the plan
 
-- Find the source: a design doc path from `$ARGUMENTS`, a doc you just wrote in
-  this conversation, or ask the user. Read it fully.
-- For every action item, note: the repo (absolute path) it touches, what "done"
-  means, what it depends on, and which files or interfaces it shares with other
-  items.
-- If a repo path is unknown, ask. Don't guess paths.
+Find the source (design doc path in `$ARGUMENTS`, a doc you just wrote, or ask)
+and read it fully. For each action item note: the repo (absolute path; ask if
+unknown, never guess), what "done" means, dependencies, and files or interfaces
+shared with other items.
 
 ## 2. Decide the workers
 
-Workers are fewer than action items. Group items so each worker can run without
-waiting on another:
+Fewer workers than items, each able to run without waiting on another:
 
-- **Merge** items that depend on each other in sequence, or that edit the same
-  files or module, into one worker. The worker does them in order.
-- **Keep separate** items in different repos, or in clearly separate parts of a
-  repo, that only share a contract you can write down (an API shape, a schema,
-  a function signature).
-- **Defer** items that cannot start until another worker finishes. List them as
-  follow-ups rather than launching an idle worker.
-- **Cap concurrency.** Default to at most **6** workers unless the user gave a
-  number (second argument in `$ARGUMENTS`). The user has to be able to follow
-  them all. The hard limit is 12 per window.
-- **Not worth a worker.** If the whole plan is one small edit, say so and offer
-  to do it yourself instead.
+- **Merge** items that depend on each other in sequence or edit the same
+  files/module; the worker does them in order.
+- **Keep separate** items in different repos or clearly separate parts of one
+  that only share a contract you can write down (API shape, schema, signature).
+- **Defer** items that can't start until another worker finishes; list them as
+  follow-ups, don't launch an idle worker.
+- **Cap** at 6 workers unless the user gave a number (second `$ARGUMENTS`
+  argument); hard limit 12 per window.
+- If the whole plan is one small edit, say so and offer to do it yourself.
 
 The server lays out the panes: `create_session` with `workers: W` keeps your
-pane as the larger part and groups the workers beside it (up to about 4),
-below it (about 5-6), or in a new window when they wouldn't be readable in
-yours. It reads your pane's size, so you don't pick a grid. Count a spare pane
-the user wants (logs, a dev server, their own shell) in `W`. Pass `layout`
-(`side`, `bottom`, `window`) only if the user asked for a placement.
+pane larger and puts the workers beside it (up to ~4), below it (~5-6), or in a
+new window. Count a spare pane the user wants (logs, dev server, shell) in `W`.
+Pass `layout` (`side`, `bottom`, `window`) only if the user asked for one.
 
 ## 3. Confirm with the user
 
-Before opening anything, show a short table and wait for a yes:
+Show a table of workers only (not your pane) and wait for a yes:
 
 | Pane | Label | Repo | Action items | Depends on / shares |
 | --- | --- | --- | --- | --- |
 
-List only workers in the table (not your own pane). Also list deferred items and the permission mode the workers will
-start in (default: the user's normal mode; never `bypassPermissions` or
-`--dangerously-skip-permissions` unless the user explicitly asks for it).
-Adjust if they push back.
+Also list deferred items and the permission mode workers start in (default: the
+user's normal mode; never `bypassPermissions` / `--dangerously-skip-permissions`
+unless the user explicitly asks). Adjust if they push back.
 
 ## 4. Create the project and the panes
 
-0. Your own pane: in Claude Code the server already knows it, so skip this.
-   In opencode, run `echo $ITERM_SESSION_ID` once (the part after the colon)
-   and pass it as `orchestratorSessionId` and `sessionId` below; if you
-   can't run shell commands, leave them out and the server works it out.
-   Don't call `list_sessions` to find yourself.
-1. `create_project` with a clear `name`, a one-line `description`,
-   `orchestratorSessionId` (step 0), `designDoc` set to the doc's absolute path, and `context`: the general
-   context every worker should share. Include the goal, key decisions,
-   conventions, shared contracts (APIs, schemas, signatures), and the
-   order of work across workers. The server writes it to the project's team
-   file (`TEAM.md`), together with a roster of every member and their role,
-   which it keeps up to date as workers join or leave. Use
-   `set_project_context` to change the context later, and tell the workers
-   to re-read the file when you do.
-2. `create_session` with `workers: W` (and `sessionId` from step 0, if any). It
-   returns only the worker panes, in order; assign them to workers in that
-   order. Your own pane is never in the list: never launch or type into it.
-3. Write every brief first (section 5), then start all workers with **one**
-   `launch_agents` call, one entry per worker:
-   - `sessionId`: its pane
-   - `workingDirectory`: the repo root
-   - `label`: short kebab-case name, e.g. `api-auth`
-   - `role`: one line on what it owns, e.g. "Owns the auth API in
-     billing-service". It appears in the team file's roster.
-   - `projectId`: the project id
+0. Your own pane: Claude Code's server already knows it. In opencode run
+   `echo $ITERM_SESSION_ID` once (the part after the colon) and pass it as
+   `orchestratorSessionId` and `sessionId` below; without a shell, leave them
+   out. Don't call `list_sessions` to find yourself.
+1. `create_project`: `name`, one-line `description`, `orchestratorSessionId`,
+   `designDoc` (absolute path), and `context`: what every worker shares (goal,
+   key decisions, conventions, shared contracts, order of work). The server
+   writes it to `TEAM.md` with a roster it keeps current. Change it later with
+   `set_project_context` and tell workers to re-read the file.
+2. `create_session` with `workers: W` (and `sessionId`). It returns only the
+   worker panes, in order; assign them in that order. Never launch or type into
+   your own pane.
+3. Write every brief first (section 5), then **one** `launch_agents` call, one
+   entry per worker:
+   - `sessionId` (its pane), `workingDirectory` (repo root), `projectId`
+   - `label`: unique short kebab-case, e.g. `api-auth`
+   - `role`: one line on what it owns; shown in the roster
    - `prompt`: the brief (template below)
    - `extraArgs`: only if the user picked a permission mode, e.g.
-     `--permission-mode plan`. Workers that will run setup commands (installs,
-     builds, cleanups in their own worktree) stop at a permission prompt for
-     each one, and only the user can answer those; for such work, suggest a
-     permission mode to the user up front rather than discovering it later.
-   - `model`: leave it out. Workers run Claude Sonnet 5.5 by default; set it
-     only if the user asked for a different model (e.g. `claude-opus-5-5`).
+     `--permission-mode plan`. Workers running setup commands (installs,
+     builds) stop at a permission prompt for each, and only the user can answer;
+     suggest a permission mode up front for such work.
+   - `model`: leave out (default Claude Sonnet 5.5) unless the user asked.
 
-   If every worker gets the same brief, write it once to a file and pass
-   `promptFile` instead of `prompt` in each entry, so the copies can't differ.
-   A shared brief must still tell each worker who it is: write `{{label}}`
-   where its name goes ("You are {{label}}"). Each worker gets its own copy
-   with that filled in. `{{projectName}}`, `{{projectId}}`,
-   `{{workingDirectory}}` and `{{sessionId}}` work the same way.
-   They start concurrently. Labels must be unique within the project. If some
-   entries fail, fix those and send just them again. An entry with
-   `launched: true` is different: the agent is running and registered but
-   can't work (`state` `model-unavailable` or `unsent`, reason in `error`).
-   Don't launch it again; `relaunch_agent` with its `sessionId` (and, for
-   `model-unavailable`, a `model` the error or `opencode models` in that
-   directory lists).
+   If all workers get the same brief, write it to a file and pass `promptFile`
+   instead of `prompt`. It must still say who each is: `{{label}}` (also
+   `{{projectName}}`, `{{projectId}}`, `{{workingDirectory}}`, `{{sessionId}}`)
+   is filled in per worker.
+
+   Entries start concurrently; if some fail, fix and resend just those. An entry
+   with `launched: true` is running and registered but can't work (`state`
+   `model-unavailable` or `unsent`, reason in `error`): don't launch again;
+   `relaunch_agent` with its `sessionId` (for `model-unavailable`, a `model`
+   from the error or `opencode models` in that directory).
 4. Spare panes: `add_session_to_project` with `kind: "shell"` and a label.
 
 ## 5. Write each brief
 
-Each brief, plus the team file it points to, is the worker's whole starting
-context: it cannot see this conversation. The team file already tells every
-worker who is talking to it, how to take a task and report through
-`task_update`, how to send you a task, and the working conventions (branches,
-commits, tests, short replies), so don't repeat any of that. Put what every worker needs in the project
-`context` (once), and only what is specific to this worker in its brief.
-`{{label}}`, `{{role}}` and `{{teamFile}}` are filled in per worker, so
-when the briefs differ only by name, write one `promptFile` for all. Shape:
+The brief plus the team file is the worker's whole starting context; it can't
+see this conversation. The team file already covers who is talking to it, how to
+take and report tasks, how to send you a task, and the working conventions, so
+don't repeat those. Put what all workers need in the project `context` once, and
+only worker-specific material in its brief. `{{label}}`, `{{role}}` and
+`{{teamFile}}` are filled in, so briefs differing only by name can share one
+`promptFile`. Shape:
 
 ```markdown
 You are {{label}} on <project name>: {{role}}. Read {{teamFile}} first.
@@ -161,66 +124,51 @@ You are {{label}} on <project name>: {{role}}. Read {{teamFile}} first.
 <the action item(s) this worker owns, in order, each with what "done" means>
 
 ## Context
-<only what this worker needs beyond the team file: its part of the design,
-interfaces it implements or calls, constraints. Design doc: <absolute path>>
+<only what it needs beyond the team file: its part of the design, interfaces it
+implements or calls, constraints. Design doc: <absolute path>>
 
 ## Where
 Work only in <repo path> <and these directories>.
 ```
 
-Before launching, check every shell command a brief tells workers to run
-exists on this machine (`command -v <name>`). macOS lacks several GNU tools
-(`shuf`, `timeout`, `sha256sum`) and its `sed`/`date` take different flags.
-Name the macOS-safe command in the brief (e.g. `jot -r 1 1 10`, `shasum -a
-256`) rather than leaving workers to improvise.
+Before launching, check that every shell command the brief tells workers to run
+exists (`command -v <name>`). macOS lacks `shuf`, `timeout`, `sha256sum` and its
+`sed`/`date` flags differ; name the macOS-safe command in the brief (`jot -r 1 1
+10`, `shasum -a 256`).
 
 ## 6. Check they started
 
-Call `wait_for_sessions` once with every worker's session id,
-`timeoutSeconds: 60` and `outputLines: 15`. This is a health check: it returns
-early if any worker stops at an approval prompt (`needsApproval`): a
-permission request, or "Do you trust the files in this folder?".
-
-If one does, don't answer it and don't ask whether to continue. Tell the user
-in one line per pane which pane (row, column, label) and what it asks. Don't
-block waiting for the answer: the watching set up in step 8 reports it. Claude
-Code remembers a trusted folder, so the trust prompt only appears the first
-time workers start in a given directory. opencode has no trust prompt; its
-permission requests show "Permission required" with "Allow once / Always allow
-/ Reject".
+Call `wait_for_sessions` once with all worker session ids, `timeoutSeconds: 60`,
+`outputLines: 15`. It returns early if a worker stops at an approval prompt
+(`needsApproval`: a permission request or "Do you trust the files in this
+folder?"). Don't answer it and don't ask whether to continue: tell the user in
+one line per pane which pane (row, column, label) and what it asks, without
+blocking; the watching in step 8 reports it. Claude Code asks about trust only
+the first time in a directory. opencode has no trust prompt; its permission
+requests show "Permission required" with "Allow once / Always allow / Reject".
 
 ## 7. Assign the work
 
-Send each worker its task with `task_send`: `to` a label or an array of labels,
-`message` the assignment and what done looks like. Use one call for all workers
-when the message is the same (it may just point at the brief: "Do the Task
-section of your brief"); separate calls for different messages. Each
-worker gets a `T-n` nudge, reports through `task_update`, and asks questions
-with `input-required`. Don't use `send_to_sessions` for work.
+`task_send` with `to` (a label or array of labels) and `message` (the
+assignment and what done looks like). One call when the message is the same (it
+may just say "Do the Task section of your brief"); separate calls otherwise.
+Never use `send_to_sessions` for work.
 
 ## 8. Hand over, then watch
 
-Give the user:
+Give the user: the project id and where the workers are (this window around
+your pane, or which new window); a table of pane position (row, column), label,
+repo, task (`T-n`) and session id; deferred items and which worker they wait on.
 
-- The project id, and that the workers are in this window around your pane
-  (or in which new window).
-- A table of pane position (row, column), label, repo, task (with its `T-n`),
-  and session id.
-- Deferred items and which worker they wait on.
-
-Then, unless the user said they'll drive alone, watch as "Watching a project"
-in `iterm-project-status` says: `task_wait` rounds in Claude Code; in opencode,
-event automations (`task.updated`, `worker.attention`) and ending your turn, so
-you stay free for the user and are woken only when a task changes or a worker
-needs you. Never sit in a watch loop: no tool call should wait more than about
-60 seconds. Don't stop after the hand-over to ask whether to keep going.
+Then, unless the user said they'll drive alone, watch as "Watching a project" in
+`iterm-project-status` says, and never wait more than ~60 s in a call. Don't
+stop after the hand-over to ask whether to keep going.
 
 Answer a worker in `input-required` with `task_reply`; follow up on finished
-work with a new `task_send`. Read a worker's pane only for health (a prompt, a
-crash); see "Reading agent panes" in `iterm-project-status`. Close finished
-workers only after the user says yes.
+work with a new `task_send`. Read panes only for health ("Reading agent panes"
+in `iterm-project-status`). Close finished workers only after the user says yes.
 
-Optional: offer a team-log pane (count it in `W`): in a spare pane run
-`touch <log> && tail -f <log>` with `write_to_terminal`, where `<log>` is
+Optional team-log pane (count it in `W`): in a spare pane, `write_to_terminal`
+`touch <log> && tail -f <log>` with `<log>` =
 `~/.iterm-mcp/projects/<id>/a2a-log.md` (under `$ITERM_MCP_HOME` if set), then
-`add_session_to_project` with `kind: "shell"` and `label: "a2a-log"`.
+`add_session_to_project` with `kind: "shell"`, `label: "a2a-log"`.
