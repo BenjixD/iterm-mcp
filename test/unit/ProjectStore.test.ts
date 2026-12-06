@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
