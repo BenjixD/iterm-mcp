@@ -191,7 +191,7 @@ describe('sseData', () => {
 });
 
 describe('safety against the remote agent', () => {
-  const card = (url) => ({
+  const card = (url: string): any => ({
     name: 'x',
     capabilities: {},
     supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
@@ -200,7 +200,7 @@ describe('safety against the remote agent', () => {
   });
 
   test('a credential is not sent over plain http to another machine', () => {
-    const e = (() => { try { new A2AClient({ card: card('http://agent.example.com/rpc'), credential: 'secret' }); } catch (err) { return err; } })();
+    const e: any = (() => { try { new A2AClient({ card: card('http://agent.example.com/rpc'), credential: 'secret' }); } catch (err) { return err; } })();
     expect(e).toBeInstanceOf(A2AClientError);
     expect(e.name).toBe('AuthenticationError');
     expect(e.message).toContain('agent.example.com');
@@ -214,8 +214,8 @@ describe('safety against the remote agent', () => {
   });
 
   test('an authenticated call does not follow a redirect', async () => {
-    const seen = [];
-    const fetchFn = async (url, init) => {
+    const seen: any[] = [];
+    const fetchFn: any = async (url: string, init: any) => {
       seen.push({ url, redirect: init.redirect });
       return new Response('', { status: 307, headers: { location: 'https://elsewhere.example.com/rpc' } });
     };
@@ -238,7 +238,7 @@ describe('safety against the remote agent', () => {
 
   test('an event stream line or event that never ends is refused', async () => {
     const chunk = 'x'.repeat(1024 * 1024);
-    const endless = (prefix) => new ReadableStream({
+    const endless = (prefix: string) => new ReadableStream({
       start(c) { for (let i = 0; i < 12; i++) c.enqueue(new TextEncoder().encode(prefix + chunk)); c.close(); },
     });
     expect((await errorOf(collect(sseData(endless(''))))).message).toMatch(/line in the event stream is too long/);
