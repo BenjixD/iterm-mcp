@@ -1,10 +1,11 @@
 // @ts-nocheck
-import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '../../../src/a2a/members.js';
 import { TokenStore, hashToken, issueRemoteToken } from '../../../src/a2a/tokens.js';
+import AgentLauncher from '../../../src/AgentLauncher.js';
 import ProjectStore from '../../../src/ProjectStore.js';
 
 let home, tokens;
@@ -84,5 +85,36 @@ describe('member tokens', () => {
     ensureMemberToken('team', 'api', home);
     dropMemberToken('team', 'api', home);
     expect(tokens.resolve('team', guest)).toBe('guest');
+  });
+});
+
+describe('tokens follow the launcher', () => {
+  const fast = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
+  const launcherFor = (store) => new AgentLauncher(store, jest.fn().mockResolvedValue(''), fast, { agentRunning: async () => false });
+
+  test('launch registers the worker and mints its token; no project, no token', async () => {
+    const store = new ProjectStore(home);
+    const project = store.create({ name: 'Team' });
+    const launcher = launcherFor(store);
+    await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
+    const token = memberToken('team', 'api', home);
+    expect(tokens.resolve('team', token)).toBe('api');
+    await launcher.launch({ sessionId: 'W-2', workingDirectory: home, label: 'loose' });
+    expect(existsSync(membersFile('team', home))).toBe(true);
+    expect(JSON.parse(readFileSync(membersFile('team', home), 'utf8'))).toEqual({ api: token });
+  });
+
+  test('relaunch keeps the token; a new label moves it', async () => {
+    const store = new ProjectStore(home);
+    const project = store.create({ name: 'Team' });
+    const launcher = launcherFor(store);
+    await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id });
+    const token = memberToken('team', 'api', home);
+    await launcher.relaunch({ sessionId: 'W-1' });
+    expect(memberToken('team', 'api', home)).toBe(token);
+    await launcher.relaunch({ sessionId: 'W-1', label: 'backend' });
+    expect(memberToken('team', 'api', home)).toBeUndefined();
+    expect(tokens.has('team', 'api')).toBe(false);
+    expect(tokens.resolve('team', memberToken('team', 'backend', home))).toBe('backend');
   });
 });

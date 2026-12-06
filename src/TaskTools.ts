@@ -231,10 +231,8 @@ export default class TaskTools {
       });
     }
     const single = recipients(args.to);
-    if (single.length > 0 || args.messages === undefined || args.messages === null) {
-      if (single.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
-      add(single, str(args.message, 'message', { required: true })!);
-    }
+    if (single.length > 0) add(single, str(args.message, 'message', { required: true })!);
+    if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
 
     const contextId = str(args.contextId, 'contextId');
     const { caller, token, port } = await this.session(args);
