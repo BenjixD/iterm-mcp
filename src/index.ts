@@ -16,6 +16,7 @@ import AgentLauncher from "./AgentLauncher.js";
 import { parseSkills } from "./AgentCard.js";
 import ModelSwitcher from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
+import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
@@ -60,11 +61,9 @@ async function describeProject(project: Project, outputLines = 0) {
   return { ...project, sessions };
 }
 
-/** Per pane, the STATUS line from a worker's previous task (retask_agent), which no longer counts. */
-function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const p of store.list()) for (const s of p.sessions) if (s.retiredStatus) map.set(s.sessionId, s.retiredStatus);
-  return map;
+/** The panes registered as agents in any project: checked for an agent that has quit. */
+function agentPaneIds(store = new ProjectStore()): string[] {
+  return store.list().flatMap(p => p.sessions.filter(s => s.kind === "agent").map(s => s.sessionId));
 }
 
 /**
@@ -99,16 +98,15 @@ async function markOtherTabs(results: WaitResult[]): Promise<void> {
 function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<string, string>): string {
   const news = (r: WaitResult) => Boolean(r.needsApproval || r.error || (r.settled && !r.unchanged));
   const ordered = [...results].sort((a, b) => Number(news(b)) - Number(news(a)));
-  // Only what the next step needs: who, state, status, flags that aren't the
+  // Only what the next step needs: who, state, flags that aren't the
   // usual case, and the new output without the agent UI's chrome.
   const lines = ordered.map(r => {
     const label = labels?.get(r.sessionId);
-    const output = r.output && !r.unchanged ? compactOutput(r.output, r.status?.line) : "";
+    const output = r.output && !r.unchanged ? compactOutput(r.output) : "";
     return JSON.stringify({
       ...(label && label !== r.sessionId ? { label } : {}),
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
-      ...(r.status ? { status: r.status.line } : {}),
       ...(r.reason && (!r.unchanged || r.otherTab) ? { reason: r.reason } : {}),
       ...(r.confidence ? { confidence: r.confidence } : {}),
       ...(r.settled ? {} : { settled: false }),
@@ -138,7 +136,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       ? ` Still waiting on a permission or trust prompt after ${Math.round(Math.max(...results.map(r => r.approvalPendingMs ?? 0)) / 60_000)} minutes: ${stale.join(", ")}. Remind the user which pane and what it asks; don't answer it yourself.`
       : ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
   }
-  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
+  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent" || r.state === "exited").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
   if (stuck.length) {
     summary += ` Not able to work until you act: ${stuck.join(", ")}; see each one's reason.`;
   }
@@ -559,7 +557,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, starting, idle, done, blocked, needs-input, approval, unsent, model-unavailable; the last three, and starting, come with a reason), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's health for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited; the last three, and starting, come with a reason) and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it. This shows pane health only: whether a worker finished, got blocked or needs input is in its tasks, so read results with task_wait.",
         inputSchema: {
           type: "object",
           properties: {
@@ -571,15 +569,14 @@ const listTools = async (): Promise<ListToolsResult> => {
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long, so you can remind the user (default 180)." },
             returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
-            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." },
-            returnOn: { type: "string", enum: ["settled", "status"], description: "With returnWhen \"any\": \"settled\" (default) returns when a pane pauses with anything new; \"status\" only when an agent wrote a STATUS line, needs approval, can't work, or has stopped for 60 seconds." }
+            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." }
           },
           required: ["sessionIds"]
         }
       },
       {
         name: "watch_project",
-        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and worker.done events (see tools.opencode.list_mcp_events) and end your turn.",
+        description: "Watches the panes of every live agent in one or more projects (plus any extra panes) and returns as soon as one of them has news: it paused with new output, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent) or its agent has exited. This is pane health only (working, starting, idle, approval, unsent, model-unavailable, exited); what the workers achieved, and whether one is blocked or needs input, comes from task_wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and task.updated events (see tools.opencode.list_mcp_events) and end your turn.",
         inputSchema: {
           type: "object",
           properties: {
@@ -588,8 +585,6 @@ const listTools = async (): Promise<ListToolsResult> => {
             sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 60). Keep it short; use event automations for longer watching." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
-            returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
-            stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long (default 180)." }
           }
@@ -744,29 +739,14 @@ const listTools = async (): Promise<ListToolsResult> => {
         }
       },
       {
-        name: "retask_agent",
-        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types a short instruction into the worker (marked as from you) to read the new brief, that it replaces the old task, and to end with a new STATUS line. Update the project context first with set_project_context if the rules change for everyone.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            sessionId: { type: "string", description: "The worker's pane." },
-            prompt: { type: "string", description: "The new brief. May use {{label}}, {{role}}, {{teamFile}} and the other launch_agent placeholders." },
-            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the new brief." },
-            role: { type: "string", description: "A new one-line role for the team file, if it changes." },
-            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." }
-          },
-          required: ["sessionId"]
-        }
-      },
-      {
         name: "set_agent_model",
-        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-status\" waits for the worker's next STATUS line (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
+        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-task\" waits until the worker's current open task is completed, failed, canceled, rejected or waiting for input (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
         inputSchema: {
           type: "object",
           properties: {
             sessionId: { type: "string", description: "The worker's pane." },
             model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'." },
-            when: { type: "string", enum: ["now", "after-status"], description: "\"now\" (default), or \"after-status\": once the worker next writes a STATUS line." }
+            when: { type: "string", enum: ["now", "after-task"], description: "\"now\" (default), or \"after-task\": once the worker's current open task reaches a final state or waits for input." }
           },
           required: ["sessionId", "model"]
         }
@@ -819,6 +799,10 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         String(request.params.arguments?.command),
         sessionId ? senderMarkFor(sessionId) : null
       );
+      if (sessionId) {
+        const agent = new ProjectStore().list().flatMap(p => p.sessions).find(s => s.sessionId === sessionId && s.kind === "agent");
+        if (agent && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
+      }
       const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
       const afterCommandBuffer = await executor.executeCommand(command, sessionId);
 
@@ -931,7 +915,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
           if (mark) marks.set(sessionId, mark.sender);
           return { sessionId, text: markMessage(String(m?.text ?? ""), mark) };
         }),
-        { collapseNewlines: args.collapseNewlines !== false }
+        { collapseNewlines: args.collapseNewlines !== false, agentPanes: agentPaneIds(store) }
       );
       const sent = results.filter(r => r.ok).length;
       const unsent = results.filter(r => r.possiblyUnsent).map(r => r.sessionId);
@@ -964,8 +948,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
-        returnOn: args.returnOn === "status" ? "status" : "settled",
-        retiredStatus: retiredStatusMap(),
+        agentPanes: agentPaneIds(),
       });
       await markOtherTabs(results);
       return text(formatWaitResults(results, "wait_for_sessions"));
@@ -999,9 +982,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
-        returnOn: args.returnOn === "settled" ? "settled" : "status",
-        retiredStatus: retiredStatusMap(store),
-        stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
+        agentPanes: agentPaneIds(store),
       });
       await markOtherTabs(results);
       return text(formatWaitResults(results, "watch_project", labels));
@@ -1158,27 +1139,15 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
       return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
     }
-    case "retask_agent": {
-      const args = request.params.arguments ?? {};
-      const sessionId = normalizeSessionId(args.sessionId);
-      if (!sessionId) throw new Error("sessionId is required");
-      const store = new ProjectStore();
-      const r = await new AgentLauncher(store).retask({ sessionId, projectId: optionalString(args.projectId), prompt: optionalString(args.prompt), promptFile: optionalString(args.promptFile), role: optionalString(args.role) });
-      const [sent] = await new SessionIO().send([{ sessionId, text: markMessage(r.message, senderMarkFor(sessionId, store)) }]);
-      const delivery = !sent.ok
-        ? `\nCould not type the message into the worker (${sent.error}); send it yourself: ${r.message}`
-        : sent.possiblyUnsent ? "\nWarning: the message may be sitting unsent in its input box; read the pane." : "";
-      return text(`Retasked "${r.label}" (phase ${r.phase}). Brief: ${r.briefPath}.${r.retiredStatus ? ` Its previous STATUS line no longer counts: "${r.retiredStatus}".` : ""}${delivery}`);
-    }
     case "set_agent_model": {
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const when = optionalString(args.when);
-      if (when !== undefined && when !== "now" && when !== "after-status") throw new Error('when must be "now" or "after-status"');
-      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-status" | undefined });
+      if (when !== undefined && when !== "now" && when !== "after-task") throw new Error('when must be "now" or "after-task"');
+      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
       const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
-      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} after its next STATUS line.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
+      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} once its current task is finished.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
     }
     case "launch_agent": {
       const args = request.params.arguments ?? {};
