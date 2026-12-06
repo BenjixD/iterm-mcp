@@ -8,7 +8,7 @@ import AgentLauncher from '../../src/AgentLauncher.js';
 import {
   ORCHESTRATOR_LABEL, ORCHESTRATOR_ROLE, buildAgentCard, buildContextMessage, cardFolder, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../src/AgentCard.js';
-import { MCP_TASKS_BINDING_URI, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../src/A2ATypes.js';
+import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../src/A2ATypes.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 
@@ -86,7 +86,7 @@ describe('buildAgentCard', () => {
       name: 'orchestrator',
       description: ORCHESTRATOR_ROLE,
       version: packageVersion(),
-      supportedInterfaces: [{ url: memberInterfaceUrl('billing-v2', 'orchestrator'), protocolBinding: MCP_TASKS_BINDING_URI, protocolVersion: '1.0' }],
+      supportedInterfaces: [{ url: memberInterfaceUrl('billing-v2', 'orchestrator'), protocolBinding: JSONRPC_BINDING, protocolVersion: '1.0' }],
       capabilities: {
         streaming: false, pushNotifications: false, extendedAgentCard: false,
         extensions: [{ uri: TEAM_EXTENSION_URI, required: false, params: { projectId: 'billing-v2', member: 'orchestrator' } }],
@@ -209,6 +209,8 @@ describe('cards and context.json on disk', () => {
       const card = readJson(base, 'agents', label, 'agent-card.json');
       expectValidCard(card);
       expect(card.name).toBe(label);
+      expect(card.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
+      expect(JSON.stringify(card)).not.toContain('mcp-tasks');
     }
     const context = readJson(base, 'context.json');
     expectValidMessage(context);

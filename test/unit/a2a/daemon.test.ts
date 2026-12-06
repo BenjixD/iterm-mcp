@@ -22,7 +22,7 @@ const fakeGateway = () => ({
 });
 
 const start = async (options = {}) => {
-  const d = await startDaemon({ home, port: 0, createGateway: fakeGateway, liveMembers: async () => false, idleCheckMs: 5, idleMs: 60_000, ...options });
+  const d = await startDaemon({ home, port: 0, createGateway: fakeGateway, liveMembers: async () => false, monitor: false, idleCheckMs: 5, idleMs: 60_000, ...options });
   daemons.push(d);
   return d;
 };
@@ -104,7 +104,7 @@ describe('daemon.json', () => {
     expect(second.server.port).toBe(port);
     await second.stop();
     const blocker = await start({ port });
-    await expect(startDaemon({ home: mkdtempSync(join(tmpdir(), 'iterm-mcp-daemon2-')), port, createGateway: fakeGateway, liveMembers: async () => false })).rejects.toThrow(/EADDRINUSE/);
+    await expect(startDaemon({ home: mkdtempSync(join(tmpdir(), 'iterm-mcp-daemon2-')), port, createGateway: fakeGateway, liveMembers: async () => false, monitor: false })).rejects.toThrow(/EADDRINUSE/);
     expect(blocker.server.port).toBe(port);
   });
 
@@ -113,7 +113,7 @@ describe('daemon.json', () => {
     const home2 = mkdtempSync(join(tmpdir(), 'iterm-mcp-daemon2-'));
     mkdirSync(join(home2, 'a2a'), { recursive: true });
     writeFileSync(join(home2, 'a2a', 'port'), `${other.server.port}\n`);
-    const d = await startDaemon({ home: home2, createGateway: fakeGateway, liveMembers: async () => false });
+    const d = await startDaemon({ home: home2, createGateway: fakeGateway, liveMembers: async () => false, monitor: false });
     daemons.push(d);
     expect(d.server.port).not.toBe(other.server.port);
     rmSync(home2, { recursive: true, force: true });

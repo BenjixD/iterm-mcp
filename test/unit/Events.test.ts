@@ -1,12 +1,12 @@
 // @ts-nocheck
-import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import * as fs from 'node:fs';
+import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
-import WorkerMonitor, { MonitorLock } from '../../src/WorkerMonitor.js';
+import WorkerMonitor from '../../src/WorkerMonitor.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -224,22 +224,6 @@ describe('WorkerMonitor', () => {
   });
 });
 
-describe('MonitorLock', () => {
-  test('one holder at a time; a stale or dead holder can be replaced', () => {
-    const a = new MonitorLock(home, 1_000);
-    expect(a.acquire(0)).toBe(true);
-    expect(a.acquire(10)).toBe(true); // refresh by the holder
-    // Pretend another live process holds it.
-    fs.writeFileSync(join(home, 'monitor.lock'), JSON.stringify({ pid: process.ppid, at: 100 }));
-    expect(a.acquire(500)).toBe(false);
-    expect(a.acquire(5_000)).toBe(true); // stale
-    fs.writeFileSync(join(home, 'monitor.lock'), JSON.stringify({ pid: 999_999_999, at: Date.now() }));
-    expect(a.acquire()).toBe(true); // holder is gone
-    a.release();
-    expect(fs.existsSync(join(home, 'monitor.lock'))).toBe(false);
-  });
-});
-
 describe('events/stream', () => {
   const run = (hub, params) => {
     const got = [];
@@ -263,7 +247,7 @@ describe('events/stream', () => {
   });
 
   test('task.updated events match labels against the task\'s from or to, and carry a cursor', async () => {
-    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { pollMs: 10_000, tailMs: 10 });
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
     const task = (taskId, from, to) => ({ projectId: 'team', taskId, contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED', timestamp: '2026-12-05T10:00:00.000Z' }, from, to, by: from });
     const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', labels: ['api'] }, cursor: null });
     await until(() => s.got.length >= 1);
@@ -286,7 +270,7 @@ describe('events/stream', () => {
   });
 
   test('confirms, delivers matching events with a cursor each, and resumes from that cursor', async () => {
-    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { pollMs: 10_000, tailMs: 10 });
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
     log.append('team', 'worker.done', { label: 'old', kind: 'done' }); // before the subscription: not replayed
     const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, cursor: null });
     await until(() => s.got.length >= 1);
@@ -311,7 +295,7 @@ describe('events/stream', () => {
   });
 
   test('unknown names and projects are rejected; a foreign cursor starts from now with truncated', async () => {
-    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 10 });
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
     await expect(run(hub, { name: 'nope' }).stop()).rejects.toMatchObject({ code: -32023 });
     await expect(run(hub, { name: 'worker.done', arguments: { projectId: 'ghost' } }).stop()).rejects.toMatchObject({ code: -32602 });
     const s = run(hub, { name: 'worker.done', cursor: 'garbage' });
@@ -321,7 +305,7 @@ describe('events/stream', () => {
   });
 
   test('a stream without a projectId reads the project list every projectsMs, not every tick', async () => {
-    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 5, projectsMs: 150 });
+    const hub = new EventHub({ store, log }, { tailMs: 5, projectsMs: 150 });
     let lists = 0;
     const realList = store.list.bind(store);
     store.list = () => { lists++; return realList(); };
@@ -339,7 +323,7 @@ describe('events/stream', () => {
   });
 
   test('heartbeats carry the cursor, which moves past events of other types', async () => {
-    const hub = new EventHub({ store, log, monitor: { poll: async () => 0 }, lock: { acquire: () => true, release: () => {} } }, { tailMs: 10 });
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
     const s = run(hub, { name: 'worker.done', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
     await until(() => s.got.length >= 1);
     expect(s.got[0].params.heartbeatMs).toBe(5_000);
