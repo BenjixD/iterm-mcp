@@ -1,31 +1,26 @@
 /**
  * Reads an agent pane's screen the way an orchestrator would: which CLI it
- * is, whether it is working, what its last STATUS line says, and which lines
- * are conversation rather than input box, footer or sidebar. Lets
- * wait_for_sessions report a state instead of making the model work it out
- * from raw screen text every round.
+ * is, whether it is working or has quit, and which lines are conversation
+ * rather than input box, footer or sidebar. Lets wait_for_sessions report a
+ * state instead of making the model work it out from raw screen text every
+ * round. The state is pane health only; what an agent achieved comes from its
+ * tasks (task_wait).
  */
 
 export type AgentUi = 'claude' | 'opencode';
 
 /**
+ * exited: the agent's process has quit and the pane shows a shell.
  * approval: waiting on a permission or trust prompt only a person answers.
  * working: busy (spinner / "esc to interrupt" showing).
  * model-unavailable: opencode shows its model as "(unavailable)", so nothing
  *   typed into it can be sent (e.g. the repo's config doesn't allow that provider).
- * done | blocked | needs-input: idle, and its last STATUS line says so.
  * unsent: idle with text sitting unsent in its input box (opencode).
  * starting: idle with no reply from the agent on screen yet: still starting
  *   up, or waiting for its brief.
- * idle: at its prompt with no STATUS line.
+ * idle: at its prompt.
  */
-export type PaneState = 'approval' | 'working' | 'model-unavailable' | 'done' | 'blocked' | 'needs-input' | 'unsent' | 'starting' | 'idle';
-
-export interface PaneStatus {
-  kind: 'done' | 'blocked' | 'needs-input';
-  /** The whole STATUS line. */
-  line: string;
-}
+export type PaneState = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
 export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
@@ -204,51 +199,6 @@ export function contentLines(screen: string, ui: AgentUi | undefined = detectUi(
   return out;
 }
 
-// A STATUS line the agent wrote. Lines starting with a "┃" gutter (opencode)
-// or a ">" / "❯" prompt (Claude) echo the user's own messages, such as a
-// brief that mentions the STATUS format, so they don't count.
-const STATUS_LINE = /^[\s⏺●•]*STATUS:\s*(done|blocked|needs-input)\b/i;
-
-export function lastStatus(lines: string[]): PaneStatus | undefined {
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const line = lines[i];
-    if (/^\s*[┃>❯]/.test(line)) continue;
-    const m = line.match(STATUS_LINE);
-    if (m) {
-      const parts = [line.trim().replace(/^[⏺●•]\s*/, '')];
-      // A long STATUS line wraps in a narrow pane: take the rows that continue it.
-      const indent = line.indexOf('STATUS');
-      for (let j = i + 1; j < lines.length && parts.length < 6; j++) {
-        const next = lines[j];
-        const lead = next.match(/^\s*/)![0].length;
-        if (next.trim() === '' || lead < indent - 2 || lead > indent + 2) break;
-        if (/^\s*[┃>❯⏺●•✻✽✶✳✢·*-]/.test(next) || STATUS_LINE.test(next)) break;
-        parts.push(next.trim());
-      }
-      return { kind: m[1].toLowerCase() as PaneStatus['kind'], line: joinWrapped(parts) };
-    }
-  }
-  return undefined;
-}
-
-/**
- * Joins the rows of a wrapped line. Words get a space between them, but a
- * URL or path that was broken mid-token ("…/mono-" + "node/pull/1") is
- * joined back without one.
- */
-export function joinWrapped(parts: string[]): string {
-  let out = '';
-  for (const part of parts.map(p => p.replace(/\s+/g, ' ').trim()).filter(Boolean)) {
-    if (!out) { out = part; continue; }
-    const lastToken = out.split(' ').pop() ?? '';
-    const firstToken = part.split(' ')[0];
-    const inUrl = /:\/\/|^\//.test(lastToken);
-    const brokenMidToken = inUrl && (/[-/._?=&#%~]$/.test(lastToken) || (/\//.test(firstToken) && !/:\/\//.test(firstToken)));
-    out += (brokenMidToken ? '' : ' ') + part;
-  }
-  return out;
-}
-
 /**
  * The lines of `current` after the point where `previous` ended, or undefined
  * if that point can't be found (the pane was cleared, resized and rewrapped,
@@ -273,13 +223,12 @@ export interface PaneReading {
   ui?: AgentUi;
   /** Only set for agent panes (or panes showing an approval prompt). */
   state?: PaneState;
-  status?: PaneStatus;
-  /** Why the pane is in its state, for states that need action (model-unavailable, unsent, starting). */
+  /** Why the pane is in its state, for states that need action (exited, model-unavailable, unsent, starting). */
   reason?: string;
   /**
    * "low" when the state is a guess that may be wrong: unsent and starting
-   * always (they are read from what the screen lacks), and any state without
-   * a STATUS line on a screen whose rows iTerm joined back together.
+   * always (they are read from what the screen lacks), and any state of an
+   * opencode screen whose rows iTerm joined back together.
    */
   confidence?: 'low';
   content: string[];
@@ -331,12 +280,16 @@ export function hasAgentReply(content: string[], ui: AgentUi): boolean {
   return content.some(l => !/^\s*┃/.test(l) && /[\p{L}\p{N}]/u.test(l));
 }
 
-/** What wait_for_sessions wants to know about one screen. `approval` comes from detectApprovalPrompt. */
-export function readPane(screen: string, approval: boolean): PaneReading {
+/**
+ * What wait_for_sessions wants to know about one screen. `approval` comes from
+ * detectApprovalPrompt; `exited` is true when the pane's registered agent has
+ * quit (its foreground process is a shell), which the screen alone can't show.
+ */
+export function readPane(screen: string, approval: boolean, exited = false): PaneReading {
   const ui = detectUi(screen);
   const content = contentLines(screen, ui);
+  if (exited) return { state: 'exited', reason: EXITED_REASON, content };
   if (!ui && !approval) return { content };
-  const status = lastStatus(content);
   let state: PaneState;
   let reason: string | undefined;
   const unavailable = ui === 'opencode' ? opencodeUnavailableModel(screen) : undefined;
@@ -347,8 +300,7 @@ export function readPane(screen: string, approval: boolean): PaneReading {
   else if (unavailable) {
     state = 'model-unavailable';
     reason = `opencode shows the model ${unavailable} as unavailable here (most likely the repo's opencode config doesn't allow that provider), so nothing typed into this agent can be sent${unsent.length && !replied ? ', and its brief is still sitting unsent' : ''}. Restart it on a model that \`opencode models\` lists in its directory: relaunch_agent with model.`;
-  } else if (status) state = status.kind;
-  else if (unsent.length) {
+  } else if (unsent.length) {
     state = 'unsent';
     reason = replied
       ? 'Text is sitting unsent in the input box (typed by the user, or a message that did not submit). Read the pane; send_keys ["Enter"] submits it.'
@@ -357,24 +309,25 @@ export function readPane(screen: string, approval: boolean): PaneReading {
     state = 'starting';
     reason = 'No reply from the agent on screen yet: it may still be starting up or waiting for its brief.';
   } else state = 'idle';
-  const low = state === 'unsent' || state === 'starting' || (!status && ui === 'opencode' && isReflowed(screen));
-  return { ui, state, ...(status ? { status } : {}), ...(reason ? { reason } : {}), ...(low ? { confidence: 'low' as const } : {}), content };
+  const low = state === 'unsent' || state === 'starting' || (ui === 'opencode' && isReflowed(screen));
+  return { ui, state, ...(reason ? { reason } : {}), ...(low ? { confidence: 'low' as const } : {}), content };
 }
+
+export const EXITED_REASON = 'The agent has quit: this pane now shows a shell, so nothing typed into it reaches the agent. relaunch_agent restarts it from its brief; then task_send the work again.';
 
 /**
  * Pane output as the model should see it: without the agent UI's chrome
- * (separator rules, "Brewed for 3s" timers, an empty input prompt) or the
- * STATUS line already reported on its own, and with blank runs collapsed.
+ * (separator rules, "Brewed for 3s" timers, an empty input prompt), and with
+ * blank runs collapsed.
  */
-export function compactOutput(output: string, statusLine?: string): string {
+export function compactOutput(output: string): string {
   const kept = output.split('\n')
     .map(line => line.replace(/\s+$/, ''))
     .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
     .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
     .filter(line => !/^\s*[❯>]\s*$/.test(line))
     .filter(line => !/^\s*⏵⏵ /.test(line))
-    .filter(line => !/^\s*\? for shortcuts\s*$/.test(line))
-    .filter(line => !(statusLine && line.trim() === statusLine.trim()));
+    .filter(line => !/^\s*\? for shortcuts\s*$/.test(line));
   const collapsed: string[] = [];
   for (const line of kept) {
     if (line.trim() === '' && (collapsed.length === 0 || collapsed[collapsed.length - 1].trim() === '')) continue;
@@ -382,16 +335,4 @@ export function compactOutput(output: string, statusLine?: string): string {
   }
   while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
   return collapsed.join('\n');
-}
-
-/**
- * A reading with a STATUS line from the worker's previous task (see
- * retask_agent) taken out, so it isn't reported as the new task's result.
- */
-export function withoutRetiredStatus(reading: PaneReading, retired: string | undefined): PaneReading {
-  if (!retired || reading.status?.line !== retired) return reading;
-  const { status: _old, ...rest } = reading;
-  const statusKinds: PaneState[] = ['done', 'blocked', 'needs-input'];
-  if (!reading.state || !statusKinds.includes(reading.state)) return rest;
-  return { ...rest, state: 'idle', reason: 'Its STATUS line is from its previous task (before retask_agent); it has not written a new one yet.' };
 }
