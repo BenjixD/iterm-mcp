@@ -13,6 +13,12 @@ An MCP server that lets AI agents work in your iTerm: run commands and read outp
 * **A2A tasks:** every member works through tasks (states, history, artifacts), never by typing work into panes. Reading the screen is only a health check ([A2A tasks](#a2a-tasks)).
 * **Few dependencies:** easy to add to Claude Code, opencode, Claude Desktop and other MCP clients.
 
+### Architecture
+
+![iterm-mcp architecture](docs/architecture.svg)
+
+Every agent client (orchestrator and workers) runs its own `iterm-mcp` server over stdio, which drives iTerm through AppleScript. Task tools call one shared A2A daemon on loopback, the only writer of tasks and events, which nudges assignees' panes and watches pane health. State lives in `~/.iterm-mcp`.
+
 
 ## Safety Considerations
 
