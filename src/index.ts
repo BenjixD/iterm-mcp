@@ -18,7 +18,7 @@ import ModelSwitcher, { cancelScheduledSwitch, scheduledSwitches } from "./Model
 import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
-import { compactOutput } from "./PaneState.js";
+import { compactOutput, tidyOutput } from "./PaneState.js";
 import { paneRow, projectView } from "./Replies.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
@@ -39,9 +39,12 @@ async function describeProject(project: Project, outputLines = 0) {
   const sessions = await Promise.all(project.sessions.map(async s => {
     const info = byId.get(s.sessionId);
     let recentOutput: string | undefined;
+    let scrolled = false;
     if (info && outputLines > 0) {
       try {
         recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
+        scrolled = looksScrolled(recentOutput);
+        recentOutput = tidyOutput(recentOutput);
       } catch (error) {
         recentOutput = `(could not read output: ${(error as Error).message})`;
       }
@@ -50,7 +53,7 @@ async function describeProject(project: Project, outputLines = 0) {
       ...s,
       alive: Boolean(info),
       ...(recentOutput !== undefined ? { recentOutput } : {}),
-      ...(recentOutput !== undefined && looksScrolled(recentOutput) ? { looksScrolled: true } : {}),
+      ...(scrolled ? { looksScrolled: true } : {}),
     };
   }));
   return projectView(project, sessions);
@@ -216,8 +219,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const sessionId = normalizeSessionId(request.params.arguments?.sessionId);
       const raw = await TtyOutputReader.call(linesOfOutput, sessionId)
       const output = looksScrolled(raw)
-        ? `${raw}\n\n[iterm-mcp: this pane shows a "Jump to bottom" hint, so its view is scrolled up and this output may be old. Try send_keys ["End"] and read again.]`
-        : raw
+        ? `${tidyOutput(raw)}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
+        : tidyOutput(raw)
 
       return {
         content: [{
