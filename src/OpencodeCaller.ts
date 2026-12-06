@@ -281,7 +281,32 @@ export async function deleteOpencodeSession(agentSessionId: string): Promise<voi
   await opencodeCli(['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });
 }
 
-async function opencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
+const TITLE_TTL_MS = 60_000;
+const titles = new Map<string, { title: string | undefined; at: number }>();
+
+export function clearTitleCache(): void {
+  titles.clear();
+}
+
+/**
+ * A session's title from `opencode api get`, kept for a minute: every wait
+ * checks each worker's tab against its title, and each lookup starts the
+ * opencode CLI (about 300 ms). A title changes at most once or twice, when
+ * opencode names the session. A failed lookup is not kept.
+ */
+export async function opencodeSessionTitle(
+  agentSessionId: string,
+  fetch: (id: string) => Promise<string | undefined> = fetchOpencodeSessionTitle,
+  now: () => number = Date.now,
+): Promise<string | undefined> {
+  const hit = titles.get(agentSessionId);
+  if (hit && now() - hit.at < TITLE_TTL_MS) return hit.title;
+  const title = await fetch(agentSessionId);
+  titles.set(agentSessionId, { title, at: now() });
+  return title;
+}
+
+async function fetchOpencodeSessionTitle(agentSessionId: string): Promise<string | undefined> {
   const { stdout } = await opencodeCli(['api', 'get', `/api/session/${agentSessionId}`], { timeout: 10_000 });
   const parsed = JSON.parse(stdout);
   const title = parsed?.data?.title ?? parsed?.title;

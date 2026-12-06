@@ -207,3 +207,29 @@ describe('paneRunsAgent', () => {
     await expect(paneRunsAgent('PANE-1', async () => { throw new Error('iTerm is not running'); })).rejects.toThrow('not running');
   });
 });
+
+import { clearTitleCache, opencodeSessionTitle } from '../../src/OpencodeCaller.js';
+
+describe('opencodeSessionTitle', () => {
+  beforeEach(() => clearTitleCache());
+
+  test('a title is looked up once a minute, per session', async () => {
+    const fetch = jest.fn(async (id) => `title of ${id}`);
+    let t = 1_000;
+    const now = () => t;
+    expect(await opencodeSessionTitle('ses_1', fetch, now)).toBe('title of ses_1');
+    expect(await opencodeSessionTitle('ses_1', fetch, now)).toBe('title of ses_1');
+    expect(fetch).toHaveBeenCalledTimes(1);
+    await opencodeSessionTitle('ses_2', fetch, now);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    t += 61_000;
+    await opencodeSessionTitle('ses_1', fetch, now);
+    expect(fetch).toHaveBeenCalledTimes(3);
+  });
+
+  test('a failed lookup is not kept', async () => {
+    const fetch = jest.fn<(id: string) => Promise<string | undefined>>().mockRejectedValueOnce(new Error('cli failed')).mockResolvedValue('t');
+    await expect(opencodeSessionTitle('ses_1', fetch)).rejects.toThrow('cli failed');
+    expect(await opencodeSessionTitle('ses_1', fetch)).toBe('t');
+  });
+});
