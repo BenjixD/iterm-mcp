@@ -10,6 +10,7 @@ import EventLog from '../EventLog.js';
 import TaskService from './TaskService.js';
 import SessionIO from '../SessionIO.js';
 import AgentPanes from '../AgentPanes.js';
+import { PaneRead, defaultRunner, readPanes } from '../ItermScript.js';
 import SessionManager from '../SessionManager.js';
 import WorkerMonitor from '../WorkerMonitor.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
@@ -125,9 +126,15 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
     livePanes: fake
       ? async () => new Set(readdirSync(fake))
       : async () => new Set((await new SessionManager().listSessions()).map(s => s.sessionId)),
-    readScreen: fake
-      ? async id => readFileSync(join(fake, id), 'utf8')
-      : id => new SessionIO().readContents(id),
+    readScreens: fake
+      ? async ids => new Map(ids.map((id): [string, PaneRead] => {
+        try {
+          return [id, { contents: readFileSync(join(fake, id), 'utf8') }];
+        } catch (error) {
+          return [id, { error: (error as Error).message }];
+        }
+      }))
+      : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
     ...(fake ? {} : { agentExited: (id: string) => agentPanes.exited(id) }),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
   });

@@ -429,7 +429,7 @@ describe('concurrent processes', () => {
       for (let i = 0; i < Number(n); i++) {
         const t = store.create(project, { from: 'orchestrator', to: who, message: who + ' task ' + i });
         store.update(project, t.id, { by: who, state: 'TASK_STATE_WORKING', message: 'on it' });
-        new EventLog(home).append(project, 'worker.status', { who });
+        new EventLog(home).append(project, 'worker.attention', { who });
         ids.push(t.id);
       }
       console.log(JSON.stringify(ids));
@@ -457,7 +457,7 @@ describe('concurrent processes', () => {
     );
 
     const e = events();
-    // Per task: created, updated by the assignee, plus one worker.status event.
+    // Per task: created, updated by the assignee, plus one worker.attention event.
     expect(e).toHaveLength(ids.length * 3);
     expect(e.map(x => x.seq)).toEqual(Array.from({ length: e.length }, (_, i) => i + 1));
     expect(new Set(e.map(x => x.eventId)).size).toBe(e.length);

@@ -56,6 +56,16 @@ export function scheduledSwitches(): ScheduledSwitch[] {
   return [...scheduled.values()].map(({ cancel: _cancel, ...s }) => s);
 }
 
+/** Cancels the pane's pending switch; returns it, or undefined if there was none. */
+export function cancelScheduledSwitch(sessionId: string): ScheduledSwitch | undefined {
+  const entry = scheduled.get(sessionId);
+  if (!entry) return undefined;
+  entry.cancel();
+  scheduled.delete(sessionId);
+  const { cancel: _cancel, ...switchInfo } = entry;
+  return switchInfo;
+}
+
 export function cancelScheduledSwitches(): void {
   for (const s of scheduled.values()) s.cancel();
   scheduled.clear();
@@ -175,6 +185,7 @@ export default class ModelSwitcher {
           const open = await this.stillOpen(tasks, project.id, taskIds);
           if (open === undefined || open.length > 0) continue;
           if (prepared.ui === 'claude' && !(await this.claudeIdle(options.sessionId))) continue;
+          if (stopped) break;
           try { await this.apply(options.sessionId, prepared); } catch { /* best effort; nobody is waiting */ }
           break;
         }

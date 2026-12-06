@@ -610,7 +610,7 @@ describe('task_wait', () => {
     const small = new EventLog(home, { max: 3, keep: 2 });
     service = new TaskService({ store, projects, events: small, send: async () => [], now: () => clock, sleep: async ms => { clock += ms; } });
     const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
-    for (let i = 0; i < 5; i++) small.append('team', 'worker.status', { label: 'api' });
+    for (let i = 0; i < 5; i++) small.append('team', 'worker.attention', { label: 'api' });
     const r = await call('task_wait', { cursor, timeoutSeconds: 0 });
     expect(r.truncated).toBe(true);
   });

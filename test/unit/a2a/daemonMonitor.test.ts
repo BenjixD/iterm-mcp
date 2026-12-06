@@ -79,7 +79,7 @@ describe('the monitor in the daemon', () => {
     const monitor = new WorkerMonitor({
       store: projects, log, tasks: store,
       livePanes: async () => new Set(['W1']),
-      readScreen: async () => box(['Hi, on it.']),
+      readScreens: async ids => new Map(ids.map(id => [id, { contents: box(['Hi, on it.']) }])),
       send: async (sessionId, text) => { typed.push({ sessionId, text }); return true; },
     }, { taskIdleMs: 30, stallMs: 60 });
     await start({ monitor, monitorPollMs: 10 });

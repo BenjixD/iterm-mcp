@@ -162,7 +162,7 @@ describe('the monitor skips remote members', () => {
     const m = new WorkerMonitor({
       store: projects, log, tasks: store, now: () => now,
       livePanes: async () => new Set(['W1', 'remote:helper']),
-      readScreen: async id => { read.push(id); return '  …/repo  ctrl+p commands'; },
+      readScreens: async ids => { read.push(...ids); return new Map(ids.map(id => [id, { contents: '  …/repo  ctrl+p commands' }])); },
       send: async (id, text) => { sent.push(id); return true; },
     }, { taskIdleMs: 1000, stallMs: 1000 });
     for (const at of [0, 5000, 10_000, 20_000]) { now = at; await m.poll(); await m.poll(); }

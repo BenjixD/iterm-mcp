@@ -61,10 +61,11 @@ class FakeTasks {
 }
 
 let home, store, log, screens, live, tasks, sent, t, sendOk;
+const fakeReads = async ids => new Map(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts = {}) => new WorkerMonitor({
   store, log,
   livePanes: async () => live,
-  readScreen: async id => screens[id],
+  readScreens: fakeReads,
   now: () => t,
   tasks,
   send: async (sessionId, text) => { sent.push({ sessionId, text }); return sendOk; },
@@ -125,7 +126,7 @@ describe('cost of a poll', () => {
 
   test('asks which panes are live only when a project has an agent session', async () => {
     let asked = 0;
-    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreen: async id => screens[id], now: () => t, tasks }, {});
+    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreens: fakeReads, now: () => t, tasks }, {});
     store.removeSession('team', 'W1');
     store.removeSession('team', 'W2');
     store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });

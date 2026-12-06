@@ -14,7 +14,7 @@ import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencod
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { parseSkills } from "./AgentCard.js";
-import ModelSwitcher from "./ModelSwitcher.js";
+import ModelSwitcher, { cancelScheduledSwitch, scheduledSwitches } from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
@@ -667,7 +667,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "get_project",
-        description: "Shows a project and each of its sessions: label, kind, working directory, brief file, whether the pane is still open, and optionally the last lines of output from each open pane.",
+        description: "Shows a project and each of its sessions: label, kind, working directory, brief file, whether the pane is still open, and optionally the last lines of output from each open pane. Model switches that set_agent_model scheduled for its panes and that are still pending are listed in scheduledModelSwitches.",
         inputSchema: {
           type: "object",
           properties: {
@@ -740,15 +740,15 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "set_agent_model",
-        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-task\" waits until the worker's current open task is completed, failed, canceled, rejected or waiting for input (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
+        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-task\" waits until the worker's current open task is completed, failed, canceled, rejected or waiting for input (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts, and only this server can list or cancel it. when \"cancel\" drops the pane's pending switch (model is not needed); get_project lists the pending ones as scheduledModelSwitches. A newer \"after-task\" for the same pane replaces the pending one.",
         inputSchema: {
           type: "object",
           properties: {
             sessionId: { type: "string", description: "The worker's pane." },
-            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'." },
-            when: { type: "string", enum: ["now", "after-task"], description: "\"now\" (default), or \"after-task\": once the worker's current open task reaches a final state or waits for input." }
+            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'. Not needed for when \"cancel\"." },
+            when: { type: "string", enum: ["now", "after-task", "cancel"], description: "\"now\" (default), \"after-task\": once the worker's current open task reaches a final state or waits for input, or \"cancel\": drop the pane's pending after-task switch." }
           },
-          required: ["sessionId", "model"]
+          required: ["sessionId"]
         }
       },
       {
@@ -1054,7 +1054,9 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
       const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
       const described = await describeProject(project, outputLines);
-      return text(JSON.stringify({ ...described, teamFile: new ProjectStore().teamFilePath(project.id) }));
+      const ids = new Set(project.sessions.map(s => s.sessionId));
+      const pending = scheduledSwitches().filter(s => ids.has(s.sessionId));
+      return text(JSON.stringify({ ...described, ...(pending.length ? { scheduledModelSwitches: pending } : {}), teamFile: new ProjectStore().teamFilePath(project.id) }));
     }
     case "add_session_to_project": {
       const args = request.params.arguments ?? {};
@@ -1144,7 +1146,13 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const when = optionalString(args.when);
-      if (when !== undefined && when !== "now" && when !== "after-task") throw new Error('when must be "now" or "after-task"');
+      if (when !== undefined && when !== "now" && when !== "after-task" && when !== "cancel") throw new Error('when must be "now", "after-task" or "cancel"');
+      if (when === "cancel") {
+        const cancelled = cancelScheduledSwitch(sessionId);
+        return text(cancelled
+          ? `Cancelled the pending switch of ${cancelled.label ? `"${cancelled.label}" (${sessionId})` : sessionId} to ${cancelled.model}.`
+          : `No switch is pending for ${sessionId}.`);
+      }
       const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
       const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
       return text(`${r.scheduled ? `Will switch ${who} to ${r.model} once its current task is finished.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);

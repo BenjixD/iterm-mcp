@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import SessionIO, { resetWaitMemory } from '../../src/SessionIO.js';
-import ModelSwitcher, { cancelScheduledSwitches, scheduledSwitches } from '../../src/ModelSwitcher.js';
+import ModelSwitcher, { cancelScheduledSwitch, cancelScheduledSwitches, scheduledSwitches } from '../../src/ModelSwitcher.js';
 
 const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
 const claude = (body, busy = false) => [...body, '─'.repeat(74), '❯ ', '─'.repeat(74), busy ? '  esc to interrupt' : '  ? for shortcuts'].join('\n');
@@ -168,5 +168,36 @@ describe('set_agent_model', () => {
     screen = claude(['⏺ Done.']);
     await until(() => typed.length);
     expect(typed).toEqual(['/model claude-sonnet-5-5']);
+  });
+
+  test('a pending switch can be cancelled by pane: nothing is switched, and it is gone from the list', async () => {
+    const tasks = { 'T-1': { to: 'proxy', state: 'working' } };
+    const { ms, switched } = wire(tasks);
+    await ms.setModel({ sessionId: 'OC', model: 'google/gemini-3.8-flash', when: 'after-task' });
+    expect(cancelScheduledSwitch('CL')).toBeUndefined();
+    expect(scheduledSwitches()).toHaveLength(1);
+    expect(cancelScheduledSwitch('OC')).toMatchObject({ sessionId: 'OC', label: 'proxy', model: 'google/gemini-3.8-flash' });
+    expect(scheduledSwitches()).toEqual([]);
+    expect(cancelScheduledSwitch('OC')).toBeUndefined();
+    tasks['T-1'].state = 'completed';
+    await new Promise(r => setTimeout(r, 80));
+    expect(switched).toEqual([]);
+  });
+
+  test('cancelling while the daemon is being asked still stops the switch', async () => {
+    const tasks = { 'T-1': { to: 'proxy', state: 'working' } };
+    let release;
+    let gate = Promise.resolve();
+    const fake = fakeTasks(tasks);
+    const gated = { call: async (name, args) => { const out = await fake.api.call(name, args); await gate; return out; } };
+    const { ms, switched } = wire(tasks, { tasks: () => gated });
+    await ms.setModel({ sessionId: 'OC', model: 'google/gemini-3.8-flash', when: 'after-task' });
+    gate = new Promise(r => { release = r; });
+    tasks['T-1'].state = 'completed';
+    await new Promise(r => setTimeout(r, 40)); // the poller is now inside a read that shows the task finished
+    cancelScheduledSwitch('OC');
+    release();
+    await new Promise(r => setTimeout(r, 60));
+    expect(switched).toEqual([]);
   });
 });
