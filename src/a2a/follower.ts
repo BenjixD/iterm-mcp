@@ -15,8 +15,8 @@ import { A2AClientError } from './client.js';
  * until the task is terminal.
  */
 
-export const POLL_MIN_MS = 2_000;
-export const POLL_MAX_MS = 30_000;
+const POLL_MIN_MS = 2_000;
+const POLL_MAX_MS = 30_000;
 
 const REMOTE_STATES: Record<string, TaskState> = {
   submitted: 'TASK_STATE_SUBMITTED',
