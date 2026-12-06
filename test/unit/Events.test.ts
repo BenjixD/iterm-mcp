@@ -1,6 +1,6 @@
 // @ts-nocheck
 import * as fs from 'node:fs';
-import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
+import { describe, expect, test, beforeEach, afterEach, jest } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -416,10 +416,17 @@ describe('events/stream', () => {
     const s = run(hub, { name: 'worker.attention', arguments: { projectId: 'team' }, heartbeatMs: 1 }); // clamped to 5 s
     await until(() => s.got.length >= 1);
     expect(s.got[0].params.heartbeatMs).toBe(5_000);
+    // Jump the clock past the 5 s heartbeat instead of waiting for it.
+    const realNow = Date.now.bind(Date);
+    const skewed = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + 6_000);
     log.append('team', 'task.updated', { projectId: 'team' });
-    await until(() => s.got.some(n => n.method === 'notifications/events/heartbeat'), 7_000);
+    try {
+      await until(() => s.got.some(n => n.method === 'notifications/events/heartbeat'));
+    } finally {
+      skewed.mockRestore();
+    }
     await s.stop();
     const hb = s.got.find(n => n.method === 'notifications/events/heartbeat');
     expect(decodeCursor(hb.params.cursor)).toEqual({ team: 1 });
-  }, 10_000);
+  });
 });

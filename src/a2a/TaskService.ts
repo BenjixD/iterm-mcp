@@ -366,7 +366,7 @@ export default class TaskService {
       return { nudged: false, error: (error as Error).message };
     }
     const brief = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
-    const n = await this.nudge(caller, to, `${task.id}: ${summarize(brief)} (task_get "${task.id}" for the full task)`);
+    const n = await this.nudge(caller, to, `${task.id}: ${summarize(brief)} (task_get ${task.id})`);
     return { task, ...n };
   }
 
@@ -512,7 +512,7 @@ export default class TaskService {
       ...(needsClient(task.status.state) ? { state: toTaskState('working') } : {}),
     });
     const text = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
-    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(text)} (task_get "${taskId}" for the full text)`) };
+    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(text)} (task_get ${taskId})`) };
   }
 
   /** Cancels an open task as its sender or the orchestrator and tells the assignee to stop. The core of task_cancel, also used by the A2A server. */

@@ -147,7 +147,7 @@ export function buildAgentCard(project: Project, member: ProjectSession | typeof
       extendedAgentCard: false,
       extensions: [{
         uri: TEAM_EXTENSION_URI,
-        description: 'iterm-mcp team membership: the project this agent belongs to, and whether it is the orchestrator or a worker.',
+        description: 'iterm-mcp team membership: project, and orchestrator or worker.',
         required: false,
         params: { projectId: project.id, member: typeof member === 'string' ? 'orchestrator' : 'worker' },
       }],
