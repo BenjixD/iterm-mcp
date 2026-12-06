@@ -90,6 +90,24 @@ describe('SessionIO.send', () => {
     expect(results[1].possiblyUnsent).toBeUndefined();
   });
 
+  test('a shell pane is never flagged: the shell echoes what was typed at its prompt', async () => {
+    const runner = jest.fn(async (script) => (script.includes('return contents') ? '$ ls\nfile\n$ echo hello there friend\n' : ''));
+    const [result] = await new SessionIO(runner).send([{ sessionId: 'SH', text: 'echo hello there friend' }], { verifyDelayMs: 1 });
+    expect(result).toEqual({ sessionId: 'SH', ok: true });
+  });
+
+  test('refuses a registered agent pane whose agent has exited, and types nothing', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    const results = await new SessionIO(runner, Date.now, { exited: async (id) => id === 'DEAD' }).send([
+      { sessionId: 'DEAD', text: 'are you there?' },
+      { sessionId: 'LIVE', text: 'are you there?' },
+      { sessionId: 'SH', text: 'ls' },
+    ], { verify: false, agentPanes: ['DEAD', 'LIVE'] });
+    expect(results.map(r => r.ok)).toEqual([false, true, true]);
+    expect(results[0].error).toMatch(/has exited.*relaunch_agent/);
+    expect(runner.mock.calls.map(c => idIn(c[0])).sort()).toEqual(['LIVE', 'SH']);
+  });
+
   test('rejects an empty batch', async () => {
     await expect(new SessionIO(jest.fn()).send([])).rejects.toThrow('non-empty');
   });

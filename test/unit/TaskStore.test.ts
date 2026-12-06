@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ts from 'typescript';
-import TaskStore, { a2aEnabled, summarize } from '../../src/TaskStore.js';
+import TaskStore, { summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
 import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText } from '../../src/A2ATypes.js';
 
@@ -43,14 +43,6 @@ describe('summarize', () => {
     expect(cut).toHaveLength(120);
     expect(cut.endsWith('…')).toBe(true);
     expect(summarize('abcdefghij', 5)).toBe('abcd…');
-  });
-});
-
-describe('a2aEnabled', () => {
-  test('only for ITERM_MCP_A2A=1', () => {
-    expect(a2aEnabled({ ITERM_MCP_A2A: '1' })).toBe(true);
-    expect(a2aEnabled({ ITERM_MCP_A2A: 'true' })).toBe(false);
-    expect(a2aEnabled({})).toBe(false);
   });
 });
 
@@ -437,7 +429,7 @@ describe('concurrent processes', () => {
       for (let i = 0; i < Number(n); i++) {
         const t = store.create(project, { from: 'orchestrator', to: who, message: who + ' task ' + i });
         store.update(project, t.id, { by: who, state: 'TASK_STATE_WORKING', message: 'on it' });
-        new EventLog(home).append(project, 'worker.status', { who });
+        new EventLog(home).append(project, 'worker.attention', { who });
         ids.push(t.id);
       }
       console.log(JSON.stringify(ids));
@@ -465,7 +457,7 @@ describe('concurrent processes', () => {
     );
 
     const e = events();
-    // Per task: created, updated by the assignee, plus one worker.status event.
+    // Per task: created, updated by the assignee, plus one worker.attention event.
     expect(e).toHaveLength(ids.length * 3);
     expect(e.map(x => x.seq)).toEqual(Array.from({ length: e.length }, (_, i) => i + 1));
     expect(new Set(e.map(x => x.eventId)).size).toBe(e.length);

@@ -4,25 +4,30 @@ import { checkOpencodeModel, claudeModelName, opencodeModelRef } from './AgentKi
 import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './OpencodeCaller.js';
 import { readPane } from './PaneState.js';
 import { detectApprovalPrompt } from './SessionIO.js';
+import { ownSessionId } from './ItermScript.js';
+import TaskTools from './TaskTools.js';
 
 /**
  * Switches a running worker to another model without restarting it: through
  * opencode's API for opencode workers, by typing /model for Claude Code. The
  * model is checked against what the worker's directory allows first, as at
- * launch. Can wait for the worker's next STATUS line before switching.
+ * launch. Can wait until the worker's current task is finished before
+ * switching; it reads that task from the A2A daemon through the task tools.
  */
 
 export interface ModelSwitchDeps {
   listModels: typeof listOpencodeModels;
   switchModel: typeof switchOpencodeModel;
   getSession: typeof getOpencodeSession;
+  /** The task tools, as the caller who scheduled a switch. Default: TaskTools for the caller's pane. */
+  tasks: (self: string | undefined) => Pick<TaskTools, 'call'>;
 }
 
 export interface SetModelOptions {
   sessionId: string;
   model: string;
-  /** "now" (default), or "after-status": once the worker next writes a STATUS line. */
-  when?: 'now' | 'after-status';
+  /** "now" (default), or "after-task": once the worker's current open task is completed, failed, canceled, rejected or waiting for input. */
+  when?: 'now' | 'after-task';
 }
 
 export interface SetModelResult {
@@ -40,15 +45,25 @@ export interface ScheduledSwitch {
   label?: string;
   model: string;
   scheduledAt: string;
-  /** The STATUS line showing when it was scheduled, which doesn't count. */
-  statusAtSchedule?: string;
+  /** The open tasks the switch waits for. */
+  taskIds: string[];
 }
 
-/** Switches scheduled with when: "after-status", by pane. In memory: a server restart drops them. */
+/** Switches scheduled with when: "after-task", by pane. In memory: a server restart drops them. */
 const scheduled = new Map<string, ScheduledSwitch & { cancel: () => void }>();
 
 export function scheduledSwitches(): ScheduledSwitch[] {
   return [...scheduled.values()].map(({ cancel: _cancel, ...s }) => s);
+}
+
+/** Cancels the pane's pending switch; returns it, or undefined if there was none. */
+export function cancelScheduledSwitch(sessionId: string): ScheduledSwitch | undefined {
+  const entry = scheduled.get(sessionId);
+  if (!entry) return undefined;
+  entry.cancel();
+  scheduled.delete(sessionId);
+  const { cancel: _cancel, ...switchInfo } = entry;
+  return switchInfo;
 }
 
 export function cancelScheduledSwitches(): void {
@@ -66,7 +81,7 @@ export default class ModelSwitcher {
   constructor(store = new ProjectStore(), io = new SessionIO(), deps: Partial<ModelSwitchDeps> = {}, timing: { pollMs?: number; maxWaitMs?: number } = {}) {
     this.store = store;
     this.io = io;
-    this.deps = { listModels: listOpencodeModels, switchModel: switchOpencodeModel, getSession: getOpencodeSession, ...deps };
+    this.deps = { listModels: listOpencodeModels, switchModel: switchOpencodeModel, getSession: getOpencodeSession, tasks: self => new TaskTools({ projects: this.store, self: () => self }), ...deps };
     this.pollMs = timing.pollMs ?? 5_000;
     this.maxWaitMs = timing.maxWaitMs ?? 8 * 60 * 60_000;
   }
@@ -140,38 +155,39 @@ export default class ModelSwitcher {
       ...('warning' in prepared && prepared.warning ? { warning: prepared.warning } : {}),
     };
 
-    if (options.when === 'after-status') {
+    if (options.when === 'after-task') {
+      const member = this.member(options.sessionId);
+      const project = this.store.list().find(p => p.sessions.some(x => x.sessionId === options.sessionId));
+      if (!member || !project) throw new Error(`${options.sessionId} is not a member of a project, so it has no tasks to wait for.`);
+      const tasks = this.deps.tasks(ownSessionId());
+      const taskIds = await this.openTasks(tasks, project.id, member.label);
+      if (taskIds.length === 0) {
+        if (prepared.ui === 'claude' && prepared.reading.state === 'working') throw new Error(this.workingMessage(options.sessionId));
+        await this.apply(options.sessionId, prepared);
+        return result;
+      }
       scheduled.get(options.sessionId)?.cancel();
-      const statusAtSchedule = prepared.reading.status?.line;
       let stopped = false;
       const entry: ScheduledSwitch & { cancel: () => void } = {
         sessionId: options.sessionId,
         ...(prepared.label ? { label: prepared.label } : {}),
         model: prepared.model,
         scheduledAt: new Date().toISOString(),
-        ...(statusAtSchedule ? { statusAtSchedule } : {}),
+        taskIds,
         cancel: () => { stopped = true; },
       };
       scheduled.set(options.sessionId, entry);
       const started = Date.now();
       void (async () => {
-        let sawWork = false;
         while (!stopped && Date.now() - started < this.maxWaitMs) {
           await new Promise(r => setTimeout(r, this.pollMs));
           if (stopped) break;
-          let screen: string;
-          try {
-            screen = await this.io.readContents(options.sessionId);
-          } catch {
-            break; // pane gone
-          }
-          const reading = readPane(screen, detectApprovalPrompt(screen) !== null);
-          if (reading.state === 'working') { sawWork = true; continue; }
-          const line = reading.status?.line;
-          if (line && (sawWork || line !== statusAtSchedule)) {
-            try { await this.apply(options.sessionId, prepared); } catch { /* best effort; nobody is waiting */ }
-            break;
-          }
+          const open = await this.stillOpen(tasks, project.id, taskIds);
+          if (open === undefined || open.length > 0) continue;
+          if (prepared.ui === 'claude' && !(await this.claudeIdle(options.sessionId))) continue;
+          if (stopped) break;
+          try { await this.apply(options.sessionId, prepared); } catch { /* best effort; nobody is waiting */ }
+          break;
         }
         if (scheduled.get(options.sessionId) === entry) scheduled.delete(options.sessionId);
       })();
@@ -179,9 +195,47 @@ export default class ModelSwitcher {
     }
 
     if (prepared.ui === 'claude' && prepared.reading.state === 'working') {
-      throw new Error(`The Claude agent in ${options.sessionId} is working; typing /model now would queue it behind its turn. Use when: "after-status", or try again when it is idle.`);
+      throw new Error(this.workingMessage(options.sessionId));
     }
     await this.apply(options.sessionId, prepared);
     return result;
+  }
+
+  private workingMessage(sessionId: string): string {
+    return `The Claude agent in ${sessionId} is working; typing /model now would queue it behind its turn. Use when: "after-task", or try again when it is idle.`;
+  }
+
+  /** The ids of the tasks assigned to `label` that are still being worked on (submitted or working). */
+  private async openTasks(tasks: Pick<TaskTools, 'call'>, projectId: string, label: string): Promise<string[]> {
+    const ids: string[] = [];
+    for (const state of ['submitted', 'working']) {
+      const listed = await tasks.call('task_list', { projectId, to: label, state }) as { tasks?: Array<{ id: string }> };
+      for (const t of listed.tasks ?? []) ids.push(t.id);
+    }
+    return ids;
+  }
+
+  /** Which of the tasks are still open, or undefined if the daemon could not be asked (try again later). */
+  private async stillOpen(tasks: Pick<TaskTools, 'call'>, projectId: string, ids: string[]): Promise<string[] | undefined> {
+    try {
+      const open: string[] = [];
+      for (const taskId of ids) {
+        const task = await tasks.call('task_get', { projectId, taskId, historyLength: 0 }) as { state?: string };
+        if (task.state === 'submitted' || task.state === 'working') open.push(taskId);
+      }
+      return open;
+    } catch {
+      return undefined;
+    }
+  }
+
+  /** Claude Code is not in the middle of a turn (a /model typed then would queue behind it). A pane that can't be read counts as idle. */
+  private async claudeIdle(sessionId: string): Promise<boolean> {
+    try {
+      const screen = await this.io.readContents(sessionId);
+      return readPane(screen, detectApprovalPrompt(screen) !== null).state !== 'working';
+    } catch {
+      return true;
+    }
   }
 }

@@ -24,9 +24,9 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * - events.jsonl          the existing EventLog: every change appends a
  *                         `task.updated` event (TaskEventData)
  *
- * Ids: tasks created here get 'T-<n>' (n counts up per project). Ids are
- * opaque strings everywhere else: a task mirrored from a remote A2A agent
- * keeps that agent's id. Message and artifact ids are UUIDs
+ * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
+ * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
+ * metadata). Ids are opaque strings everywhere else. Message and artifact ids are UUIDs
  * (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
  * lists TEAM_EXTENSION_URI in `extensions`.
  *
@@ -54,6 +54,10 @@ export interface CreateTaskInput {
   /** Defaults to a new UUID. */
   contextId?: string;
   referenceTaskIds?: string[];
+  /** Id prefix: 'T' (default) for tasks between members, 'R' for a task mirrored from a remote A2A agent. */
+  idPrefix?: 'T' | 'R';
+  /** Set on a task mirrored from a remote A2A agent. */
+  remote?: NonNullable<ItermTaskMeta['remote']>;
 }
 
 export interface UpdateTaskInput {
@@ -100,11 +104,6 @@ export interface TaskEventData {
   /** artifactIds and names added by this change. */
   artifacts?: Array<{ artifactId: string; name?: string }>;
   stalled?: boolean;
-}
-
-/** On when ITERM_MCP_A2A=1. Every task_* tool, the monitor's task checks and the A2A team-file rules depend on this. */
-export function a2aEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-  return env.ITERM_MCP_A2A === '1';
 }
 
 /** The first line of `text`, cut to `max` characters with an ellipsis. */
@@ -182,13 +181,13 @@ export default class TaskStore {
     renameSync(tmp, file);
   }
 
-  private nextId(projectId: string): string {
+  private nextId(projectId: string, prefix: 'T' | 'R'): string {
     let max = 0;
     for (const name of readdirSync(this.tasksDir(projectId))) {
-      const m = /^T-(\d+)\.json$/.exec(name);
-      if (m) max = Math.max(max, Number(m[1]));
+      const m = /^([TR])-(\d+)\.json$/.exec(name);
+      if (m && m[1] === prefix) max = Math.max(max, Number(m[2]));
     }
-    return `T-${max + 1}`;
+    return `${prefix}-${max + 1}`;
   }
 
   private message(task: Pick<Task, 'id' | 'contextId'>, role: Role, from: string, content: MessageContent, referenceTaskIds?: string[]): Message {
@@ -224,14 +223,14 @@ export default class TaskStore {
     this.events.append(meta.projectId, 'task.updated', data as unknown as Record<string, unknown>, now);
   }
 
-  /** Creates a task in TASK_STATE_SUBMITTED with the next free 'T-<n>' id. Writes the log line and a task.updated event. */
+  /** Creates a task in TASK_STATE_SUBMITTED with the next free 'T-<n>' (or 'R-<n>') id. Writes the log line and a task.updated event. */
   create(projectId: string, input: CreateTaskInput): Task {
     const dir = this.projectDir(projectId);
     return withProjectLock(dir, () => {
       mkdirSync(this.tasksDir(projectId), { recursive: true });
       const now = new Date();
       const stamp = now.toISOString();
-      const id = this.nextId(projectId);
+      const id = this.nextId(projectId, input.idPrefix ?? 'T');
       const contextId = input.contextId ?? randomUUID();
       const brief = this.message({ id, contextId }, 'ROLE_USER', input.from, input.message, input.referenceTaskIds);
       const meta: ItermTaskMeta = {
@@ -240,6 +239,7 @@ export default class TaskStore {
         to: input.to,
         ...(input.toSessionId ? { toSessionId: input.toSessionId } : {}),
         createdAt: stamp,
+        ...(input.remote ? { remote: input.remote } : {}),
       };
       const task: Task = {
         id,
@@ -296,7 +296,7 @@ export default class TaskStore {
           continue; // removed while we listed
         }
       }
-      found.push({ task, updated, n: Number(/^T-(\d+)$/.exec(task.id)?.[1] ?? 0) });
+      found.push({ task, updated, n: Number(/^[TR]-(\d+)$/.exec(task.id)?.[1] ?? 0) });
     }
     if (filter.unordered) return found.map(f => f.task);
     found.sort((a, b) => b.updated - a.updated || b.n - a.n || (a.task.id < b.task.id ? 1 : -1));

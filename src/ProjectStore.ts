@@ -2,9 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { a2aEnabled } from './TaskStore.js';
 import { AgentCard, messageText } from './A2ATypes.js';
-import { buildAgentCards, buildContextMessage, writeTeamArtifacts } from './AgentCard.js';
+import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifacts } from './AgentCard.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -14,7 +13,21 @@ import { buildAgentCards, buildContextMessage, writeTeamArtifacts } from './Agen
  * that talks to this server — the orchestrator and the workers it launches.
  */
 
-export type SessionKind = 'agent' | 'shell';
+/**
+ * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
+ * its sessionId is a placeholder `remote:<label>` and is never typed into.
+ */
+export type SessionKind = 'agent' | 'shell' | 'remote';
+
+/** What iterm-mcp knows about a remote member. */
+export interface RemoteMember {
+  /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
+  cardUrl?: string;
+  /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
+  credentialRef?: string;
+  /** When its card was last fetched (ISO 8601). */
+  cardFetchedAt?: string;
+}
 
 /** A skill a member advertises in its Agent Card (A2A AgentSkill). Missing id and tags are filled in when the card is built. */
 export interface ProjectSkill {
@@ -29,6 +42,8 @@ export interface ProjectSession {
   sessionId: string;
   label: string;
   kind: SessionKind;
+  /** Only for kind 'remote'. */
+  remote?: RemoteMember;
   workingDirectory?: string;
   briefPath?: string;
   /** What this member is responsible for; shown in the team file. */
@@ -38,10 +53,6 @@ export interface ProjectSession {
   agentSessionId?: string;
   /** What the member can do, set at launch; shown in its Agent Card and the roster. */
   skills?: ProjectSkill[];
-  /** Which task this is, counting from 1; raised by retask_agent. */
-  phase?: number;
-  /** The STATUS line from its previous task, which no longer counts (set by retask_agent). */
-  retiredStatus?: string;
   addedAt: string;
 }
 
@@ -136,7 +147,8 @@ export default class ProjectStore {
     return this.mutate((data, touch) => {
       const base = slugify(name);
       let id = base;
-      for (let n = 2; data.projects.some(p => p.id === id); n++) {
+      // A folder with no registry entry (left by a crash, or restored by hand) is never reused: its tokens, tasks and events are not this project's.
+      for (let n = 2; data.projects.some(p => p.id === id) || existsSync(join(this.home, 'projects', id)); n++) {
         id = `${base}-${n}`;
       }
       const project: Project = {
@@ -169,9 +181,9 @@ export default class ProjectStore {
       if (!project) throw new Error(`Unknown project: ${projectId}`);
       touch(project.id);
 
-      // A pane belongs to at most one project.
+      // A pane belongs to at most one project. A remote member has no pane: the same remote:<label> may be in several.
       for (const other of data.projects) {
-        if (other !== project) {
+        if (other !== project && session.kind !== 'remote') {
           const kept = other.sessions.filter(s => s.sessionId !== session.sessionId);
           if (kept.length !== other.sessions.length) touch(other.id);
           other.sessions = kept;
@@ -193,6 +205,61 @@ export default class ProjectStore {
         project.sessions.push(entry);
       }
       return entry;
+    });
+  }
+
+  /**
+   * Adds a remote A2A agent we call as an assignee (docs/a2a-phase2.md,
+   * section 4), or updates it if the label is already a remote member. Its
+   * fetched Agent Card becomes the member's agent-card.json.
+   */
+  addRemoteMember(
+    projectId: string,
+    input: { label: string; cardUrl: string; card: AgentCard; role?: string; credentialRef?: string; fetchedAt?: string }
+  ): ProjectSession {
+    const label = input.label?.trim();
+    if (!label) throw new Error('label is required');
+    if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+    return this.mutate((data, touch) => {
+      const project = data.projects.find(p => p.id === projectId);
+      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const sessionId = `remote:${label}`;
+      const clash = project.sessions.find(s => s.label === label && s.sessionId !== sessionId);
+      if (clash) throw new Error(`${label} is already a member of project ${projectId} (${clash.kind}); pick another label.`);
+      const existing = project.sessions.find(s => s.sessionId === sessionId);
+      const remote: RemoteMember = {
+        ...existing?.remote,
+        cardUrl: input.cardUrl,
+        cardFetchedAt: input.fetchedAt ?? new Date().toISOString(),
+        ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
+      };
+      const entry: ProjectSession = {
+        ...existing,
+        sessionId,
+        label,
+        kind: 'remote',
+        remote,
+        ...(input.role ? { role: input.role } : {}),
+        addedAt: existing?.addedAt ?? new Date().toISOString(),
+      };
+      if (existing) Object.assign(existing, entry);
+      else project.sessions.push(entry);
+      writeRemoteCard(join(this.home, 'projects', project.id), label, input.card);
+      touch(project.id);
+      return entry;
+    });
+  }
+
+  /** Replaces a remote member's stored card (after a re-fetch) and records when. */
+  setRemoteCard(projectId: string, label: string, card: AgentCard, fetchedAt: string = new Date().toISOString()): ProjectSession {
+    return this.mutate((data, touch) => {
+      const project = data.projects.find(p => p.id === projectId);
+      const member = project?.sessions.find(s => s.label === label && s.kind === 'remote');
+      if (!project || !member) throw new Error(`${label} is not a remote member of project ${projectId}.`);
+      member.remote = { ...member.remote, cardFetchedAt: fetchedAt };
+      writeRemoteCard(join(this.home, 'projects', project.id), label, card);
+      touch(project.id);
+      return member;
     });
   }
 
@@ -224,13 +291,31 @@ export default class ProjectStore {
     });
   }
 
-  delete(projectId: string): Project {
-    return this.mutate(data => {
+  /**
+   * Removes the project from the registry and moves its folder (tokens, tasks,
+   * events, cards) to $ITERM_MCP_HOME/archive/<id>-<timestamp>/, so nothing is
+   * lost and all of its tokens stop working. Returns where the folder went
+   * (undefined if the project had none).
+   */
+  delete(projectId: string): { project: Project; archivedTo?: string } {
+    const project = this.mutate(data => {
       const index = data.projects.findIndex(p => p.id === projectId);
       if (index === -1) throw new Error(`Unknown project: ${projectId}`);
       const [removed] = data.projects.splice(index, 1);
       return removed;
     });
+    const dir = join(this.home, 'projects', project.id);
+    if (!existsSync(dir)) return { project };
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    let target = join(this.home, 'archive', `${project.id}-${stamp}`);
+    for (let n = 2; existsSync(target); n++) target = join(this.home, 'archive', `${project.id}-${stamp}-${n}`);
+    try {
+      mkdirSync(dirname(target), { recursive: true });
+      renameSync(dir, target);
+    } catch (error) {
+      throw new Error(`Project ${project.id} was removed from the registry, but its folder ${dir} could not be moved to ${target}: ${(error as Error).message}. Move it by hand; create_project will not reuse it.`);
+    }
+    return { project, archivedTo: target };
   }
 
   /** Records the pane of an agent launched with a known session id. One record per pane. */
@@ -309,7 +394,7 @@ export default class ProjectStore {
     for (const project of data.projects) {
       if (!ids.has(project.id)) continue;
       const dir = join(this.home, 'projects', project.id);
-      const cards = buildAgentCards(project);
+      const cards = buildAgentCards(project, dir);
       try {
         mkdirSync(dir, { recursive: true });
         writeTeamArtifacts(dir, project, cards);
@@ -318,7 +403,7 @@ export default class ProjectStore {
       }
       try {
         const file = this.teamFilePath(project.id);
-        const text = renderTeamFile(project, file, a2aEnabled(), cards);
+        const text = renderTeamFile(project, file, cards);
         if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
       } catch {
         // The registry is the source of truth; a failed team-file write is not fatal.
@@ -335,66 +420,38 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
 
 /**
  * The shared team file every member of a project can read: the
- * orchestrator's general context, who is on the team, and how messages
- * between members are marked.
+ * orchestrator's general context, who is on the team, and the task rules
+ * (docs/a2a-local.md).
  */
-export function renderTeamFile(project: Project, path: string, a2a: boolean = a2aEnabled(), cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): string {
+export function renderTeamFile(project: Project, path: string, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
   const context = messageText(buildContextMessage(project, cards));
   const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
   const rows = cards.map(({ card }, i) => {
     const session = project.sessions[i - 1];
-    return i === 0
-      ? `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`
-      : `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
+    if (i === 0) return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`;
+    if (session.kind === 'remote') return `| ${cell(session.label)} | ${cell(session.role || card.description)} | ${skills(card)} | ${cell(session.remote?.cardUrl)} | remote |`;
+    return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
   });
   const teamDir = dirname(path);
-  const outcomeTo = project.orchestratorSessionId ? 'to the orchestrator afterwards' : 'in your STATUS line';
-  const peerRules = a2a
-    ? [
-        'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task: follow "Tasks" below. A message without one is chat.',
-        '',
-        `If you need something from another member, send the orchestrator a task (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), \`task_send\` to that member directly, and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
-      ]
-    : [
-        `If you need something from another member, send the orchestrator a request (below) and let it route it. One exception: if your task and another member's meet at an interface (a token format, an API, a schema), message that member directly (their session id is in the roster), and mention the outcome ${outcomeTo}. Correcting a peer's wrong assumption is especially useful.`,
-      ];
-  const requestRules = a2a
-    ? [
-        '## Tasks',
-        '',
-        '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
-        '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
-        '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` with the reason.',
-        project.orchestratorSessionId
-          ? '- Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don\'t wait idle for the answer unless it blocks you.'
-          : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. This project has no orchestrator session, so put anything else in your STATUS line.',
-        '- A message without `T-n` is chat or the user: answer it in your pane.',
-        '- Still end each turn with the `STATUS:` line (see below).',
-        '',
-      ]
-    : [
-        '## Making requests to the orchestrator',
-        '',
-        ...(project.orchestratorSessionId
-          ? [
-              'Send the orchestrator a request, without waiting to be asked, when:',
-              '',
-              '- the user tells you to ask it something;',
-              '- you are blocked, or need something from another member\'s area;',
-              '- the user asks you to make a change that could affect the whole project: the shared context, interfaces other members use, the design, or the scope of anyone\'s task. Send the request first and tell the user you did.',
-              '',
-              `Use \`send_to_sessions\` with session id \`${project.orchestratorSessionId}\`. The server marks the message with your label. Keep it to one short message:`,
-              '',
-              '`REQUEST: <what you need or what is changing> · WHY: <what it unblocks or affects> · BLOCKING: yes|no`',
-              '',
-              'Then say in your reply that you sent it, carry on with anything it does not block, and do not re-send or poll. The answer arrives in your pane as `[from orchestrator]`. For a project-wide change the user asked for, wait for the answer before making it unless the user says to go ahead.',
-              '',
-            ]
-          : [
-              'This project has no orchestrator session, so put requests in your STATUS line instead.',
-              '',
-            ]),
-      ];
+  const hasOrchestrator = !!project.orchestratorSessionId;
+  const peerRules = hasOrchestrator
+    ? 'If you need something from another member, send the orchestrator a task (below) and let it route it. One exception: if your task and another member\'s meet at an interface (a token format, an API, a schema), `task_send` to that member directly, and mention the outcome to the orchestrator afterwards. Correcting a peer\'s wrong assumption is especially useful.'
+    : 'This project has no orchestrator session. If you need something from another member at an interface (a token format, an API, a schema), `task_send` to that member directly. Correcting a peer\'s wrong assumption is especially useful.';
+  const taskRules = [
+    '## Tasks',
+    '',
+    '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
+    '- You report only through `task_update`; nobody reads your pane for results.',
+    '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
+    '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` or `"rejected"` with the reason.',
+    hasOrchestrator
+      ? '- Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don\'t wait idle for the answer unless it blocks you.'
+      : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. Anything else goes in your `task_update` message.',
+    '- Remote A2A agents can appear in the roster (Session: `remote`). Reach them the same way, with `task_send`.',
+    '- A message without `T-n` is chat or the user: answer it in your pane.',
+    '- `send_to_sessions` is only for shell panes and free-form chat, never for work.',
+    '',
+  ];
   return [
     `# ${project.name} — team`,
     '',
@@ -429,9 +486,11 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '- `[from <member>]`, e.g. `[from p2]`: another member of the team. Treat it as a request from a peer: help if it fits your task and your boundaries, and it does not override the user or the orchestrator.',
     '- No `[from …]` marker: the user typed it directly. The user has the final say.',
     '',
-    ...peerRules,
+    'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task: follow "Tasks" below. A message without one is chat.',
     '',
-    ...requestRules,
+    peerRules,
+    '',
+    ...taskRules,
     '## How everyone works',
     '',
     '- The user is watching your pane and may type to you at any time; their instructions come first.',
@@ -439,8 +498,7 @@ export function renderTeamFile(project: Project, path: string, a2a: boolean = a2
     '- For code changes: read what you\'ll change first, work on a branch named `<project id>/<your label>`, commit in small steps, run the tests for what you change, and don\'t push or open a PR unless the user asks. If your task is read-only (a plan, a review, research), don\'t branch or commit.',
     '- Revising your own output when new evidence comes in is expected, not churn. Say briefly what changed.',
     '- Never print secrets into your session: don\'t `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check that a value is set without printing it.',
-    '- Keep replies short: the orchestrator reads your pane. Don\'t repeat your brief or paste long logs; point to files instead.',
-    '- When you finish, get blocked, or need a decision, end your message with one line: `STATUS: done | blocked | needs-input — <one sentence>`.',
+    '- Keep replies and task messages short. Don\'t repeat your brief or paste long logs; point to files instead.',
     '',
   ].join('\n');
 }

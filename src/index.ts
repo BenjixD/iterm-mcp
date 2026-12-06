@@ -14,13 +14,17 @@ import { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencod
 import ProjectStore, { Project } from "./ProjectStore.js";
 import AgentLauncher from "./AgentLauncher.js";
 import { parseSkills } from "./AgentCard.js";
-import ModelSwitcher from "./ModelSwitcher.js";
+import ModelSwitcher, { cancelScheduledSwitch, scheduledSwitches } from "./ModelSwitcher.js";
 import { markMessage, senderMarkFor } from "./Sender.js";
+import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
-import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
+import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool } from "./TaskTools.js";
+import { dropMemberToken, ensureMemberToken } from "./a2a/members.js";
+import { addRemoteAgent } from "./a2a/remote.js";
+import { isTokenTool, runTokenTool } from "./a2a/tokens.js";
 
 const projectIdProperty = {
   type: "string",
@@ -57,11 +61,9 @@ async function describeProject(project: Project, outputLines = 0) {
   return { ...project, sessions };
 }
 
-/** Per pane, the STATUS line from a worker's previous task (retask_agent), which no longer counts. */
-function retiredStatusMap(store = new ProjectStore()): Map<string, string> {
-  const map = new Map<string, string>();
-  for (const p of store.list()) for (const s of p.sessions) if (s.retiredStatus) map.set(s.sessionId, s.retiredStatus);
-  return map;
+/** The panes registered as agents in any project: checked for an agent that has quit. */
+function agentPaneIds(store = new ProjectStore()): string[] {
+  return store.list().flatMap(p => p.sessions.filter(s => s.kind === "agent").map(s => s.sessionId));
 }
 
 /**
@@ -96,16 +98,15 @@ async function markOtherTabs(results: WaitResult[]): Promise<void> {
 function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<string, string>): string {
   const news = (r: WaitResult) => Boolean(r.needsApproval || r.error || (r.settled && !r.unchanged));
   const ordered = [...results].sort((a, b) => Number(news(b)) - Number(news(a)));
-  // Only what the next step needs: who, state, status, flags that aren't the
+  // Only what the next step needs: who, state, flags that aren't the
   // usual case, and the new output without the agent UI's chrome.
   const lines = ordered.map(r => {
     const label = labels?.get(r.sessionId);
-    const output = r.output && !r.unchanged ? compactOutput(r.output, r.status?.line) : "";
+    const output = r.output && !r.unchanged ? compactOutput(r.output) : "";
     return JSON.stringify({
       ...(label && label !== r.sessionId ? { label } : {}),
       sessionId: r.sessionId,
       ...(r.state ? { state: r.state } : {}),
-      ...(r.status ? { status: r.status.line } : {}),
       ...(r.reason && (!r.unchanged || r.otherTab) ? { reason: r.reason } : {}),
       ...(r.confidence ? { confidence: r.confidence } : {}),
       ...(r.settled ? {} : { settled: false }),
@@ -135,7 +136,7 @@ function formatWaitResults(results: WaitResult[], tool: string, labels?: Map<str
       ? ` Still waiting on a permission or trust prompt after ${Math.round(Math.max(...results.map(r => r.approvalPendingMs ?? 0)) / 60_000)} minutes: ${stale.join(", ")}. Remind the user which pane and what it asks; don't answer it yourself.`
       : ` Waiting on a permission or trust prompt: ${approvals.join(", ")}. Tell the user which pane and what it asks (don't answer it yourself), then call ${tool} again with waitThroughApprovals: true to keep watching while they answer.`;
   }
-  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
+  const stuck = results.filter(r => r.state === "model-unavailable" || r.state === "unsent" || r.state === "exited").map(r => `${labels?.get(r.sessionId) ?? r.sessionId} (${r.state})`);
   if (stuck.length) {
     summary += ` Not able to work until you act: ${stuck.join(", ")}; see each one's reason.`;
   }
@@ -257,25 +258,97 @@ const taskProjectIdProperty = {
   description: "Project id. Leave it out: it is the project you are a member of (an error if none or several)."
 };
 
-/** The task_* tools (docs/a2a-design.md), only listed when ITERM_MCP_A2A=1. */
-const taskToolSchemas = (): ListToolsResult["tools"] => [
+/** Remote A2A agents as assignees (docs/a2a-phase2.md, section 4). */
+const remoteToolSchemas = (): ListToolsResult["tools"] => [
   {
-    name: "task_send",
-    description: "Gives work to one or more project members as a task (state submitted) and types a short nudge into each agent's pane so it wakes up. The orchestrator is never nudged; it sees changes through task_wait. Use it instead of send_to_sessions for assignments, questions and requests between members. Returns [{ taskId?, to, nudged, error?, warning? }], one per recipient. A recipient that failed has an error and no taskId; warning says a nudge may be sitting unsent.",
+    name: "add_remote_agent",
+    description: "Orchestrator only. Adds a remote A2A agent (one that runs outside iTerm and speaks the A2A JSON-RPC protocol) to a project, so it can be given tasks with task_send like a pane worker. Fetches its Agent Card from cardUrl and checks that it offers a JSON-RPC interface (protocol 1.x), stores the card, and puts the credential, if any, in the macOS Keychain; the credential is never shown again. Its tasks appear as R-<n> and are followed for you: task_wait, task_get and task_list work as for panes. Re-run it with the same label to update the card or the credential.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Must be agent members of the project, not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
-        message: { type: "string", description: "The brief or question. Say what done looks like." },
-        contextId: { type: "string", description: "Optional: group this task with earlier ones (use the contextId of a related task)." },
-        projectId: taskProjectIdProperty
+        projectId: projectIdProperty,
+        label: { type: "string", description: "Short member name, e.g. 'researcher'. Used as the task_send recipient." },
+        cardUrl: { type: "string", description: "The agent's Agent Card URL, usually https://host/.well-known/agent-card.json." },
+        role: { type: "string", description: "One line on what this agent is for. Listed in the team file." },
+        credential: { type: "string", description: "Bearer token or API key the agent needs, as its card says. Stored in the Keychain." }
       },
-      required: ["to", "message"]
+      required: ["projectId", "label", "cardUrl"]
+    }
+  }
+];
+
+/** The token tools for remote A2A callers (docs/a2a-phase2.md). */
+const tokenToolSchemas = (): ListToolsResult["tools"] => [
+  {
+    name: "a2a_issue_token",
+    description: "Orchestrator only. Lets a remote A2A agent (built on an A2A SDK, running outside iTerm) send tasks to this project's members over HTTP. Adds the remote member `label` to the project if it is not there, and returns a bearer token, once, with its expiresAt; only its hash is kept. Issuing again for the same label rotates it: you get a new token, and the old one keeps working for graceMinutes, then is dropped. An expired token gets 401. The token decides who the sender is: tasks from it come from `label`. Returns the token and URL templates for the members' Agent Cards.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty,
+        label: { type: "string", description: "The remote member's name, e.g. 'adk-reviewer'. Letters, digits, '.', '_', '-'. Not 'orchestrator'." },
+        role: { type: "string", description: "One line on what this remote agent does. Listed in the team file." },
+        ttlDays: { type: "number", description: "Days the token is valid (default 30, max 365)." },
+        graceMinutes: { type: "number", description: "When rotating: minutes the label's previous token keeps working (default 15, max 1440; 0 revokes it at once)." }
+      },
+      required: ["projectId", "label"]
+    }
+  },
+  {
+    name: "a2a_revoke_token",
+    description: "Orchestrator only. Revokes the bearer token of a remote A2A member, one in a rotation grace window too: its next request gets 401. The member stays on the roster and keeps its tasks.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty,
+        label: { type: "string", description: "The remote member's name." }
+      },
+      required: ["projectId", "label"]
+    }
+  },
+  {
+    name: "a2a_list_tokens",
+    description: "Orchestrator only. Lists the project's tokens by label: kind (member or remote), createdAt, expiresAt, and whether a rotation grace window is open. Never shows tokens or hashes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        projectId: projectIdProperty
+      },
+      required: ["projectId"]
+    }
+  }
+];
+
+/** The task_* tools (docs/a2a-local.md). Their descriptions are in every orchestrator's prompt: keep them short. */
+const taskToolSchemas = (): ListToolsResult["tools"] => [
+  {
+    name: "task_send",
+    description: "Gives work to members as tasks and nudges each agent's pane. Use it for all assignments and questions between members. Same text to one or more members: `to` and `message`. Different text per member: `messages`. Returns [{ taskId?, to, nudged, error?, warning? }], one per recipient; a failed one has an error and no taskId.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        to: { description: "Member label, or a list of labels (may include \"orchestrator\"). Not yourself.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+        message: { type: "string", description: "The brief or question. Say what done looks like." },
+        messages: {
+          type: "array",
+          description: "Instead of to and message: one { to, message } per recipient, each with its own message.",
+          items: {
+            type: "object",
+            properties: {
+              to: { description: "Member label, or a list of labels.", anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] },
+              message: { type: "string" }
+            },
+            required: ["to", "message"]
+          }
+        },
+        contextId: { type: "string", description: "Group this task with earlier ones (the contextId of a related task)." },
+        projectId: taskProjectIdProperty
+      }
     }
   },
   {
     name: "task_get",
-    description: "Reads a task: state, message history and artifacts. Only the sender, the assignee and the orchestrator may read it.",
+    description: "Reads a task: state, history and artifacts. Sender, assignee and orchestrator only.",
     inputSchema: {
       type: "object",
       properties: {
@@ -288,35 +361,35 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
   },
   {
     name: "task_list",
-    description: "A2A ListTasks: lists tasks, newest update first, one page at a time. The orchestrator sees every task in the project; other members see the tasks they sent or were assigned. Result: { tasks: [{ id, contextId, from, to, state, stalled?, createdAt, updatedAt, history, artifacts? }], nextPageToken, pageSize, totalSize }. nextPageToken is \"\" on the last page; pass it as pageToken to get the next one. Artifacts are left out unless includeArtifacts is true.",
+    description: "Lists tasks, newest update first. The orchestrator sees all; others see what they sent or were assigned. Returns { tasks, nextPageToken, pageSize, totalSize }; pass a non-empty nextPageToken as pageToken for the next page.",
     inputSchema: {
       type: "object",
       properties: {
         contextId: { type: "string", description: "Only tasks in this context." },
         state: { type: "string", enum: ["submitted", "working", "input-required", "auth-required", "completed", "failed", "canceled", "rejected"], description: "Only tasks in this state." },
-        from: { type: "string", description: "Only tasks sent by this member label." },
-        to: { type: "string", description: "Only tasks assigned to this member label." },
-        statusTimestampAfter: { type: "string", description: "Only tasks whose state changed at or after this ISO 8601 time, e.g. 2026-12-05T10:00:00Z." },
-        pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Tasks per page. Default 50." },
-        pageToken: { type: "string", description: "The nextPageToken from the previous page." },
-        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages of each task (0 for none). Default: all." },
-        includeArtifacts: { type: "boolean", description: "Include each task's artifacts. Default false." },
+        from: { type: "string", description: "Only tasks sent by this member." },
+        to: { type: "string", description: "Only tasks assigned to this member." },
+        statusTimestampAfter: { type: "string", description: "Only tasks changed at or after this ISO 8601 time." },
+        pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Default 50." },
+        pageToken: { type: "string", description: "The nextPageToken of the previous page." },
+        historyLength: { type: "integer", minimum: 0, description: "Only the last N messages of each task. Default: all." },
+        includeArtifacts: { type: "boolean", description: "Default false." },
         projectId: taskProjectIdProperty
       }
     }
   },
   {
     name: "task_update",
-    description: "Assignee only. Updates your task: set its state, add a message, attach artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, the one-sentence result, the reason); then end your turn. The sender is nudged if it is a worker. A finished task can't be updated.",
+    description: "Assignee only. Sets your task's state, adds a message or attaches artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, the one-sentence result, the reason); then end your turn.",
     inputSchema: {
       type: "object",
       properties: {
         taskId: { type: "string", description: "Task id, e.g. T-7." },
         state: { type: "string", enum: [...UPDATE_STATES], description: "The new state." },
-        message: { type: "string", description: "The question, the result or the reason, or a progress note." },
+        message: { type: "string", description: "The question, result or reason, or a progress note." },
         artifacts: {
           type: "array",
-          description: "Results to attach, e.g. a branch, a test summary, file paths.",
+          description: "Results to attach, e.g. a branch or file paths.",
           items: {
             type: "object",
             properties: {
@@ -336,7 +409,7 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
   },
   {
     name: "task_reply",
-    description: "Sender or orchestrator. Adds a message to a task (an answer to a question, or new instructions). If the task was input-required or auth-required it goes back to working. Types a nudge into the assignee's pane. Fails on a finished task: send a new one.",
+    description: "Sender or orchestrator. Adds a message to an open task (an answer or new instructions) and nudges the assignee. A task waiting for input goes back to working.",
     inputSchema: {
       type: "object",
       properties: {
@@ -362,14 +435,14 @@ const taskToolSchemas = (): ListToolsResult["tools"] => [
   },
   {
     name: "task_wait",
-    description: `Waits (up to ${MAX_WAIT_SECONDS} s) for news on tasks, polling the project's event log about once a second. Returns when a watched task changes, or (returnWhen "all") when every watched task is finished or needs input, or on timeout. Also returns early with \`attention\` when an assignee of a watched task needs someone (approval prompt, stalled, ...), since a stuck worker can't update its task. Watches by default every open task you sent or were assigned (orchestrator: every task in the project). Result: { changed: [{ id, from, to, state, stalled?, lastMessage, artifacts }], attention?, pending?, timedOut?, truncated?, message?, cursor }. truncated means some events were no longer in the log; message says there were no open tasks to wait for. Pass the cursor to the next call so nothing is missed. Use task_get for a task's full history.`,
+    description: `Waits up to ${MAX_WAIT_SECONDS} s for news on your open tasks (orchestrator: all tasks): returns when one changes, or with returnWhen "all" when all are finished or need input, or on timeout. Returns early with \`attention\` when an assignee needs someone (approval prompt, stalled). Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], attention?, pending?, timedOut?, cursor }; pass the cursor to the next call. Use task_get for the full history.`,
     inputSchema: {
       type: "object",
       properties: {
         taskIds: { type: "array", items: { type: "string" }, description: "Only these tasks. Default: all your open tasks." },
-        returnWhen: { type: "string", enum: ["any", "all"], description: "\"any\" (default): the first change. \"all\": when every watched task is finished or needs input." },
+        returnWhen: { type: "string", enum: ["any", "all"], description: "\"any\" (default): the first change. \"all\": when every task is finished or needs input." },
         timeoutSeconds: { type: "number", minimum: 0, maximum: MAX_WAIT_SECONDS, description: "Default 50, max 60." },
-        cursor: { type: "string", description: "The cursor from the previous task_wait." },
+        cursor: { type: "string", description: "The cursor of the previous task_wait." },
         projectId: taskProjectIdProperty
       }
     }
@@ -497,7 +570,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "wait_for_sessions",
-        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's state for agent panes (working, starting, idle, done, blocked, needs-input, approval, unsent, model-unavailable; the last three, and starting, come with a reason), its last STATUS line, and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it.",
+        description: "Watches several iTerm sessions at the same time. Claude Code and opencode panes settle as soon as the agent stops working; other panes once they stop changing for settleSeconds. Each result has the pane's health for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited; the last three, and starting, come with a reason) and only the output added since you last got this pane back (outputIsNew; unchanged: true if nothing was added). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; returnWhen \"any\" returns as soon as one pane has news, with the others marked interrupted, which suits watching workers. It recognises permission and trust prompts and by default returns as soon as any pane is waiting on one (needsApproval, with the prompt text). Tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true to keep watching until they've answered it. This shows pane health only: whether a worker finished, got blocked or needs input is in its tasks, so read results with task_wait.",
         inputSchema: {
           type: "object",
           properties: {
@@ -509,15 +582,14 @@ const listTools = async (): Promise<ListToolsResult> => {
             waitThroughApprovals: { type: "boolean", description: "Keep watching panes that show a permission or trust prompt until the user answers it and the pane settles again (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long, so you can remind the user (default 180)." },
             returnWhen: { type: "string", enum: ["all", "any"], description: "\"all\" (default): return when every pane has settled. \"any\": return as soon as one pane settles with something new or needs approval." },
-            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." },
-            returnOn: { type: "string", enum: ["settled", "status"], description: "With returnWhen \"any\": \"settled\" (default) returns when a pane pauses with anything new; \"status\" only when an agent wrote a STATUS line, needs approval, can't work, or has stopped for 60 seconds." }
+            newOnly: { type: "boolean", description: "Return only output added since you last got each pane back (default true). Set false for the last outputLines lines regardless." }
           },
           required: ["sessionIds"]
         }
       },
       {
         name: "watch_project",
-        description: "Watches every live agent in one or more projects (plus any extra panes) and returns as soon as one of them needs you: it wrote a STATUS line, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or has stopped working for stoppedSeconds without a STATUS line. Short pauses between an agent's steps don't end the wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and worker.done events (see tools.opencode.list_mcp_events) and end your turn.",
+        description: "Watches the panes of every live agent in one or more projects (plus any extra panes) and returns as soon as one of them has news: it paused with new output, is waiting on a permission or trust prompt, can't work (model-unavailable, unsent) or its agent has exited. This is pane health only (working, starting, idle, approval, unsent, model-unavailable, exited); what the workers achieved, and whether one is blocked or needs input, comes from task_wait. Agents still working come back with state working and a few lines. Keep each call short (the default 60 seconds): while it waits you can't answer the user. To keep watching a team, don't loop: in opencode, create event automations on this server's worker.attention and task.updated events (see tools.opencode.list_mcp_events) and end your turn.",
         inputSchema: {
           type: "object",
           properties: {
@@ -526,8 +598,6 @@ const listTools = async (): Promise<ListToolsResult> => {
             sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes to watch as well, e.g. agents outside any project." },
             timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Stop waiting after this long (default 60). Keep it short; use event automations for longer watching." },
             outputLines: { type: "integer", minimum: 1, maximum: 200, description: "At most this many new lines per agent with news (default 30)." },
-            returnOn: { type: "string", enum: ["status", "settled"], description: "\"status\" (default): return only for the cases above. \"settled\": return as soon as any agent pauses with something new." },
-            stoppedSeconds: { type: "integer", minimum: 5, maximum: 3600, description: "With returnOn \"status\": an agent stopped this long without a STATUS line counts as news (default 60)." },
             waitThroughApprovals: { type: "boolean", description: "Keep watching agents that show a permission or trust prompt until it is answered (default false). Use after telling the user about the prompt." },
             maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway once a prompt has gone unanswered this long (default 180)." }
           }
@@ -610,7 +680,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "get_project",
-        description: "Shows a project and each of its sessions: label, kind, working directory, brief file, whether the pane is still open, and optionally the last lines of output from each open pane.",
+        description: "Shows a project and each of its sessions: label, kind, working directory, brief file, whether the pane is still open, and optionally the last lines of output from each open pane. Model switches that set_agent_model scheduled for its panes and that are still pending are listed in scheduledModelSwitches.",
         inputSchema: {
           type: "object",
           properties: {
@@ -651,7 +721,7 @@ const listTools = async (): Promise<ListToolsResult> => {
       },
       {
         name: "delete_project",
-        description: "Deletes a project from the registry. Panes stay open unless closeSessions is true. Only set closeSessions after the user has confirmed closing the project's panes.",
+        description: "Deletes a project from the registry and moves its folder (tokens, tasks, events) to $ITERM_MCP_HOME/archive/, so all its tokens stop working. Panes stay open unless closeSessions is true. Only set closeSessions after the user has confirmed closing the project's panes.",
         inputSchema: {
           type: "object",
           properties: {
@@ -682,31 +752,16 @@ const listTools = async (): Promise<ListToolsResult> => {
         }
       },
       {
-        name: "retask_agent",
-        description: "Gives a running worker its next task (a new phase, e.g. plan -> implement) without restarting it: writes the new brief to the project's briefs folder, updates the worker's role and phase in the team file, retires its current STATUS line so wait_for_sessions, watch_project and worker events don't take the old result for the new task's, and types a short instruction into the worker (marked as from you) to read the new brief, that it replaces the old task, and to end with a new STATUS line. Update the project context first with set_project_context if the rules change for everyone.",
+        name: "set_agent_model",
+        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-task\" waits until the worker's current open task is completed, failed, canceled, rejected or waiting for input (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts, and only this server can list or cancel it. when \"cancel\" drops the pane's pending switch (model is not needed); get_project lists the pending ones as scheduledModelSwitches. A newer \"after-task\" for the same pane replaces the pending one.",
         inputSchema: {
           type: "object",
           properties: {
             sessionId: { type: "string", description: "The worker's pane." },
-            prompt: { type: "string", description: "The new brief. May use {{label}}, {{role}}, {{teamFile}} and the other launch_agent placeholders." },
-            promptFile: { type: "string", description: "Instead of prompt: an existing file to use as the new brief." },
-            role: { type: "string", description: "A new one-line role for the team file, if it changes." },
-            projectId: { type: "string", description: "Its project. Defaults to the project the pane is registered in." }
+            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'. Not needed for when \"cancel\"." },
+            when: { type: "string", enum: ["now", "after-task", "cancel"], description: "\"now\" (default), \"after-task\": once the worker's current open task reaches a final state or waits for input, or \"cancel\": drop the pane's pending after-task switch." }
           },
           required: ["sessionId"]
-        }
-      },
-      {
-        name: "set_agent_model",
-        description: "Switches a running worker to another model in place, keeping its conversation: through opencode's API for opencode workers, by typing /model for Claude Code. For opencode the model is first checked against the models allowed in the worker's directory, as at launch: the same model through another allowed provider is used instead, and a model that isn't allowed fails with alternatives. when \"after-status\" waits for the worker's next STATUS line (e.g. \"switch to Sonnet once the plan is done\") and switches then, so you don't have to watch for it; that lasts until this server restarts.",
-        inputSchema: {
-          type: "object",
-          properties: {
-            sessionId: { type: "string", description: "The worker's pane." },
-            model: { type: "string", description: "The model, e.g. 'claude-sonnet-5-5' or, for opencode, 'provider/model'." },
-            when: { type: "string", enum: ["now", "after-status"], description: "\"now\" (default), or \"after-status\": once the worker next writes a STATUS line." }
-          },
-          required: ["sessionId", "model"]
         }
       },
       {
@@ -720,15 +775,33 @@ const listTools = async (): Promise<ListToolsResult> => {
           required: ["sessionId", "workingDirectory"]
         }
       },
-      ...taskToolSchemas().filter(t => listedTaskTools().includes(t.name as never))
+      ...taskToolSchemas(),
+      ...remoteToolSchemas(),
+      ...tokenToolSchemas()
     ]
   };
 };
 
 async function handleToolCall(request: CallToolRequest): Promise<CallToolResult> {
   if (isTaskTool(request.params.name)) {
-    if (!listedTaskTools().includes(request.params.name)) throw new Error("Unknown tool");
     return text(JSON.stringify(await new TaskTools().call(request.params.name, request.params.arguments ?? {})));
+  }
+  if (request.params.name === "add_remote_agent") {
+    const args = request.params.arguments ?? {};
+    const projectId = String(args.projectId ?? "");
+    const caller = new TaskTools().caller(projectId);
+    if (caller.label !== "orchestrator") throw new Error(`Not allowed: only the orchestrator of project ${projectId} can add remote agents.`);
+    const result = await addRemoteAgent({
+      projectId,
+      label: String(args.label ?? ""),
+      cardUrl: String(args.cardUrl ?? ""),
+      role: optionalString(args.role),
+      credential: optionalString(args.credential)
+    });
+    return text(JSON.stringify(result));
+  }
+  if (isTokenTool(request.params.name)) {
+    return text(JSON.stringify(await runTokenTool(request.params.name, request.params.arguments ?? {})));
   }
   switch (request.params.name) {
     case "write_to_terminal": {
@@ -739,6 +812,10 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         String(request.params.arguments?.command),
         sessionId ? senderMarkFor(sessionId) : null
       );
+      if (sessionId) {
+        const agent = new ProjectStore().list().flatMap(p => p.sessions).find(s => s.sessionId === sessionId && s.kind === "agent");
+        if (agent && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
+      }
       const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
       const afterCommandBuffer = await executor.executeCommand(command, sessionId);
 
@@ -831,6 +908,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const manager = new SessionManager();
       await manager.closeSession(sessionId);
       new ProjectStore().forgetAgentPanes([sessionId]);
+      dropTokensOfPanes(new ProjectStore(), [sessionId]);
       return {
         content: [{
           type: "text",
@@ -850,7 +928,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
           if (mark) marks.set(sessionId, mark.sender);
           return { sessionId, text: markMessage(String(m?.text ?? ""), mark) };
         }),
-        { collapseNewlines: args.collapseNewlines !== false }
+        { collapseNewlines: args.collapseNewlines !== false, agentPanes: agentPaneIds(store) }
       );
       const sent = results.filter(r => r.ok).length;
       const unsent = results.filter(r => r.possiblyUnsent).map(r => r.sessionId);
@@ -883,8 +961,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: args.returnWhen === "any" ? "any" : "all",
         newOnly: args.newOnly !== false,
-        returnOn: args.returnOn === "status" ? "status" : "settled",
-        retiredStatus: retiredStatusMap(),
+        agentPanes: agentPaneIds(),
       });
       await markOtherTabs(results);
       return text(formatWaitResults(results, "wait_for_sessions"));
@@ -918,9 +995,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         waitThroughApprovals: args.waitThroughApprovals === true,
         maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
         returnWhen: "any",
-        returnOn: args.returnOn === "settled" ? "settled" : "status",
-        retiredStatus: retiredStatusMap(store),
-        stoppedMs: clamp(args.stoppedSeconds, 60, 5, 3600) * 1000,
+        agentPanes: agentPaneIds(store),
       });
       await markOtherTabs(results);
       return text(formatWaitResults(results, "watch_project", labels));
@@ -951,13 +1026,15 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const ids = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v) ?? "") : [];
       const results = await new SessionManager().closeSessions(ids);
       new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
+      dropTokensOfPanes(new ProjectStore(), results.filter(r => r.ok).map(r => r.sessionId));
       const ok = results.filter(r => r.ok).length;
       return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
       const orchestrator = await orchestratorFor(optionalString(args.orchestratorSessionId));
-      const project = new ProjectStore().create({
+      const projects = new ProjectStore();
+      const project = projects.create({
         name: String(args.name ?? ""),
         description: optionalString(args.description),
         designDoc: optionalString(args.designDoc),
@@ -965,6 +1042,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         orchestratorSessionId: orchestrator.pane,
         orchestratorAgentSessionId: orchestrator.agentSessionId,
       });
+      ensureMemberToken(project.id, "orchestrator", projects.home);
       return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project)}`);
     }
     case "set_project_context": {
@@ -989,7 +1067,9 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
       const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
       const described = await describeProject(project, outputLines);
-      return text(JSON.stringify({ ...described, teamFile: new ProjectStore().teamFilePath(project.id) }));
+      const ids = new Set(project.sessions.map(s => s.sessionId));
+      const pending = scheduledSwitches().filter(s => ids.has(s.sessionId));
+      return text(JSON.stringify({ ...described, ...(pending.length ? { scheduledModelSwitches: pending } : {}), teamFile: new ProjectStore().teamFilePath(project.id) }));
     }
     case "add_session_to_project": {
       const args = request.params.arguments ?? {};
@@ -1001,6 +1081,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (kind !== undefined && kind !== "agent" && kind !== "shell") {
         throw new Error('kind must be "agent" or "shell"');
       }
+      const before = project.sessions.find(s => s.sessionId === sessionId);
       const entry = store.addSession(project.id, {
         sessionId,
         label: String(args.label ?? ""),
@@ -1009,6 +1090,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         role: optionalString(args.role),
         notes: optionalString(args.notes),
       });
+      if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
+      if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
       try {
         await new SessionManager().setSessionName(sessionId, `${project.name} · ${entry.label}`);
       } catch {
@@ -1020,7 +1103,11 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
-      const removed = new ProjectStore().removeSession(String(args.projectId ?? ""), sessionId);
+      const store = new ProjectStore();
+      const projectId = String(args.projectId ?? "");
+      const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
+      const removed = store.removeSession(projectId, sessionId);
+      if (removed && leaving?.kind === "agent") dropMemberToken(projectId, leaving.label, store.home);
       return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
     }
     case "delete_project": {
@@ -1042,8 +1129,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
           }
         }
       }
-      store.delete(project.id);
-      return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
+      const { archivedTo } = store.delete(project.id);
+      return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}`);
     }
     case "relaunch_agent": {
       const args = request.params.arguments ?? {};
@@ -1066,27 +1153,21 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (result.problem) return text(`${head} But it can't work (${result.problem.state}): ${result.problem.reason}${details}`);
       return text(`${head}${details}${result.briefDelivery ? "\nThe brief is typed in once the agent's input box is ready." : ""} Watch it with wait_for_sessions or watch_project.`);
     }
-    case "retask_agent": {
-      const args = request.params.arguments ?? {};
-      const sessionId = normalizeSessionId(args.sessionId);
-      if (!sessionId) throw new Error("sessionId is required");
-      const store = new ProjectStore();
-      const r = await new AgentLauncher(store).retask({ sessionId, projectId: optionalString(args.projectId), prompt: optionalString(args.prompt), promptFile: optionalString(args.promptFile), role: optionalString(args.role) });
-      const [sent] = await new SessionIO().send([{ sessionId, text: markMessage(r.message, senderMarkFor(sessionId, store)) }]);
-      const delivery = !sent.ok
-        ? `\nCould not type the message into the worker (${sent.error}); send it yourself: ${r.message}`
-        : sent.possiblyUnsent ? "\nWarning: the message may be sitting unsent in its input box; read the pane." : "";
-      return text(`Retasked "${r.label}" (phase ${r.phase}). Brief: ${r.briefPath}.${r.retiredStatus ? ` Its previous STATUS line no longer counts: "${r.retiredStatus}".` : ""}${delivery}`);
-    }
     case "set_agent_model": {
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
       const when = optionalString(args.when);
-      if (when !== undefined && when !== "now" && when !== "after-status") throw new Error('when must be "now" or "after-status"');
-      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-status" | undefined });
+      if (when !== undefined && when !== "now" && when !== "after-task" && when !== "cancel") throw new Error('when must be "now", "after-task" or "cancel"');
+      if (when === "cancel") {
+        const cancelled = cancelScheduledSwitch(sessionId);
+        return text(cancelled
+          ? `Cancelled the pending switch of ${cancelled.label ? `"${cancelled.label}" (${sessionId})` : sessionId} to ${cancelled.model}.`
+          : `No switch is pending for ${sessionId}.`);
+      }
+      const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
       const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
-      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} after its next STATUS line.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
+      return text(`${r.scheduled ? `Will switch ${who} to ${r.model} once its current task is finished.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
     }
     case "launch_agent": {
       const args = request.params.arguments ?? {};
@@ -1100,6 +1181,14 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
     }
     default:
       throw new Error("Unknown tool");
+  }
+}
+
+/** Drops the tokens of the agent members whose panes were closed. */
+function dropTokensOfPanes(store: ProjectStore, paneIds: string[]): void {
+  const gone = new Set(paneIds);
+  for (const project of store.list()) {
+    for (const s of project.sessions) if (s.kind === "agent" && gone.has(s.sessionId)) dropMemberToken(project.id, s.label, store.home);
   }
 }
 

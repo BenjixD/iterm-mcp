@@ -1,11 +1,19 @@
 # Design: tasks (A2A-shaped) between the orchestrator and iTerm workers
 
-Status: agreed, v1 in progress behind `ITERM_MCP_A2A=1`.
+Status: agreed. **Partly superseded by [a2a-local.md](a2a-local.md)**: the
+flags, the `STATUS:` fallback, the file-based writes by every MCP process and
+the custom `mcp-tasks` binding are gone. The data model, the task rules, the
+nudge and the team in A2A form below still hold. Sections marked "Superseded"
+say what replaced them.
 History: first sketched on `claude/gifted-dirac-8z6aye` (HTTP gateway in the
 orchestrator's process). Revised after PR #14 (MCP events, event log,
 WorkerMonitor, shared opencode server); the differences are listed at the end.
 
 ## The idea
+
+> **Superseded in part** by [a2a-local.md](a2a-local.md): the screen protocol
+> (`send_to_sessions` for work, the `STATUS:` line, worker.done/worker.status)
+> is removed, not kept as a fallback, and there is only one mode.
 
 Today the orchestrator and the workers talk through the terminal: it types
 into a pane (`send_to_sessions`), then reads the screen (`wait_for_sessions`,
@@ -25,6 +33,11 @@ Screen reading stays as the **health check** for what a worker can't report
 itself: permission prompts, crashes, a model that forgot to update its task.
 
 ## Transport: shared files, not an HTTP gateway (v1)
+
+> **Superseded** by [a2a-local.md](a2a-local.md): the daemon is required and
+> the only writer of the task store. MCP processes call it as A2A clients (and
+> through the executor API) and no longer write task files. The cross-process
+> lock stays only as a guard. Identity now comes from per-member bearer tokens.
 
 Every iterm-mcp process on the machine (one per Claude Code pane, one shared
 by all opencode sessions) already shares `$ITERM_MCP_HOME/projects/<id>/` and
@@ -81,7 +94,8 @@ endpoint yet, but everything below it already follows **A2A v1.0.0**:
   States: the tools accept short names (`working`, `input-required`, …), and
   `toTaskState` / `toShortState` convert. `rejected` is available to the
   assignee for work it won't do.
-- **Binding:** the tools together are a custom A2A protocol binding, identified
+- **Binding (superseded by a2a-local.md: Agent Cards list only the JSONRPC
+  interface, and the assignee side is the executor API):** the tools together are a custom A2A protocol binding, identified
   by `MCP_TASKS_BINDING_URI`, as A2A sections 5.8 and 12 allow. Every member's
   Agent Card lists it as its interface. Streaming, push notifications and the
   extended card are declared unsupported in the card's `capabilities`, and
@@ -140,7 +154,9 @@ The team is described with A2A objects, always (not only with
 Every `Message` iterm-mcp writes lists `TEAM_EXTENSION_URI` in `extensions`, and
 iterm-mcp's own fields are under `metadata[TEAM_EXTENSION_URI]`.
 
-**Phase 2: A2A binding (next project, after v1):**
+**Phase 2: A2A binding (done, see [a2a-phase2.md](a2a-phase2.md); the daemon
+is now required and per machine, not per project, see
+[a2a-local.md](a2a-local.md)):**
 
 1. A per-project daemon (started by `create_project` when A2A is on, state in
    the project folder) serves the JSON-RPC binding over HTTP, with SSE for
@@ -184,7 +200,7 @@ results:
 The orchestrator's pane is **never** typed into: it learns of changes through
 `task_wait` or `task.updated` events, so it is never interrupted mid-turn.
 
-## Tools (only listed when `ITERM_MCP_A2A=1`)
+## Tools (now always listed; the flag is removed, see a2a-local.md)
 
 The same tools, as a protocol binding with examples, errors and data types:
 [a2a-binding.md](a2a-binding.md).
@@ -203,12 +219,10 @@ the caller's pane: `orchestrator` or a member label.
 | `task_cancel` | `taskId`, `reason?` | sender, orchestrator | State `canceled`, nudges the assignee. |
 | `task_wait` | `taskIds?`, `returnWhen: 'any' \| 'all'` (default `any`), `timeoutSeconds` (default 50, max 60), `cursor?` | any member | Returns when a watched task changes state (or, for `all`, when every watched task is terminal or needs input), or on timeout. Watches by default every open task the caller sent or is assigned (orchestrator: every task in the project). Also returns early with `attention` when an assignee of a watched task has a `worker.attention` event (approval prompt, stalled, …), since a worker stuck at a prompt can't update its task. Result is compact: per changed task `{ id, from, to, state, stalled?, lastMessage, artifacts }` (no full history), plus `cursor` (an EventLog cursor) to pass to the next call. |
 
-`retask_agent`, `send_to_sessions` and `wait_for_sessions` keep working; with
-A2A on, the skills prefer the task tools for assigning work and collecting
-results, and `send_to_sessions` stays for free-form chat and the user's own
-requests. `launch_agents` still delivers the first brief; the orchestrator
-then uses `task_send` for each piece of work. `ITERM_MCP_A2A` is added to the
-environment forwarded to workers (`FORWARDED_ENV`).
+**Superseded:** `send_to_sessions` is only for shell panes and free-form chat,
+never for work, and `retask_agent` becomes a `task_send` of the new brief
+(a2a-local.md). `launch_agents` still delivers the first brief; the
+orchestrator then uses `task_send` for each piece of work.
 
 ## Events and the monitor
 
@@ -224,8 +238,9 @@ environment forwarded to workers (`FORWARDED_ENV`).
   `stalled: true` (in `metadata[TEAM_EXTENSION_URI]`; not an A2A state) and the
   monitor emits `worker.attention` with the new kind `stalled` (reason: the
   task id). Any task update clears both flags.
-- The `STATUS:` line stays in the team-file rules as a fallback for v1 and the
-  existing `worker.status` / `worker.done` events keep working.
+- **Superseded:** the `STATUS:` line and the `worker.status` / `worker.done`
+  events are removed (a2a-local.md). `task.updated` and `worker.attention`
+  stay, and the monitor runs in the daemon.
 
 ## Visibility: what the user sees
 
@@ -242,7 +257,11 @@ environment forwarded to workers (`FORWARDED_ENV`).
   The fan-out skill offers a shell pane running `tail -f` on it
   (`add_session_to_project` with `kind: "shell"`).
 
-## Team file rules (when A2A is on)
+## Team file rules (superseded: a2a-local.md, one set of rules)
+
+The team file now has only the task rules below, without the `STATUS:` line,
+the `REQUEST:` protocol or the flag-off variants. `send_to_sessions` is only
+for shell panes and free-form chat. The text that follows is the first version.
 
 Replaces "Making requests to the orchestrator" in `TEAM.md` with a "Tasks"
 section (`renderTeamFile` in `src/ProjectStore.ts`). "Who is talking to you"
@@ -274,6 +293,8 @@ typed message. The rules:
   paste/submit handling and the same sender marker rules.
 
 ## Rollout
+
+(Done: A2A is now the only mode, see a2a-local.md.)
 
 1. **v1 (this work):** TaskStore, `task_*` tools, `task.updated` events,
    stalled-task monitor, team-file rules, skills and README, all behind

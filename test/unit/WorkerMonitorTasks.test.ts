@@ -61,10 +61,11 @@ class FakeTasks {
 }
 
 let home, store, log, screens, live, tasks, sent, t, sendOk;
+const fakeReads = async ids => new Map(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts = {}) => new WorkerMonitor({
   store, log,
   livePanes: async () => live,
-  readScreen: async id => screens[id],
+  readScreens: fakeReads,
   now: () => t,
   tasks,
   send: async (sessionId, text) => { sent.push({ sessionId, text }); return sendOk; },
@@ -85,10 +86,8 @@ beforeEach(() => {
   sent = [];
   sendOk = true;
   t = 0;
-  process.env.ITERM_MCP_A2A = '1';
 });
 afterEach(() => {
-  delete process.env.ITERM_MCP_A2A;
   rmSync(home, { recursive: true, force: true });
 });
 
@@ -127,7 +126,7 @@ describe('cost of a poll', () => {
 
   test('asks which panes are live only when a project has an agent session', async () => {
     let asked = 0;
-    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreen: async id => screens[id], now: () => t, tasks }, {});
+    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreens: fakeReads, now: () => t, tasks }, {});
     store.removeSession('team', 'W1');
     store.removeSession('team', 'W2');
     store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
@@ -140,19 +139,6 @@ describe('cost of a poll', () => {
 });
 
 describe('stalled tasks', () => {
-  test('nothing happens when ITERM_MCP_A2A is off', async () => {
-    delete process.env.ITERM_MCP_A2A;
-    tasks.add('T-1', 'api');
-    const m = monitor();
-    await poll(m, 0);
-    await poll(m, 10 * 60_000);
-    await poll(m, 20 * 60_000);
-    expect(sent).toEqual([]);
-    expect(tasks.listCalls).toBe(0);
-    expect(tasks.log).toEqual([]);
-    expect(attention()).toEqual([]);
-  });
-
   test('an idle agent with an open task is nudged once after the idle time, with the exact text', async () => {
     tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED');
     const m = monitor();

@@ -1,12 +1,9 @@
-import { readFileSync, readdirSync, statSync } from 'node:fs';
-import { join } from 'node:path';
+import { statSync } from 'node:fs';
 import { z } from 'zod';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from './ProjectStore.js';
-import SessionIO from './SessionIO.js';
-import SessionManager from './SessionManager.js';
-import WorkerMonitor, { MonitorLock, WorkerEventName } from './WorkerMonitor.js';
+import type { WorkerEventName } from './WorkerMonitor.js';
 import type { TaskState } from './A2ATypes.js';
 
 /**
@@ -16,9 +13,10 @@ import type { TaskState } from './A2ATypes.js';
  * automation triggers, so an orchestrator can end its turn and be woken when
  * a worker needs it, instead of blocking in a watch loop.
  *
- * Events come from the per-project event logs: WorkerMonitor writes the
- * worker.* events, and TaskStore writes task.updated. So every event has a durable cursor and a client that resubscribes with its
- * cursor after a restart gets what it missed.
+ * Events come from the per-project event logs: the daemon's WorkerMonitor
+ * writes the worker.* events, and TaskStore writes task.updated. So every
+ * event has a durable cursor and a client that resubscribes with its cursor
+ * after a restart gets what it missed. This process only tails the logs.
  */
 
 export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
@@ -33,9 +31,8 @@ const workerPayloadSchema = {
     projectId: { type: 'string' },
     label: { type: 'string', description: 'The worker\'s label in the project.' },
     sessionId: { type: 'string', description: 'The worker\'s iTerm pane.' },
-    kind: { type: 'string', enum: ['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'stopped', 'stalled'] },
+    kind: { type: 'string', enum: ['approval', 'model-unavailable', 'exited', 'stopped', 'stalled'] },
     state: { type: 'string', description: 'The pane state when it was seen.' },
-    status: { type: 'string', description: 'The worker\'s STATUS line, if any.' },
     reason: { type: 'string', description: 'Why it needs attention, or the prompt it shows.' },
     confidence: { type: 'string', enum: ['confirmed'] },
   },
@@ -96,54 +93,28 @@ const taskInputSchema = {
 export type EventName = WorkerEventName | 'task.updated';
 
 export const EVENT_TYPES: Array<{ name: EventName; description: string; inputSchema: object; payloadSchema: object }> = [
-  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, wrote STATUS: needs-input or blocked, can\'t use its model, stopped for 10 minutes without a STATUS line, or went quiet on a task without updating it (stalled, with ITERM_MCP_A2A=1).', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'worker.done', description: 'A worker wrote STATUS: done.', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'worker.status', description: 'A worker wrote a new STATUS line (done, blocked or needs-input).', inputSchema, payloadSchema: workerPayloadSchema },
-  { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled. Written by the task tools (ITERM_MCP_A2A=1).', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
+  { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, can\'t use its model, its agent has exited (the pane shows a shell), it stopped for 10 minutes with a task still open, or it went quiet on a task without updating it (stalled).', inputSchema, payloadSchema: workerPayloadSchema },
+  { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled..', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
 ];
 
 export interface HubOptions {
-  /** How often the monitor looks at the panes. Default 4000. */
-  pollMs?: number;
   /** How often a stream checks the logs for new events. Default 1000. */
   tailMs?: number;
   /** How often a stream without a projectId looks for new projects. Default 5000. */
   projectsMs?: number;
 }
 
-/**
- * Per process: runs the monitor while this process has at least one open
- * stream and holds the cross-process monitor lock.
- */
+/** Per process: the stores the streams read, and how many streams are open. */
 export class EventHub {
   readonly store: ProjectStore;
   readonly log: EventLog;
-  readonly monitor: WorkerMonitor;
   readonly tailMs: number;
   readonly projectsMs: number;
-  private lock: MonitorLock;
-  private pollMs: number;
   private open = 0;
-  private timer?: NodeJS.Timeout;
-  private polling = false;
 
-  constructor(deps: { store?: ProjectStore; log?: EventLog; monitor?: WorkerMonitor; lock?: MonitorLock } = {}, options: HubOptions = {}) {
+  constructor(deps: { store?: ProjectStore; log?: EventLog } = {}, options: HubOptions = {}) {
     this.store = deps.store ?? new ProjectStore();
     this.log = deps.log ?? new EventLog(this.store.home);
-    // For end-to-end tests: panes are the files in this directory, named by session id.
-    const fake = process.env.ITERM_MCP_TEST_SCREENS;
-    this.monitor = deps.monitor ?? new WorkerMonitor({
-      store: this.store,
-      log: this.log,
-      livePanes: fake
-        ? async () => new Set(readdirSync(fake))
-        : async () => new Set((await new SessionManager().listSessions()).map(s => s.sessionId)),
-      readScreen: fake
-        ? async id => readFileSync(join(fake, id), 'utf8')
-        : id => new SessionIO().readContents(id),
-    });
-    this.lock = deps.lock ?? new MonitorLock(this.store.home);
-    this.pollMs = options.pollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || 4_000);
     this.tailMs = options.tailMs ?? (Number(process.env.ITERM_MCP_EVENT_TAIL_MS) || 1_000);
     this.projectsMs = options.projectsMs ?? 5_000;
   }
@@ -152,32 +123,12 @@ export class EventHub {
     return this.open;
   }
 
-  /** Runs one monitor round if this process holds the lock. */
-  async tick(): Promise<void> {
-    if (this.polling) return;
-    this.polling = true;
-    try {
-      if (this.lock.acquire()) await this.monitor.poll();
-    } catch {
-      // A failed round (iTerm busy, a pane gone) is retried on the next tick.
-    } finally {
-      this.polling = false;
-    }
-  }
-
   opened(): void {
-    if (this.open++ === 0) {
-      void this.tick();
-      this.timer = setInterval(() => void this.tick(), this.pollMs);
-    }
+    this.open++;
   }
 
   closed(): void {
-    if (--this.open === 0) {
-      clearInterval(this.timer);
-      this.timer = undefined;
-      this.lock.release();
-    }
+    this.open--;
   }
 }
 

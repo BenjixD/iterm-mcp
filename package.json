@@ -13,12 +13,15 @@
   },
   "type": "module",
   "license": "MIT",
-  "bin": "./build/index.js",
+  "bin": {
+    "iterm-mcp": "./build/index.js",
+    "iterm-mcp-a2a": "./build/a2a/daemon.js"
+  },
   "files": [
     "build"
   ],
   "scripts": {
-    "build": "tsc && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
+    "build": "tsc && node -e \"['build/index.js','build/a2a/daemon.js'].forEach(f=>require('fs').chmodSync(f, '755'))\"",
     "prepublishOnly": "yarn run build",
     "watch": "tsc --watch",
     "inspector": "npx @modelcontextprotocol/inspector build/index.js",

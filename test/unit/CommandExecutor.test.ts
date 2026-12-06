@@ -98,6 +98,24 @@ describe('CommandExecutor', () => {
     expect(script).not.toMatch(/\\u00/);
   });
 
+  test('a single-line command with a tab, ESC and a single quote builds a valid script and survives the shell', async () => {
+    const { execFileSync } = await import('node:child_process');
+    await commandExecutor.executeCommand("echo it's\tdone\x1b[0m");
+    const typed = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ('));
+    expect(typed).toBeTruthy();
+    // The shell sees the single quote closed, escaped and reopened: it'\''s
+    expect(typed).toContain("it'\\''s");
+
+    // Let the real shell take the command line apart, as it does for osascript: the argument is the AppleScript.
+    const script = execFileSync('/bin/sh', ['-c', typed.replace('/usr/bin/osascript -e ', 'printf %s ')], { encoding: 'utf8' });
+    const writeLine = script.split('\n').find(l => l.includes('write text ('));
+    expect(writeLine.trim()).toBe(`write text ("echo it's\\tdone" & (ASCII character 27) & "[0m") newline NO`);
+    expect(script).not.toMatch(/[\x00-\x08\x0B-\x1F\x7F]/);
+    expect(script).not.toContain('\t');
+    expect(script).not.toMatch(/\\u00/);
+    expect(script).toContain('write text (ASCII character 13) newline NO');
+  });
+
   describe('waiting for the command', () => {
     const withPs = (cpu, processing = 'false\n') => {
       mockCpu.mockResolvedValue(cpu);

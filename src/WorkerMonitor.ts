@@ -1,28 +1,27 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from './EventLog.js';
 import ProjectStore, { Project } from './ProjectStore.js';
-import { PaneReading, readPane, withoutRetiredStatus } from './PaneState.js';
+import { PaneRead } from './ItermScript.js';
+import { PaneReading, readPane } from './PaneState.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
-import TaskStore, { a2aEnabled } from './TaskStore.js';
+import TaskStore from './TaskStore.js';
 import { ITERM_META, ItermTaskMeta, Task } from './A2ATypes.js';
 
 /**
  * Watches the agent panes of projects and writes worker events to each
- * project's event log:
+ * project's event log. It runs in the A2A daemon (src/a2a/daemon.ts), one
+ * per $ITERM_MCP_HOME, which polls it for every project with agent panes:
  *
- * - worker.status: the agent wrote a new STATUS line.
- * - worker.done: that STATUS line says done.
  * - worker.attention: someone has to act: a permission or trust prompt, a
- *   STATUS line saying needs-input or blocked, a model opencode can't use,
- *   or an agent that stopped for a long time without a STATUS line.
+ *   model opencode can't use, an agent whose process has quit (exited), or
+ *   an agent that stopped for a long time with a task still open.
  *
- * With ITERM_MCP_A2A=1 it also looks for stalled tasks (docs/a2a-design.md,
- * "Events and the monitor"): an agent pane idle for a minute while it has an
- * open task nobody updated gets one nudge; if it is still idle and the task
- * still not updated two minutes later, the task is flagged stalled and
- * worker.attention (kind stalled) is written. The orchestrator is never
- * nudged or flagged.
+ * It also looks for stalled tasks (docs/a2a-design.md, "Events and the
+ * monitor"): an agent pane idle for a minute while it has an open task nobody
+ * updated gets one nudge; if it is still idle and the task still not updated
+ * two minutes later, the task is flagged stalled and worker.attention (kind
+ * stalled) is written. The orchestrator is never nudged or flagged.
  *
  * Only confirmed readings count: the same reading on two polls in a row.
  * Low-confidence states (unsent, starting) never produce events. What was
@@ -31,21 +30,19 @@ import { ITERM_META, ItermTaskMeta, Task } from './A2ATypes.js';
  * down.
  */
 
-export const WORKER_EVENTS = ['worker.status', 'worker.done', 'worker.attention'] as const;
+export const WORKER_EVENTS = ['worker.attention'] as const;
 export type WorkerEventName = (typeof WORKER_EVENTS)[number];
 
-export type AttentionKind = 'approval' | 'needs-input' | 'blocked' | 'model-unavailable' | 'stopped' | 'stalled';
+export type AttentionKind = 'approval' | 'model-unavailable' | 'exited' | 'stopped' | 'stalled';
 
 export interface WorkerEventData {
   projectId: string;
   label: string;
   sessionId: string;
-  /** What happened: done, blocked, needs-input (STATUS lines), approval, model-unavailable, stopped, stalled. */
-  kind: 'done' | AttentionKind;
+  /** What happened: approval, model-unavailable, exited, stopped, stalled. */
+  kind: AttentionKind;
   /** The pane's state when it was seen. */
   state: string;
-  /** The agent's STATUS line, if it has one. */
-  status?: string;
   /** Why the pane is in this state, or the prompt it shows (for stalled: the task id). */
   reason?: string;
   /** Always "confirmed": seen on two polls in a row. */
@@ -53,15 +50,11 @@ export interface WorkerEventData {
 }
 
 interface PaneMemory {
-  /** The STATUS line last reported. */
-  statusLine?: string;
-  /** The agent has worked since that STATUS line, so the same line again is new. */
-  workedSinceStatus?: boolean;
   /** The attention condition last reported, so it isn't repeated while it lasts. */
   attentionKey?: string;
   /** When the agent was last seen working. */
   lastWorkAt?: number;
-  /** When it was first seen idle without a STATUS line after working. */
+  /** When it was first seen idle after working. */
   idleSince?: number;
   /** Open tasks of this pane while it is idle: when each was first seen unchanged. Cleared when the pane works. */
   watch?: Record<string, { sig: string; since: number }>;
@@ -78,22 +71,36 @@ export interface MonitorDeps {
   log: EventLog;
   /** Ids of the panes that are open. */
   livePanes: () => Promise<Set<string>>;
-  readScreen: (sessionId: string) => Promise<string>;
+  /**
+   * Reads the last `tailLines` lines of each pane, ideally with one
+   * AppleScript (readPanes). A pane that can't be read gets an error entry and
+   * doesn't affect the others; reject only if nothing could be read.
+   */
+  readScreens: (sessionIds: string[], tailLines: number) => Promise<Map<string, PaneRead>>;
   now?: () => number;
-  /** The task store (with ITERM_MCP_A2A=1). Default: the store under the log's home. */
+  /** The task store. Default: the store under the log's home. */
   tasks?: Pick<TaskStore, 'list' | 'update'>;
   /** Types text into a pane; false if it could not. Default: SessionIO. */
   send?: (sessionId: string, text: string) => Promise<boolean>;
+  /** Has the agent in this pane quit (a shell runs in it)? Default: never. */
+  agentExited?: (sessionId: string) => Promise<boolean>;
 }
 
 export interface MonitorOptions {
-  /** An agent idle this long after working, without a STATUS line, is reported as stopped. Default 10 minutes. */
+  /** An agent idle this long after working, with a task still open, is reported as stopped. Default 10 minutes. */
   stoppedMs?: number;
   /** An idle agent with an open, unchanged task is nudged after this long. Default 60 seconds. */
   taskIdleMs?: number;
   /** A nudged task still unchanged, with its agent still idle, is flagged stalled after this long. Default 2 minutes. */
   stallMs?: number;
 }
+
+/**
+ * How much of each pane the monitor reads: the same as wait_for_sessions at
+ * least. The UI is recognised from the bottom 12 lines, and an unsent brief or
+ * a reply is looked for above them.
+ */
+export const MONITOR_TAIL_LINES = 400;
 
 const OPEN_STATES = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] as const;
 
@@ -156,6 +163,7 @@ export default class WorkerMonitor {
   }
 
   private async pollProject(project: Project, live: Set<string>): Promise<number> {
+    // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
     const agents = project.sessions.filter(s => s.kind === 'agent' && live.has(s.sessionId));
     if (agents.length === 0) return 0;
     const memory = this.load(project.id);
@@ -173,17 +181,22 @@ export default class WorkerMonitor {
       }
       return openTasks.get(label) ?? [];
     };
+    // One read for the whole project; the agents are then handled in session order.
+    let reads: Map<string, PaneRead>;
+    try {
+      reads = await this.deps.readScreens(agents.map(a => a.sessionId), MONITOR_TAIL_LINES);
+    } catch {
+      return 0;
+    }
     for (const agent of agents) {
-      let screen: string;
-      try {
-        screen = await this.deps.readScreen(agent.sessionId);
-      } catch {
-        continue;
-      }
+      const read = reads.get(agent.sessionId);
+      if (!read || 'error' in read) continue;
+      const screen = read.contents;
       const approval = detectApprovalPrompt(screen);
-      const reading = withoutRetiredStatus(readPane(screen, approval !== null), agent.retiredStatus);
-      if (!reading.ui && !approval) continue;
-      const key = `${reading.state}\u0000${reading.status?.line ?? ''}\u0000${approval?.split('\n')[0] ?? ''}`;
+      const exited = (await this.deps.agentExited?.(agent.sessionId).catch(() => false)) === true;
+      const reading = readPane(screen, approval !== null, exited);
+      if (!reading.state) continue;
+      const key = `${reading.state}\u0000${approval?.split('\n')[0] ?? ''}`;
       const confirmed = this.lastKey.get(agent.sessionId) === key;
       this.lastKey.set(agent.sessionId, key);
       if (!confirmed) continue;
@@ -194,13 +207,18 @@ export default class WorkerMonitor {
         this.deps.log.append(project.id, name, { projectId: project.id, label: agent.label, sessionId: agent.sessionId, confidence: 'confirmed', ...stripUndefined(data) });
         written++;
       };
-      this.react(reading, approval, pane, emit);
-      if (a2aEnabled()) {
+      const hasOpenTask = () => {
         try {
-          await this.checkTasks(project, agent, reading, approval, pane, emit, openFor);
+          return openFor(agent.label).some(t => ((t.metadata?.[ITERM_META] as ItermTaskMeta | undefined)?.toSessionId ?? agent.sessionId) === agent.sessionId);
         } catch {
-          // The store or the pane failed this round; the next poll tries again.
+          return false;
         }
+      };
+      this.react(reading, approval, pane, emit, hasOpenTask);
+      try {
+        await this.checkTasks(project, agent, reading, approval, pane, emit, openFor);
+      } catch {
+        // The store or the pane failed this round; the next poll tries again.
       }
       memory.panes[agent.sessionId] = pane;
       if (JSON.stringify(pane) !== before) changed = true;
@@ -214,16 +232,25 @@ export default class WorkerMonitor {
     approval: string | null,
     pane: PaneMemory,
     emit: (name: WorkerEventName, data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => void,
+    hasOpenTask: () => boolean,
   ): void {
     const now = this.now();
     const state = reading.state!;
-    const status = reading.status;
+
+    if (state !== 'exited' && pane.attentionKey === 'exited') pane.attentionKey = undefined;
 
     if (state === 'working') {
-      pane.workedSinceStatus = true;
       pane.lastWorkAt = now;
       pane.idleSince = undefined;
       pane.attentionKey = undefined;
+      return;
+    }
+
+    if (state === 'exited') {
+      if (pane.attentionKey !== 'exited') {
+        pane.attentionKey = 'exited';
+        emit('worker.attention', { kind: 'exited', state, reason: reading.reason });
+      }
       return;
     }
 
@@ -232,7 +259,7 @@ export default class WorkerMonitor {
       const key = `approval:${prompt.split('\n')[0]}`;
       if (pane.attentionKey !== key) {
         pane.attentionKey = key;
-        emit('worker.attention', { kind: 'approval', state, ...(status ? { status: status.line } : {}), reason: prompt.slice(0, 600) });
+        emit('worker.attention', { kind: 'approval', state, reason: prompt.slice(0, 600) });
       }
       return;
     }
@@ -246,27 +273,15 @@ export default class WorkerMonitor {
       return;
     }
 
-    // A STATUS line the agent wrote since it was last reported.
-    if (status && (status.line !== pane.statusLine || pane.workedSinceStatus)) {
-      pane.statusLine = status.line;
-      pane.workedSinceStatus = false;
-      pane.idleSince = undefined;
-      emit('worker.status', { kind: status.kind, state, status: status.line });
-      if (status.kind === 'done') emit('worker.done', { kind: 'done', state, status: status.line });
-      else {
-        pane.attentionKey = `status:${status.line}`;
-        emit('worker.attention', { kind: status.kind, state, status: status.line });
-      }
-      return;
-    }
-
-    // Stopped after working, with no new STATUS line, for a long time.
-    if (state === 'idle' && pane.workedSinceStatus) {
+    // Stopped after working, with a task still open, for a long time.
+    if (state === 'idle' && pane.lastWorkAt !== undefined && hasOpenTask()) {
       pane.idleSince ??= now;
       if (now - pane.idleSince >= this.stoppedMs && pane.attentionKey !== 'stopped') {
         pane.attentionKey = 'stopped';
-        emit('worker.attention', { kind: 'stopped', state, reason: `The agent stopped working ${Math.round((now - pane.idleSince) / 60_000)} minutes ago without writing a STATUS line.` });
+        emit('worker.attention', { kind: 'stopped', state, reason: `The agent stopped working ${Math.round((now - pane.idleSince) / 60_000)} minutes ago and its task is still open.` });
       }
+    } else if (state === 'idle') {
+      pane.idleSince = undefined;
     }
   }
 
@@ -298,7 +313,7 @@ export default class WorkerMonitor {
     if (agent.label === 'orchestrator' || agent.sessionId === project.orchestratorSessionId) return;
     const state = reading.state!;
     if (state === 'unsent' || state === 'starting') return;
-    if (approval !== null || state === 'working' || state === 'approval' || state === 'model-unavailable') {
+    if (approval !== null || state === 'working' || state === 'approval' || state === 'model-unavailable' || state === 'exited') {
       pane.watch = undefined;
       pane.nudge = undefined;
       return;
@@ -357,56 +372,4 @@ export default class WorkerMonitor {
 
 function stripUndefined<T extends object>(obj: T): T {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as T;
-}
-
-/**
- * One monitor across all server processes: Claude Code starts a copy of this
- * server per agent, so without this every copy would write the same events.
- * The holder refreshes the lock on each poll; a lock whose process is gone,
- * or that hasn't been refreshed for staleMs, can be taken over.
- */
-export class MonitorLock {
-  private file: string;
-  private staleMs: number;
-
-  constructor(home: string, staleMs = 30_000) {
-    this.file = join(home, 'monitor.lock');
-    this.staleMs = staleMs;
-  }
-
-  /** True if this process holds the lock (now or already). */
-  acquire(now = Date.now()): boolean {
-    const current = this.read();
-    if (current && current.pid !== process.pid && alive(current.pid) && now - current.at < this.staleMs) return false;
-    mkdirSync(join(this.file, '..'), { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify({ pid: process.pid, at: now }));
-    renameSync(tmp, this.file);
-    // Two processes may have taken over at once; the last write wins.
-    return this.read()?.pid === process.pid;
-  }
-
-  release(): void {
-    if (this.read()?.pid === process.pid) {
-      try { unlinkSync(this.file); } catch { /* already gone */ }
-    }
-  }
-
-  private read(): { pid: number; at: number } | undefined {
-    try {
-      const parsed = JSON.parse(readFileSync(this.file, 'utf8'));
-      return typeof parsed?.pid === 'number' && typeof parsed?.at === 'number' ? parsed : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-}
-
-function alive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === 'EPERM';
-  }
 }

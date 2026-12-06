@@ -1,5 +1,6 @@
 import { PaneRead, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
-import { AgentUi, PaneReading, PaneState, PaneStatus, linesAfter, readPane, compactOutput, withoutRetiredStatus } from './PaneState.js';
+import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
+import AgentPanes, { exitedError } from './AgentPanes.js';
 
 export interface OutgoingMessage {
   sessionId: string;
@@ -113,8 +114,8 @@ export interface WaitOptions {
    * reminded instead of the caller waiting silently. Default 180000.
    */
   maxApprovalWaitMs?: number;
-  /** Per pane: a STATUS line from the worker's previous task, which doesn't count (see retask_agent). */
-  retiredStatus?: Map<string, string>;
+  /** Ids of panes that are registered agents: they are checked for a quit agent (state "exited"). */
+  agentPanes?: string[];
   /**
    * "all" (default): return once every pane has settled. "any": return as
    * soon as one pane settles with something new or needs approval; the rest
@@ -128,16 +129,6 @@ export interface WaitOptions {
    * change. Default 1000.
    */
   idleMs?: number;
-  /**
-   * With returnWhen "any": "settled" (default) returns as soon as a pane
-   * settles with anything new. "status" returns only for an agent that needs
-   * attention (a STATUS line, an approval prompt, model-unavailable, unsent)
-   * or that has stopped working for stoppedMs; brief pauses between steps
-   * don't end the wait.
-   */
-  returnOn?: 'settled' | 'status';
-  /** With returnOn "status": how long an agent must be stopped, without a STATUS line, to count. Default 60000. */
-  stoppedMs?: number;
   /**
    * An agent pane with no reply on screen yet (state "starting") counts as
    * settled only after this long, so a worker that is still starting up
@@ -167,11 +158,9 @@ export interface WaitResult {
   interrupted?: boolean;
   /** Which agent CLI the pane shows, if recognised. */
   ui?: AgentUi;
-  /** For agent panes: see PaneState (working, idle, done, blocked, needs-input, approval, starting, model-unavailable or unsent). */
+  /** For agent panes: see PaneState (working, idle, approval, starting, model-unavailable, unsent or exited). */
   state?: PaneState;
-  /** The agent's last STATUS line, if it wrote one. */
-  status?: PaneStatus;
-  /** Why the pane is in its state, for model-unavailable, unsent and starting. */
+  /** Why the pane is in its state, for exited, model-unavailable, unsent and starting. */
   reason?: string;
   /** "low" when the state is a guess from the screen that may be wrong (see PaneReading). */
   confidence?: 'low';
@@ -261,8 +250,6 @@ export function settleKey(screen: string): string {
  * moment; until then an idle screen doesn't mean the reply is in.
  */
 const SEND_GRACE_MS = 3_000;
-/** Agent states that end a returnOn "status" wait at once. */
-const ATTENTION_STATES = new Set<PaneState>(['done', 'blocked', 'needs-input', 'approval', 'model-unavailable', 'unsent']);
 /**
  * Lines of each pane that wait() reads per round, at least. A pane's text
  * includes its scrollback (hundreds of lines); the screen, its input box and the
@@ -300,20 +287,23 @@ export function tailLines(text: string, n: number): string {
 export default class SessionIO {
   private run: RunAppleScript;
   private now: () => number;
+  private panes: AgentPanes;
 
-  constructor(runner?: RunAppleScript, now: () => number = Date.now) {
+  constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: AgentPanes) {
     this.run = runner || defaultRunner;
     this.now = now;
+    this.panes = panes ?? new AgentPanes(this.run);
   }
 
   /**
    * Types each message into its pane and presses Return, all concurrently,
    * without waiting for a response. Newlines would submit a Claude prompt
-   * early, so by default they are collapsed into spaces.
+   * early, so by default they are collapsed into spaces. A pane listed in
+   * agentPanes whose agent has exited is refused, not typed into.
    */
   async send(
     messages: OutgoingMessage[],
-    options: { collapseNewlines?: boolean; verify?: boolean; verifyDelayMs?: number } = {}
+    options: { collapseNewlines?: boolean; verify?: boolean; verifyDelayMs?: number; agentPanes?: string[] } = {}
   ): Promise<SendResult[]> {
     if (!Array.isArray(messages) || messages.length === 0) {
       throw new Error('messages must be a non-empty array');
@@ -327,6 +317,7 @@ export default class SessionIO {
       try {
         const id = validateSessionId(String(sessionId ?? ''));
         if (id === own) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
+        if (options.agentPanes?.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
         const hasNewline = /[\r\n]/.test(raw);
         const textExpr = typed === ''
           ? undefined
@@ -347,7 +338,8 @@ export default class SessionIO {
         if (!result.ok || typed === '') return;
         try {
           const screen = await this.readContents(result.sessionId);
-          if (looksUnsent(typed, screen)) result.possiblyUnsent = true;
+          // A shell echoes what is typed at its prompt, which would always look unsent.
+          if (detectUi(screen) && looksUnsent(typed, screen)) result.possiblyUnsent = true;
         } catch {
           // Verification is best effort.
         }
@@ -377,6 +369,12 @@ export default class SessionIO {
     return retryTransient(() => this.run(readContentsScript(id, tailLines)));
   }
 
+  /** Which of these registered agent panes show a shell because their agent quit. */
+  private async exitedAgents(ids: string[]): Promise<Set<string>> {
+    const exited = await Promise.all(ids.map(async id => (await this.panes.exited(id)) ? id : undefined));
+    return new Set(exited.filter((id): id is string => id !== undefined));
+  }
+
   /**
    * Watches every pane. Each round reads all panes still being watched with
    * one AppleScript (see readPanes), then moves each pane's state along. A
@@ -399,8 +397,7 @@ export default class SessionIO {
     const maxApprovalWaitMs = options.maxApprovalWaitMs ?? 180_000;
     const any = options.returnWhen === 'any';
     const newOnly = options.newOnly !== false;
-    const statusOnly = options.returnOn === 'status';
-    const stoppedMs = options.stoppedMs ?? 60_000;
+    const agentPanes = new Set(options.agentPanes ?? []);
     const tailLines = Math.max(WAIT_TAIL_LINES, outputLines * 3);
     const start = this.now();
     let stopAll = false;
@@ -431,11 +428,10 @@ export default class SessionIO {
         waitedMs: this.now() - start,
         ...(reading.ui ? { ui: reading.ui } : {}),
         ...(reading.state ? { state: reading.state } : {}),
-        ...(reading.status ? { status: reading.status } : {}),
         ...(reading.reason ? { reason: reading.reason } : {}),
         ...(reading.confidence ? { confidence: reading.confidence } : {}),
         // Drop the agent UI's chrome before taking the last lines, so they are content.
-        output: compactOutput(lines.join('\n'), reading.status?.line).split('\n').slice(-limit).join('\n'),
+        output: compactOutput(lines.join('\n')).split('\n').slice(-limit).join('\n'),
         ...(fresh !== undefined ? { outputIsNew: true } : {}),
         ...(fresh !== undefined && fresh.length === 0 ? { unchanged: true } : {}),
         ...(looksScrolled(latest) ? { looksScrolled: true } : {}),
@@ -457,7 +453,7 @@ export default class SessionIO {
       let sawApproval = false;
       let approvalSince: number | undefined;
 
-      const step = (read: PaneRead): WaitResult | undefined => {
+      const step = (read: PaneRead, exited: boolean): WaitResult | undefined => {
         if ('error' in read) {
           if (any) stopAll = true;
           return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: conciseError(read.error) });
@@ -465,8 +461,12 @@ export default class SessionIO {
         latest = read.contents;
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
-        reading = withoutRetiredStatus(readPane(latest, approval !== null), options.retiredStatus?.get(id));
+        reading = readPane(latest, approval !== null, exited);
 
+        if (exited) {
+          if (any) stopAll = true;
+          return finish(result(id, latest, reading, { settled: true }, true));
+        }
         if (approval && !waitThrough) {
           if (returnOnApproval || any) stopAll = true;
           return finish(result(id, latest, reading, { needsApproval: true, approvalPrompt: approval }, true));
@@ -508,11 +508,7 @@ export default class SessionIO {
           const extra = { settled: true, ...(sawApproval ? { approvalAnswered: true } : {}) };
           if (!any) return finish(result(id, latest, reading, extra, true));
           const peek = result(id, latest, reading, extra, false);
-          // With returnOn "status", an agent that only paused between steps isn't news yet.
-          const worthReturning = !reading.ui || !statusOnly
-            || ATTENTION_STATES.has(reading.state!)
-            || (idleSince !== undefined && t - idleSince >= stoppedMs);
-          if (!peek.unchanged && worthReturning) {
+          if (!peek.unchanged) {
             stopAll = true;
             return finish(result(id, latest, reading, extra, true));
           }
@@ -557,9 +553,10 @@ export default class SessionIO {
         // The script itself failed (iTerm not running, say): every pane gets the error.
         reads = new Map(paneIds.map(id => [id, { error: conciseError(error) }]));
       }
+      const exitedNow = await this.exitedAgents(paneIds.filter(id => agentPanes.has(id) && reads.get(id) && !('error' in reads.get(id)!)));
       const advance = () => {
         for (const [index, pane] of [...watching]) {
-          const done = pane.step(reads.get(pane.id) ?? { error: `iTerm session not found: ${pane.id}` });
+          const done = pane.step(reads.get(pane.id) ?? { error: `iTerm session not found: ${pane.id}` }, exitedNow.has(pane.id));
           if (done) {
             results[index] = done;
             watching.delete(index);

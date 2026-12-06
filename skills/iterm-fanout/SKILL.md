@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Start several agent workers (Claude Code or opencode, matching yours) as separate conversations in iTerm panes the user can watch, type to, and resume later, grouped into one project. Use when the user wants several other sessions, agents, workers or players to do something themselves, in parallel or interacting (a plan's action items, features built in parallel, competing approaches, a game or debate between agents), or asks to fan out, parallelize, split up or kick off work. Prefer this over built-in subagents whenever the user may want to follow, steer or continue the workers. Not for agents that only search, read or summarise and report back to you: use subagents for those. For one worker, use iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__watch_project mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get
 ---
 
 # Fan out a plan into parallel iTerm workers
@@ -23,8 +23,8 @@ right split, a good brief for each worker, and a clear map of who is where.
 This skill uses the `iterm-mcp` MCP server tools: `create_project`,
 `create_session` / `create_sessions`, `launch_agents`, `wait_for_sessions`,
 `get_project`, `add_session_to_project`, `close_sessions`. Prefer the batch
-tools: one call for all workers, not one call per worker. To talk to several workers at once
-later, use `send_to_sessions` plus `wait_for_sessions` (see
+tools: one call for all workers, not one call per worker. All work after the
+launch is A2A tasks: `task_send`, `task_wait`, `task_reply` (see
 `iterm-project-status`).
 
 ## When to stop and ask
@@ -39,7 +39,7 @@ Keep the work moving. Stop and ask the user only:
    or a worker clearly off track.
 
 Everything else, do without asking: launching once the plan is approved,
-waiting, waiting again after a timeout, reading panes, answering a worker's
+waiting, waiting again after a timeout, answering a worker's
 question from the design doc, and sending the next step the plan already
 calls for. Don't end a turn with "Should I continue?", "Want me to keep
 waiting?" or "Let me know when…". If you're waiting on the user (for
@@ -147,9 +147,9 @@ Adjust if they push back.
 
 Each brief, plus the team file it points to, is the worker's whole starting
 context: it cannot see this conversation. The team file already tells every
-worker who is talking to it, how to send you requests, the working
-conventions (branches, commits, tests, short replies) and the STATUS line, so
-don't repeat any of that. Put what every worker needs in the project
+worker who is talking to it, how to take a task and report through
+`task_update`, how to send you a task, and the working conventions (branches,
+commits, tests, short replies), so don't repeat any of that. Put what every worker needs in the project
 `context` (once), and only what is specific to this worker in its brief.
 `{{label}}`, `{{role}}` and `{{teamFile}}` are filled in per worker, so
 when the briefs differ only by name, write one `promptFile` for all. Shape:
@@ -177,55 +177,50 @@ Name the macOS-safe command in the brief (e.g. `jot -r 1 1 10`, `shasum -a
 ## 6. Check they started
 
 Call `wait_for_sessions` once with every worker's session id,
-`timeoutSeconds: 60` and `outputLines: 15`. It watches all panes at once, and
-returns early if any worker stops at an approval prompt (`needsApproval`):
-a permission request, or "Do you trust the files in this folder?".
+`timeoutSeconds: 60` and `outputLines: 15`. This is a health check: it returns
+early if any worker stops at an approval prompt (`needsApproval`): a
+permission request, or "Do you trust the files in this folder?".
 
 If one does, don't answer it and don't ask whether to continue. Tell the user
 in one line per pane which pane (row, column, label) and what it asks. Don't
-block waiting for the answer: the watching set up in step 7 reports it. Claude Code remembers a trusted
-folder, so the trust prompt only appears the first time workers start in a
-given directory. opencode has no trust prompt; its permission requests show
-"Permission required" with "Allow once / Always allow / Reject".
+block waiting for the answer: the watching set up in step 8 reports it. Claude
+Code remembers a trusted folder, so the trust prompt only appears the first
+time workers start in a given directory. opencode has no trust prompt; its
+permission requests show "Permission required" with "Allow once / Always allow
+/ Reject".
 
-## 7. Hand over, then watch
+## 7. Assign the work
+
+Send each worker its task with `task_send`: `to` a label or an array of labels,
+`message` the assignment and what done looks like. Use one call for all workers
+when the message is the same (it may just point at the brief: "Do the Task
+section of your brief"); separate calls for different messages. Each
+worker gets a `T-n` nudge, reports through `task_update`, and asks questions
+with `input-required`. Don't use `send_to_sessions` for work.
+
+## 8. Hand over, then watch
 
 Give the user:
 
 - The project id, and that the workers are in this window around your pane
   (or in which new window).
-- A table of pane position (row, column), label, repo, task, and session id.
+- A table of pane position (row, column), label, repo, task (with its `T-n`),
+  and session id.
 - Deferred items and which worker they wait on.
 
-Then, unless the user said they'll drive alone, set up watching as
-"Watching a project" in `iterm-project-status` says. In opencode that means
-event automations (`worker.attention`, `worker.done`) plus a 10-minute
-safety-net timer, and then ending your turn, so you stay free for the user
-and are woken only when a worker needs you. Never sit in a watch loop: no
-tool call should wait more than about 60 seconds. Don't stop after the
-hand-over to ask whether to keep going.
+Then, unless the user said they'll drive alone, watch as "Watching a project"
+in `iterm-project-status` says: `task_wait` rounds in Claude Code; in opencode,
+event automations (`task.updated`, `worker.attention`) and ending your turn, so
+you stay free for the user and are woken only when a task changes or a worker
+needs you. Never sit in a watch loop: no tool call should wait more than about
+60 seconds. Don't stop after the hand-over to ask whether to keep going.
 
-Before reading worker panes, see "Reading agent panes" in
-`iterm-project-status` (scrolled panes, and grey suggestions that look like
-typed input). Close finished workers only after the user says yes.
+Answer a worker in `input-required` with `task_reply`; follow up on finished
+work with a new `task_send`. Read a worker's pane only for health (a prompt, a
+crash); see "Reading agent panes" in `iterm-project-status`. Close finished
+workers only after the user says yes.
 
-## When A2A is on (task_* tools are listed)
-
-The launch and the briefs stay as above; the work after that moves from the
-screen to tasks. If no `task_*` tools are listed, ignore this section.
-
-- Assign each piece of work (the first one too, if the brief only points at
-  the team file) with `task_send` (`to`: a label or an array of labels,
-  `message`), not `send_to_sessions`. Each worker gets a `T-n` nudge and
-  reports with `task_update`.
-- Watch with `task_wait` (Claude Code; a round of at most 60 s, then call it
-  again with the returned `cursor`), or `task.updated` event automations plus
-  `worker.attention` (opencode; see "When A2A is on" in `iterm-project-status`).
-  A worker stuck at a prompt can't update its task, so the screen-based
-  health check still applies.
-- Answer a worker in `input-required` with `task_reply`; `task_get` shows the
-  full task.
-- Offer a team-log pane (count it in `W`): in a spare pane run
-  `touch <log> && tail -f <log>` with `write_to_terminal`, where `<log>` is
-  `~/.iterm-mcp/projects/<id>/a2a-log.md` (under `$ITERM_MCP_HOME` if set),
-  then `add_session_to_project` with `kind: "shell"` and `label: "a2a-log"`.
+Optional: offer a team-log pane (count it in `W`): in a spare pane run
+`touch <log> && tail -f <log>` with `write_to_terminal`, where `<log>` is
+`~/.iterm-mcp/projects/<id>/a2a-log.md` (under `$ITERM_MCP_HOME` if set), then
+`add_session_to_project` with `kind: "shell"` and `label: "a2a-log"`.

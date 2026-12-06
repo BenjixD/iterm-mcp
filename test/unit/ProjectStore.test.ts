@@ -1,19 +1,18 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync, readFileSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync, writeFileSync, statSync, utimesSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore, { slugify, renderTeamFile } from '../../src/ProjectStore.js';
-import { serverInstructions } from '../../src/instructions.js';
+import { SERVER_INSTRUCTIONS } from '../../src/instructions.js';
 import { senderMarkFor, markMessage } from '../../src/Sender.js';
+import { TokenStore } from '../../src/a2a/tokens.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 
 // The launcher otherwise follows whichever agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
-// Tests that need A2A turn it on themselves.
-delete process.env.ITERM_MCP_A2A;
 
 let home;
 let store;
@@ -65,6 +64,50 @@ describe('ProjectStore', () => {
     const p = store.create({ name: 'P' });
     store.delete(p.id);
     expect(store.list()).toEqual([]);
+  });
+
+  describe('deleting a project and its folder', () => {
+    test('old remote tokens do not come back when a project of the same name is created', () => {
+      const tokens = new TokenStore(home);
+      const p = store.create({ name: 'Team' });
+      const token = tokens.issue(p.id, 'guest');
+      expect(tokens.resolve(p.id, token)).toBe('guest');
+      store.delete(p.id);
+      const again = store.create({ name: 'Team' });
+      expect(again.id).toBe(p.id);
+      expect(tokens.resolve(again.id, token)).toBeUndefined();
+      expect(tokens.has(again.id, 'guest')).toBe(false);
+    });
+
+    test('moves the whole folder to archive/<id>-<timestamp>', () => {
+      const p = store.create({ name: 'Team' });
+      const dir = join(home, 'projects', p.id);
+      new TokenStore(home).issue(p.id, 'guest');
+      mkdirSync(join(dir, 'tasks'), { recursive: true });
+      writeFileSync(join(dir, 'tasks', 'T-1.json'), '{}');
+      writeFileSync(join(dir, 'events.jsonl'), 'e\n');
+      const { archivedTo } = store.delete(p.id);
+      expect(existsSync(dir)).toBe(false);
+      expect(archivedTo).toMatch(/archive[\\/]team-\d{4}-\d{2}-\d{2}T[\d-]+Z$/);
+      expect(readdirSync(join(home, 'archive'))).toHaveLength(1);
+      for (const f of ['TEAM.md', 'events.jsonl', join('tasks', 'T-1.json'), join('a2a', 'tokens.json')]) expect(existsSync(join(archivedTo, f))).toBe(true);
+    });
+
+    test('deleting twice in a row archives to two folders', () => {
+      const first = store.create({ name: 'Team' });
+      const a = store.delete(first.id).archivedTo;
+      const second = store.create({ name: 'Team' });
+      const b = store.delete(second.id).archivedTo;
+      expect(a).not.toBe(b);
+      expect(readdirSync(join(home, 'archive'))).toHaveLength(2);
+    });
+
+    test('create never reuses a folder that exists without a registry entry', () => {
+      mkdirSync(join(home, 'projects', 'team'), { recursive: true });
+      mkdirSync(join(home, 'projects', 'team-2'), { recursive: true });
+      expect(store.create({ name: 'Team' }).id).toBe('team-3');
+      expect(store.create({ name: 'Team' }).id).toBe('team-4');
+    });
   });
 
   test('slugify', () => {
@@ -263,22 +306,6 @@ describe('AgentLauncher', () => {
   test('relaunch_agent needs a working directory for a pane outside any project', async () => {
     const launcher = new AgentLauncher(store, jest.fn().mockResolvedValue(''), FAST, { agentRunning: async () => false });
     await expect(launcher.relaunch({ sessionId: 'LOOSE' })).rejects.toThrow(/pass workingDirectory/);
-  });
-
-  test('retask_agent: a new brief and phase for a live worker, with its old STATUS line retired', async () => {
-    store.create({ name: 'Team' });
-    store.addSession('team', { sessionId: 'P1', label: 'planner', kind: 'agent', role: 'Writes the plan', workingDirectory: home });
-    const screen = ['     The plan is in plans/x.md.', '     STATUS: done — plan is final', '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(60), '  …/r  ctrl+p commands'].join('\n');
-    const launcher = new AgentLauncher(store, jest.fn(async () => screen), FAST);
-    await expect(launcher.retask({ sessionId: 'P1' })).rejects.toThrow(/prompt or promptFile/);
-    const r = await launcher.retask({ sessionId: 'P1', prompt: 'You are {{label}}: now implement the plan.', role: 'Implements the plan' });
-    expect(r).toMatchObject({ label: 'planner', projectId: 'team', phase: 2, retiredStatus: 'STATUS: done — plan is final' });
-    expect(r.briefPath).toMatch(/briefs\/planner--p1--phase-2\.md$/);
-    expect(readFileSync(r.briefPath, 'utf8')).toBe('You are planner: now implement the plan.\n');
-    expect(r.message).toMatch(/New task \(phase 2\): read .*phase-2\.md.*last STATUS line no longer applies/);
-    expect(store.get('team').sessions[0]).toMatchObject({ phase: 2, role: 'Implements the plan', briefPath: r.briefPath, retiredStatus: 'STATUS: done — plan is final' });
-    const again = await launcher.retask({ sessionId: 'P1', prompt: 'Phase three.' });
-    expect(again.phase).toBe(3);
   });
 
   test('starts without a brief or project and with a custom command', async () => {
@@ -581,26 +608,14 @@ describe('team file in A2A form', () => {
   const withOrch = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'ORCH-1' } as any;
   const noOrch = { id: 'p', name: 'P', createdAt: '', sessions: [] } as any;
 
-  test('the rules are word for word what they were, with and without A2A', () => {
-    expect(rules(renderTeamFile(withOrch, '/t/TEAM.md', false))).toBe(fixture('team-rules-requests'));
-    expect(rules(renderTeamFile(noOrch, '/t/TEAM.md', false))).toBe(fixture('team-rules-requests-no-orchestrator'));
-    expect(rules(renderTeamFile(withOrch, '/t/TEAM.md', true))).toBe(fixture('team-rules-tasks'));
-    expect(rules(renderTeamFile(noOrch, '/t/TEAM.md', true))).toBe(fixture('team-rules-tasks-no-orchestrator'));
+  test('the rules are word for word the fixtures, with and without an orchestrator', () => {
+    expect(rules(renderTeamFile(withOrch, '/t/TEAM.md'))).toBe(fixture('team-rules'));
+    expect(rules(renderTeamFile(noOrch, '/t/TEAM.md'))).toBe(fixture('team-rules-no-orchestrator'));
   });
 
   test('the file on disk has the same rules', () => {
     const project = store.create({ name: 'P', orchestratorSessionId: 'ORCH-1' });
-    const saved = process.env.ITERM_MCP_A2A;
-    try {
-      delete process.env.ITERM_MCP_A2A;
-      store.setContext(project.id, 'x');
-      expect(rules(readFileSync(store.teamFilePath(project.id), 'utf8'))).toBe(fixture('team-rules-requests'));
-      process.env.ITERM_MCP_A2A = '1';
-      store.setContext(project.id, 'y');
-      expect(rules(readFileSync(store.teamFilePath(project.id), 'utf8'))).toBe(fixture('team-rules-tasks'));
-    } finally {
-      if (saved === undefined) delete process.env.ITERM_MCP_A2A; else process.env.ITERM_MCP_A2A = saved;
-    }
+    expect(rules(readFileSync(store.teamFilePath(project.id), 'utf8'))).toBe(fixture('team-rules'));
   });
 
   test('cards go with their member', () => {
@@ -650,84 +665,48 @@ describe('sender marks', () => {
   });
 });
 
-describe('team file requests to the orchestrator', () => {
-  const base = { id: 'p', name: 'P', sessions: [], createdAt: '', updatedAt: '' } as any;
-
-  test('tells workers when and how to message the orchestrator', () => {
-    const text = renderTeamFile({ ...base, orchestratorSessionId: 'ORCH-1' }, '/t/TEAM.md');
-    expect(text).toContain('## Making requests to the orchestrator');
-    expect(text).toContain('session id `ORCH-1`');
-    expect(text).toContain('you are blocked');
-    expect(text).toContain('affect the whole project');
-    expect(text).toContain('REQUEST: <what you need');
-  });
-
-  test('falls back to the STATUS line without an orchestrator', () => {
-    const text = renderTeamFile(base, '/t/TEAM.md');
-    expect(text).toContain('no orchestrator session');
-    expect(text).not.toContain('send_to_sessions');
-  });
-});
-
-describe('team file task rules (A2A)', () => {
+describe('team file task rules', () => {
   const base = { id: 'p', name: 'P', sessions: [], createdAt: '', updatedAt: '' } as any;
   const withOrch = { ...base, orchestratorSessionId: 'ORCH-1' };
 
-  test('follows the ITERM_MCP_A2A flag by default', () => {
-    const saved = process.env.ITERM_MCP_A2A;
-    try {
-      process.env.ITERM_MCP_A2A = '1';
-      expect(renderTeamFile(withOrch, '/t/TEAM.md')).toContain('## Tasks');
-      delete process.env.ITERM_MCP_A2A;
-      expect(renderTeamFile(withOrch, '/t/TEAM.md')).toContain('## Making requests to the orchestrator');
-    } finally {
-      if (saved === undefined) delete process.env.ITERM_MCP_A2A; else process.env.ITERM_MCP_A2A = saved;
-    }
-  });
-
-  test('with A2A on, replaces the request rules with the task rules', () => {
-    const text = renderTeamFile(withOrch, '/t/TEAM.md', true);
-    expect(text).not.toContain('## Making requests to the orchestrator');
-    expect(text).not.toContain('REQUEST: <what you need');
-    expect(text).not.toContain('send_to_sessions');
+  test('has the task rules and nothing of the screen protocol', () => {
+    const text = renderTeamFile(withOrch, '/t/TEAM.md');
     expect(text).toContain('## Tasks');
     expect(text).toContain('task_get');
     expect(text).toContain('task_update(state: "working")');
     expect(text).toContain('state: "input-required"');
     expect(text).toContain('state: "completed"');
-    expect(text).toContain('state: "failed"');
+    expect(text).toContain('`"rejected"`');
     expect(text).toContain('`task_send`');
     expect(text).toContain('A message without `T-n` is chat or the user');
-    expect(text).toContain('`STATUS: done | blocked | needs-input');
+    expect(text).toContain('`send_to_sessions` is only for shell panes and free-form chat, never for work');
+    expect(text).toContain('Remote A2A agents can appear in the roster');
+    expect(text).not.toContain('## Making requests to the orchestrator');
+    expect(text).not.toContain('REQUEST:');
+    expect(text).not.toContain('STATUS');
+    expect(text).not.toContain('ORCH-1`');
   });
 
-  test('with A2A on, says a message with a task id is a task', () => {
-    const text = renderTeamFile(withOrch, '/t/TEAM.md', true);
+  test('says a message with a task id is a task', () => {
+    const text = renderTeamFile(withOrch, '/t/TEAM.md');
     const talking = text.slice(text.indexOf('## Who is talking to you'), text.indexOf('## Tasks'));
     expect(talking).toContain('carries a task id (`T-n`)');
     expect(talking).toContain('is a task');
   });
 
-  test('with A2A on and no orchestrator, outside requests go in the STATUS line', () => {
-    const text = renderTeamFile(base, '/t/TEAM.md', true);
+  test('without an orchestrator, requests go to a peer as tasks or into the task_update message', () => {
+    const text = renderTeamFile(base, '/t/TEAM.md');
     expect(text).toContain('no orchestrator session');
-    expect(text).toContain('## Tasks');
-  });
-
-  test('with A2A off, the file is the one without tasks', () => {
-    const text = renderTeamFile(withOrch, '/t/TEAM.md', false);
-    expect(text).toContain('## Making requests to the orchestrator');
-    expect(text).toContain('REQUEST: <what you need');
-    expect(text).not.toContain('## Tasks');
-    expect(text).not.toContain('task_');
-    expect(text).not.toContain('T-n');
+    expect(text).toContain('Anything else goes in your `task_update` message');
+    expect(text).not.toContain('STATUS');
   });
 });
 
 describe('server instructions', () => {
-  test('mention the task tools only when A2A is on', () => {
-    expect(serverInstructions({})).not.toContain('task_send');
-    expect(serverInstructions({ ITERM_MCP_A2A: '1' })).toContain('task_send');
+  test('mention the task tools', () => {
+    expect(SERVER_INSTRUCTIONS).toContain('task_send');
+    expect(SERVER_INSTRUCTIONS).toContain('task_wait');
+    expect(SERVER_INSTRUCTIONS).not.toContain('STATUS');
   });
 });
 
