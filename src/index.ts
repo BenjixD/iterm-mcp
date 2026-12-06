@@ -850,7 +850,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       return {
         content: [{
           type: "text",
-          text: `Sent control character: Control-${letter.toUpperCase()}`
+          text: `Sent Control-${letter.toUpperCase()}.`
         }]
       };
     }
@@ -877,7 +877,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       return {
         content: [{
           type: "text",
-          text: `${where} Pass a sessionId to write_to_terminal / read_terminal_output / send_control_character to target a specific pane.\n${JSON.stringify(result.sessions)}`
+          text: `${where}\n${JSON.stringify(result.sessions)}`
         }]
       };
     }
@@ -912,7 +912,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       return {
         content: [{
           type: "text",
-          text: `Closed session ${sessionId}`
+          text: "Closed."
         }]
       };
     }
@@ -936,8 +936,9 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         ? ` Warning: in ${unsent.join(", ")} the message still shows at the bottom of the pane, so it may be sitting unsent in the prompt. Read those panes; if the text is in the input box, send_keys ["Enter"] there.`
         : "";
       const markedAs = [...new Set(marks.values())];
-      const markNote = markedAs.length ? ` Messages to agents were marked "[from ${markedAs.join(", ")}]" so they know who sent them.` : "";
-      return text(`Sent to ${sent} of ${results.length} session(s).${markNote} They are working in parallel; use wait_for_sessions to collect replies.${warning}\n${JSON.stringify(results)}`);
+      const markNote = markedAs.length ? ` Marked "[from ${markedAs.join(", ")}]" for agents.` : "";
+      const notable = results.filter(r => !r.ok || r.collapsed || r.possiblyUnsent);
+      return text(`Sent to ${sent} of ${results.length} session(s).${markNote} Use wait_for_sessions to collect replies.${warning}${notable.length ? `\n${JSON.stringify(notable)}` : ""}`);
     }
     case "send_keys": {
       const args = request.params.arguments ?? {};
@@ -945,7 +946,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (!sessionId) throw new Error("sessionId is required");
       const keys = Array.isArray(args.keys) ? args.keys.map(String) : [];
       await new SessionIO().sendKeys(sessionId, keys);
-      return text(`Pressed ${keys.join(", ")} in session ${sessionId}. Read the pane to see the result.`);
+      return text(`Pressed ${keys.join(", ")}.`);
     }
     case "wait_for_sessions": {
       const args = request.params.arguments ?? {};
@@ -1005,7 +1006,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const layouts = Array.isArray(args.layouts) ? args.layouts.map(toCreateOptions) : [];
       const results = await new SessionManager().createSessions(layouts);
       const ok = results.filter(r => r.ok).length;
-      return text(`Created ${ok} of ${results.length} layout(s). Panes marked isOriginal are pre-existing; if one is your own pane, don't launch agents or type into it.\n${JSON.stringify(results)}`);
+      return text(`Created ${ok} of ${results.length} layout(s). An isOriginal pane is pre-existing; if it is your own, don't launch agents or type into it.\n${JSON.stringify(results)}`);
     }
     case "launch_agents": {
       const args = request.params.arguments ?? {};
@@ -1019,7 +1020,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const stuckNote = stuck
         ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
         : "";
-      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}.${stuckNote} Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
+      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}.${stuckNote} wait_for_sessions to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
     }
     case "close_sessions": {
       const args = request.params.arguments ?? {};
@@ -1028,7 +1029,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
       dropTokensOfPanes(new ProjectStore(), results.filter(r => r.ok).map(r => r.sessionId));
       const ok = results.filter(r => r.ok).length;
-      return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results)}`);
+      const notable = results.filter(r => !r.ok || r.alreadyClosed);
+      return text(`Closed ${ok} of ${results.length} session(s).${notable.length ? `\n${JSON.stringify(notable)}` : ""}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
