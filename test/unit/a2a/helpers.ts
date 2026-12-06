@@ -53,7 +53,7 @@ type World = ReturnType<typeof makeWorld>;
 export function client(world: World, port: number) {
   const base = `http://127.0.0.1:${port}`;
   let n = 0;
-  const call = async (method: string, params?: unknown, { token = world.guest as string | undefined, label = 'api', project = 'team', headers = {}, raw }: { token?: string; label?: string; project?: string; headers?: Record<string, string>; raw?: string } = {}) => {
+  const call = async (method: string, params?: unknown, { token = world.guest as string | null, label = 'api', project = 'team', headers = {}, raw }: { token?: string | null; label?: string; project?: string; headers?: Record<string, string>; raw?: string } = {}) => {
     const res = await fetch(`${base}/p/${project}/agents/${label}/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}), ...headers },
@@ -77,7 +77,7 @@ export function client(world: World, port: number) {
 
 /** next(): the next SSE data event, or undefined when the stream ended. Times out after 3 s. */
 export function sseReader(res: Response) {
-  if (!res.body) return { next: async () => undefined };
+  if (!res.body) return { next: async () => undefined as any, all: async () => [] as any[], cancel: async () => undefined };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let buffer = '';
