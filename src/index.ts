@@ -4,7 +4,7 @@ import { Server, type CallToolRequest, type CallToolResult, type ListToolsResult
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { EventHub, registerEvents } from "./Events.js";
 import CommandExecutor from "./CommandExecutor.js";
-import TtyOutputReader from "./TtyOutputReader.js";
+import TtyOutputReader, { PaneOutput } from "./TtyOutputReader.js";
 import { writeToTerminalReply } from "./WriteResult.js";
 import SendControlCharacter from "./SendControlCharacter.js";
 import SessionManager, { MAX_ROWS, MAX_COLUMNS } from "./SessionManager.js";
@@ -39,16 +39,20 @@ const optionalString = (value: unknown): string | undefined =>
 async function describeProject(project: Project, outputLines = 0) {
   const live = await new SessionManager().listSessions();
   const byId = new Map(live.map(s => [s.sessionId, s]));
-  const sessions = await Promise.all(project.sessions.map(async s => {
-    const info = byId.get(s.sessionId);
-    let recentOutput: string | undefined;
-    if (info && outputLines > 0) {
-      try {
-        recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
-      } catch (error) {
-        recentOutput = `(could not read output: ${(error as Error).message})`;
-      }
+  // One script reads every live pane, instead of one walk of the windows per pane.
+  let outputs = new Map<string, PaneOutput>();
+  const liveIds = project.sessions.filter(s => byId.has(s.sessionId)).map(s => s.sessionId);
+  if (outputLines > 0 && liveIds.length > 0) {
+    try {
+      outputs = await TtyOutputReader.many(liveIds, outputLines);
+    } catch (error) {
+      outputs = new Map(liveIds.map(id => [id, { error: (error as Error).message }]));
     }
+  }
+  const sessions = project.sessions.map(s => {
+    const info = byId.get(s.sessionId);
+    const read = outputs.get(s.sessionId);
+    const recentOutput = read === undefined ? undefined : "error" in read ? `(could not read output: ${read.error})` : read.output;
     return {
       ...s,
       alive: Boolean(info),
@@ -58,7 +62,7 @@ async function describeProject(project: Project, outputLines = 0) {
       ...(recentOutput !== undefined ? { recentOutput } : {}),
       ...(recentOutput !== undefined && looksScrolled(recentOutput) ? { looksScrolled: true } : {}),
     };
-  }));
+  });
   return { ...project, sessions };
 }
 
