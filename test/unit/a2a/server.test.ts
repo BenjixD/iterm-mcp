@@ -515,6 +515,19 @@ describe('live access ends with the token', () => {
     expect(world.store.list('team').length).toBe(1);
   });
 
+  test('a failing token check in the sweep does not take the process down', async () => {
+    const held = c.call('SendMessage', { message: userMessage('Wait for me') });
+    await later(80);
+    const real = world.tokens.lookup.bind(world.tokens);
+    world.tokens.lookup = () => { throw new Error('tokens.json is being replaced'); };
+    await later(60);
+    world.tokens.lookup = real;
+    world.store.update('team', 'T-1', { by: 'api', state: 'completed', message: 'done' });
+    const res = await within(held, 3000);
+    expect(res.status).toBe(200);
+    expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
+  });
+
   test('a held SendMessage ends with the expired 401 when its token expires', async () => {
     const held = c.call('SendMessage', { message: userMessage('Wait for me') });
     await later(80);
@@ -621,5 +634,23 @@ describe('admin endpoints', () => {
   test('a missing field is 400, an unknown endpoint 404', async () => {
     expect((await admin('/_admin/remote/send', { projectId: 'team' })).status).toBe(400);
     expect((await admin('/_admin/nope', {})).status).toBe(404);
+  });
+});
+
+describe('open request limit', () => {
+  test('requests beyond maxOpen get 503 until one finishes', async () => {
+    await world.server.close();
+    rmSync(world.home, { recursive: true, force: true });
+    world = makeWorld({ maxOpen: 1, holdMs: 300 });
+    port = await world.server.listen(0);
+    c = client(world, port);
+    const held = c.call('SendMessage', { message: userMessage('Hold') });
+    await new Promise(r => setTimeout(r, 80));
+    const refused = await c.call('GetTask', { id: 'T-1' });
+    expect(refused.status).toBe(503);
+    expect(refused.headers.get('retry-after')).toBe('5');
+    world.store.update('team', 'T-1', { by: 'api', state: 'completed', message: 'done' });
+    expect((await held).status).toBe(200);
+    expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
   });
 });

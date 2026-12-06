@@ -249,6 +249,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
         const busy = server!.busy() > 0 || gateway!.following() > 0 || await liveMembers();
         if (busy) idleSince = now();
         else if (now() - idleSince >= idleMs) await stop();
+      } catch (error) {
+        console.error(`[iterm-mcp-a2a] idle check failed: ${(error as Error).message}`);
       } finally {
         checking = false;
       }
@@ -267,6 +269,23 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   }
 }
 
+/**
+ * A stray rejection (a fire-and-forget call that failed) is logged and the
+ * daemon keeps serving. An exception nobody caught leaves it in an unknown
+ * state, so it is stopped cleanly (daemon.json and the lock removed): the
+ * next task call starts a fresh one. Only messages are logged, never request
+ * contents or tokens.
+ */
+export function guardAgainstCrashes(daemon: Pick<Daemon, 'stop'>, proc: NodeJS.Process = process, exit: (code: number) => void = code => process.exit(code)): void {
+  proc.on('unhandledRejection', reason => {
+    console.error(`[iterm-mcp-a2a] unhandled rejection: ${reason instanceof Error ? reason.message : String(reason)}`);
+  });
+  proc.on('uncaughtException', error => {
+    console.error(`[iterm-mcp-a2a] uncaught exception, stopping: ${error.message}`);
+    void daemon.stop().finally(() => exit(1));
+  });
+}
+
 async function main(): Promise<void> {
   let daemon: Daemon;
   try {
@@ -277,6 +296,7 @@ async function main(): Promise<void> {
     process.exit(1);
   }
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => void daemon.stop());
+  guardAgainstCrashes(daemon);
   await daemon.done;
   process.exit(0);
 }
