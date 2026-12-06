@@ -26,7 +26,6 @@
     "watch": "tsc --watch",
     "inspector": "npx @modelcontextprotocol/inspector build/index.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs",
-    "e2e": "ts-node --esm test/e2e/CommandExecutor.test.ts",
     "test:watch": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --watch",
     "test:coverage": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs --coverage",
     "install-skills": "bash scripts/install-skills.sh"
@@ -41,7 +40,6 @@
     "jest": "^29.7.0",
     "jest-environment-node": "^29.7.0",
     "ts-jest": "^29.3.2",
-    "ts-node": "^10.9.2",
     "typescript": "^5.3.3"
   }
 }
