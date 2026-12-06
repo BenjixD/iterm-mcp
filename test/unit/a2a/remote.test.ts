@@ -15,10 +15,15 @@ let home, projects, store, events, agent, gateway, keychain, items;
 
 const fakeKeychain = () => {
   items = new Map();
-  return createKeychain(async (args) => {
-    const account = args[args.indexOf('-a') + 1];
-    if (args[0] === 'add-generic-password') { items.set(account, args[args.indexOf('-w') + 1]); return { code: 0, stdout: '', stderr: '' }; }
-    if (args[0] === 'find-generic-password') return items.has(account) ? { code: 0, stdout: `${items.get(account)}\n`, stderr: '' } : { code: 44, stdout: '', stderr: '' };
+  return createKeychain(async (argv, input) => {
+    // add goes through `security -i` (stdin: add-generic-password ... -a "<ref>" -w "<secret>")
+    if (argv[0] === '-i') {
+      const m = /^add-generic-password -U -s \S+ -a "((?:[^"\\]|\\.)*)" -w "((?:[^"\\]|\\.)*)"\n$/.exec(input);
+      items.set(m[1].replace(/\\(.)/g, '$1'), m[2].replace(/\\(.)/g, '$1'));
+      return { code: 0, stdout: '', stderr: '' };
+    }
+    const account = argv[argv.indexOf('-a') + 1];
+    if (argv[0] === 'find-generic-password') return items.has(account) ? { code: 0, stdout: `${items.get(account)}\n`, stderr: '' } : { code: 44, stdout: '', stderr: '' };
     return { code: items.delete(account) ? 0 : 44, stdout: '', stderr: '' };
   });
 };
