@@ -272,6 +272,18 @@ describe('detectApprovalPrompt', () => {
     expect(detectApprovalPrompt(ADD_DIR)).toContain('Adding a new directory');
   });
 
+  test('recognises the add-directory prompt when a narrow pane wraps its sentence', () => {
+    const WRAPPED = [
+      ' Adding a new directory:',
+      ' /Users/me/.iterm-mcp/projects/exc',
+      " This session hasn't worked here before. Is this a directory you created or one",
+      ' you trust?',
+      ' ❯ No, start without it',
+      '   Yes, add it',
+    ].join('\n');
+    expect(detectApprovalPrompt(WRAPPED)).toContain('Yes, add it');
+  });
+
   test('recognises an opencode permission prompt', () => {
     // As captured from an opencode pane, side panel trimmed.
     const OPENCODE = [

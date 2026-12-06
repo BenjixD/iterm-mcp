@@ -188,6 +188,9 @@ const APPROVAL_PATTERNS = [
   /^\s*[❯>]\s*1\.\s*yes\b/im,
   // Claude Code, when --add-dir names a folder it hasn't seen.
   /is this a directory you created or one you trust/i,
+  // The same dialog, whose sentence wraps over two lines in a narrow pane.
+  /adding a new directory/i,
+  /this session hasn'?t worked here before/i,
   // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
   /permission required/i,
   /allow once\s+always allow\s+reject/i,

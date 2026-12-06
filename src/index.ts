@@ -26,6 +26,7 @@ import { dropMemberToken, ensureMemberToken } from "./a2a/members.js";
 import { addRemoteAgent } from "./a2a/remote.js";
 import { isTokenTool, runTokenTool } from "./a2a/tokens.js";
 import { listTools } from "./toolSchemas.js";
+import { launchFanout, type FanoutEntry, type FanoutOptions, type TaskSendOutcome } from "./Fanout.js";
 
 const optionalString = (value: unknown): string | undefined =>
   value === undefined || value === null || String(value).trim() === "" ? undefined : String(value);
@@ -395,17 +396,55 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
     }
     case "launch_agents": {
       const args = request.params.arguments ?? {};
-      const agents = Array.isArray(args.agents) ? args.agents.map(toLaunchOptions) : [];
-      const results = await new AgentLauncher().launchMany(agents);
+      const entries: FanoutEntry[] = Array.isArray(args.agents)
+        ? args.agents.map((a: any) => ({ ...toLaunchOptions(a), sessionId: normalizeSessionId(a?.sessionId), task: optionalString(a?.task) }))
+        : [];
+      const launcher = new AgentLauncher();
+      const layout = optionalString(args.layout) as FanoutOptions["layout"];
+      if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
+      const flow = await launchFanout(entries, {
+        layout,
+        addTo: normalizeSessionId(args.addTo),
+        orchestratorSessionId: normalizeSessionId(args.orchestratorSessionId),
+      }, {
+        openPanes: async (count, o) => {
+          const r = await new SessionManager().createWorkerPanes({ workers: count, layout: o.layout, sessionId: o.orchestratorSessionId, addTo: o.addTo });
+          return { sessionIds: r.workers.map(w => w.sessionId), description: `Opened ${r.workers.length} worker pane(s)${r.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
+        },
+        launchMany: list => launcher.launchMany(list),
+        closePanes: async ids => { await new SessionManager().closeSessions(ids); },
+        briefDelivery: id => launcher.briefDelivery(id),
+        wait: async ids => {
+          const results = await new SessionIO().wait({
+            sessionIds: ids, timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, returnOnApproval: true,
+            waitThroughApprovals: false, maxApprovalWaitMs: 180_000, returnWhen: "all", newOnly: true, agentPanes: agentPaneIds(),
+          });
+          await markOtherTabs(results);
+          return results;
+        },
+        sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
+      });
+      const results = flow.entries.map(e => e.launch);
       const ok = results.filter(r => r.ok).length;
-      const brief = results.map(r => r.ok
-        ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
-        : r);
+      const brief = flow.entries.map(e => {
+        const r = e.launch;
+        const base = r.ok
+          ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
+          : r;
+        return { ...base, ...(e.paneClosed ? { paneClosed: true } : {}), ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
+      });
       const stuck = results.filter(r => !r.ok && r.launched).length;
       const stuckNote = stuck
         ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
         : "";
-      return text(`Started ${ok} of ${results.length} agent(s)${agents.some(a => a.projectId) ? ", registered in the project" : ""}.${stuckNote} Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).\n${JSON.stringify(brief)}`);
+      const tasked = flow.entries.some(e => e.task);
+      const waiting = flow.entries.filter(e => e.health?.needsApproval).length;
+      const approvalNote = waiting
+        ? ` ${waiting} wait(s) on a permission or trust prompt (health.approvalPrompt): tell the user which pane and what it asks, never answer it yourself; once they have, send those agents their task with task_send.`
+        : "";
+      const followUp = tasked ? "" : " Use wait_for_sessions on their session ids to check they came up (they may stop at a trust or permission prompt).";
+      const taskNote = tasked ? ` ${flow.entries.filter(e => e.task && "taskId" in e.task && e.task.taskId).length} task(s) sent.` : "";
+      return text(`${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${entries.some(a => a.projectId) ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(brief)}`);
     }
     case "close_sessions": {
       const args = request.params.arguments ?? {};
