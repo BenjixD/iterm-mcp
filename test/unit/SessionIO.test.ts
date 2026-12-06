@@ -1,9 +1,10 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import { paneRunner } from './paneRunner.js';
+import type { RunAppleScript } from '../../src/ItermScript.js';
+import type AgentPanes from '../../src/AgentPanes.js';
 import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../src/SessionIO.js';
 
-const idIn = (script) => script.match(/\) is "([^"]+)" then/)[1];
+const idIn = (script: string) => script.match(/\) is "([^"]+)" then/)![1];
 
 beforeEach(() => {
   resetWaitMemory();
@@ -14,7 +15,7 @@ describe('SessionIO.send', () => {
   test('sends to every pane concurrently, not one after another', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const runner = jest.fn(async () => {
+    const runner = jest.fn(async (_script: string) => {
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(r => setTimeout(r, 30));
@@ -32,21 +33,21 @@ describe('SessionIO.send', () => {
   });
 
   test('collapses newlines and escapes quotes by default', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const [result] = await new SessionIO(runner).send([{ sessionId: 'A', text: 'What is "done"?\n  Reply briefly.' }], { verify: false });
     expect(runner.mock.calls[0][0]).toContain('write text "What is \\"done\\"? Reply briefly." newline NO');
     expect(result.collapsed).toBe(true);
   });
 
   test('keeps lines when collapseNewlines is false', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionIO(runner).send([{ sessionId: 'A', text: 'a\nb' }], { collapseNewlines: false, verify: false });
     expect(runner.mock.calls[0][0]).toContain('write text ("a" & return & "b") newline NO');
   });
 
   test('reports per-pane failures without failing the others', async () => {
     process.env.ITERM_SESSION_ID = 'w0t0p0:OWN';
-    const runner = jest.fn(async (script) => {
+    const runner = jest.fn(async (script: string) => {
       if (idIn(script) === 'GONE') throw new Error('iTerm session not found: GONE');
       return '';
     });
@@ -62,7 +63,7 @@ describe('SessionIO.send', () => {
   });
 
   test('types the text, pauses, then presses Return separately', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionIO(runner).send([{ sessionId: 'A', text: 'is it 7?' }], { verify: false });
     const script = runner.mock.calls[0][0];
     const typed = script.indexOf('write text "is it 7?" newline NO');
@@ -74,7 +75,7 @@ describe('SessionIO.send', () => {
   });
 
   test('flags a message that still shows in the input box', async () => {
-    const runner = jest.fn(async (script) => {
+    const runner = jest.fn(async (script: string) => {
       if (script.includes('return contents')) {
         return idIn(script) === 'STUCK'
           ? 'reply: yes\n\n╭────────────╮\n│ > is it 7? │\n╰────────────╯\n  ? for shortcuts\n'
@@ -91,14 +92,14 @@ describe('SessionIO.send', () => {
   });
 
   test('a shell pane is never flagged: the shell echoes what was typed at its prompt', async () => {
-    const runner = jest.fn(async (script) => (script.includes('return contents') ? '$ ls\nfile\n$ echo hello there friend\n' : ''));
+    const runner = jest.fn(async (script: string) => (script.includes('return contents') ? '$ ls\nfile\n$ echo hello there friend\n' : ''));
     const [result] = await new SessionIO(runner).send([{ sessionId: 'SH', text: 'echo hello there friend' }], { verifyDelayMs: 1 });
     expect(result).toEqual({ sessionId: 'SH', ok: true });
   });
 
   test('refuses a registered agent pane whose agent has exited, and types nothing', async () => {
-    const runner = jest.fn().mockResolvedValue('');
-    const results = await new SessionIO(runner, Date.now, { exited: async (id) => id === 'DEAD' }).send([
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    const results = await new SessionIO(runner, Date.now, { exited: async (id: string) => id === 'DEAD' } as unknown as AgentPanes).send([
       { sessionId: 'DEAD', text: 'are you there?' },
       { sessionId: 'LIVE', text: 'are you there?' },
       { sessionId: 'SH', text: 'ls' },
@@ -109,14 +110,14 @@ describe('SessionIO.send', () => {
   });
 
   test('rejects an empty batch', async () => {
-    await expect(new SessionIO(jest.fn()).send([])).rejects.toThrow('non-empty');
+    await expect(new SessionIO(jest.fn<RunAppleScript>()).send([])).rejects.toThrow('non-empty');
   });
 });
 
 describe('SessionIO.wait', () => {
   test('waits on panes concurrently and reports each as it settles', async () => {
     // A changes for 3 polls then stops; B never stops changing.
-    const reads = { A: 0, B: 0 };
+    const reads: Record<string, number> = { A: 0, B: 0 };
     const runner = jest.fn(paneRunner(id => {
       reads[id]++;
       if (id === 'A') return reads.A <= 3 ? `working ${reads.A}` : 'line1\nSTATUS: done — ok\n';
@@ -170,7 +171,7 @@ describe('SessionIO.wait', () => {
 
 describe('SessionIO.sendKeys', () => {
   test('maps named keys and printable characters, without Return', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionIO(runner).sendKeys('A', ['End', 'down', 'y', 'Enter']);
     const script = runner.mock.calls[0][0];
     expect(script).toContain('write text ((ASCII character 27) & "[F") newline NO');
@@ -182,7 +183,7 @@ describe('SessionIO.sendKeys', () => {
   test('rejects unknown keys and its own pane', async () => {
     expect(() => keyExpression('F13')).toThrow('Unknown key "F13"');
     process.env.ITERM_SESSION_ID = 'w0t0p0:OWN';
-    await expect(new SessionIO(jest.fn()).sendKeys('OWN', ['Enter'])).rejects.toThrow('your own pane');
+    await expect(new SessionIO(jest.fn<RunAppleScript>()).sendKeys('OWN', ['Enter'])).rejects.toThrow('your own pane');
   });
 });
 
