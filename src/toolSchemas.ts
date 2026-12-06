@@ -301,7 +301,7 @@ export const listTools = async (): Promise<ListToolsResult> => ({
           sessionIds: { type: "array", minItems: 1, items: { type: "string" } },
           timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 120. Panes still changing come back with settled: false." },
           settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "Default 3." },
-          outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per pane. Default 40." },
+          outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per pane. Default 25." },
           returnOnApproval: { type: "boolean", description: "Stop as soon as any pane waits on a prompt. Default true." },
           waitThroughApprovals: { type: "boolean", description: "Keep watching prompting panes until the user answers. Default false; use after telling the user." },
           maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway after a prompt sits this long. Default 180." },
@@ -321,7 +321,7 @@ export const listTools = async (): Promise<ListToolsResult> => ({
           projectIds: { type: "array", items: { type: "string" }, description: "Several projects, instead of projectId." },
           sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes, e.g. agents outside any project." },
           timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 60. Keep it short." },
-          outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per agent with news. Default 30." },
+          outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per agent with news. Default 15." },
           waitThroughApprovals: { type: "boolean", description: "Keep watching prompting agents until the user answers. Default false; use after telling the user." },
           maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway after a prompt sits this long. Default 180." }
         }
