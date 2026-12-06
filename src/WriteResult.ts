@@ -16,9 +16,9 @@ export function writeToTerminalReply(before: string, after: string): string {
     }
   }
   const outputLines = after.split('\n').length - before.split('\n').length;
-  const running = timedOut ? ' The command may still be running: executeCommand stopped waiting for it.' : '';
+  const running = timedOut ? ' Timed out: the command may still be running.' : '';
   return (outputLines > 0
-    ? `${outputLines} lines were output after sending the command to the terminal. Read the last ${outputLines} lines of terminal contents to orient yourself. Never assume that the command was executed or that it was successful.`
-    : `No new lines were detected after sending the text. That is normal for an interactive app (such as a Claude agent) that redraws its screen, so this count tells you nothing there. Read the terminal output to check what happened. Never assume that the command was executed or that it was successful.`)
+    ? `${outputLines} new lines. Read the last ${outputLines} lines to check; don't assume it ran or succeeded.`
+    : `No new lines (normal for an app that redraws its screen). Read the terminal to check; don't assume it ran.`)
     + running;
 }

@@ -11,6 +11,7 @@
   "bugs": {
     "url": "https://github.com/BenjixD/iterm-mcp/issues"
   },
+  "packageManager": "yarn@4.9.1",
   "type": "module",
   "license": "MIT",
   "bin": {
