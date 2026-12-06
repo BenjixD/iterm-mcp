@@ -4,8 +4,10 @@ import { dirname, join } from 'node:path';
 import {
   A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, MCP_TASKS_BINDING_URI, Message, TEAM_EXTENSION_URI, memberInterfaceUrl,
 } from './A2ATypes.js';
+import type ProjectStore from './ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from './ProjectStore.js';
 import { slugify } from './ProjectStore.js';
+import { fetchAgentCard } from './a2a/client.js';
 
 /**
  * The team in A2A form (docs/a2a-design.md, "The team in A2A form"): an Agent
@@ -16,6 +18,10 @@ import { slugify } from './ProjectStore.js';
  *   <project dir>/agents/<label>/agent-card.json
  *
  * Cards hold no pane ids, paths or other local data; those stay in projects.json.
+ *
+ * A remote member we call (kind 'remote' with a cardUrl) has the card it
+ * published instead: fetched once, stored as its agent-card.json, and
+ * re-fetched by refreshCard when older than a day.
  */
 
 export const ORCHESTRATOR_LABEL = 'orchestrator';
@@ -75,7 +81,7 @@ export function parseSkills(value: unknown): ProjectSkill[] | undefined {
 
 function memberDescription(member: ProjectSession | typeof ORCHESTRATOR_LABEL): string {
   if (typeof member === 'string') return ORCHESTRATOR_ROLE;
-  return member.role?.trim() || member.notes?.trim() || (member.kind === 'shell' ? 'Shell pane' : 'Agent worker');
+  return member.role?.trim() || member.notes?.trim() || (member.kind === 'shell' ? 'Shell pane' : member.kind === 'remote' ? 'Remote A2A agent' : 'Agent worker');
 }
 
 function skillsFor(project: Project, member: ProjectSession | typeof ORCHESTRATOR_LABEL, label: string, description: string): AgentSkill[] {
@@ -101,8 +107,28 @@ function skillsFor(project: Project, member: ProjectSession | typeof ORCHESTRATO
   });
 }
 
-/** The Agent Card of one member: a project session, or "orchestrator" for the orchestrator's. */
-export function buildAgentCard(project: Project, member: ProjectSession | typeof ORCHESTRATOR_LABEL): AgentCard {
+/** Writes the card a remote member published, as its agent-card.json under the project folder `dir`. */
+export function writeRemoteCard(dir: string, label: string, card: AgentCard): void {
+  writeAtomic(join(dir, cardRelativePath(label)), JSON.stringify(card, null, 2) + '\n');
+}
+
+/** The stored card of a remote member, or undefined if there is none yet. */
+export function readRemoteCard(dir: string, label: string): AgentCard | undefined {
+  try {
+    const card = JSON.parse(readFileSync(join(dir, cardRelativePath(label)), 'utf8'));
+    return card && typeof card === 'object' && Array.isArray(card.supportedInterfaces) ? card as AgentCard : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The Agent Card of one member: a project session, or "orchestrator" for the
+ * orchestrator's. `stored` is the card a remote member published; it is used
+ * as it is.
+ */
+export function buildAgentCard(project: Project, member: ProjectSession | typeof ORCHESTRATOR_LABEL, stored?: AgentCard): AgentCard {
+  if (stored && typeof member !== 'string' && member.kind === 'remote') return stored;
   const label = typeof member === 'string' ? member : member.label;
   const description = memberDescription(member);
   return {
@@ -131,11 +157,14 @@ export function buildAgentCard(project: Project, member: ProjectSession | typeof
   };
 }
 
-/** Every member's card, the orchestrator's first. */
-export function buildAgentCards(project: Project): Array<{ label: string; card: AgentCard }> {
+/** Every member's card, the orchestrator's first. Pass the project folder `dir` to use the stored cards of remote members. */
+export function buildAgentCards(project: Project, dir?: string): Array<{ label: string; card: AgentCard }> {
   return [
     { label: ORCHESTRATOR_LABEL, card: buildAgentCard(project, ORCHESTRATOR_LABEL) },
-    ...project.sessions.map(s => ({ label: s.label, card: buildAgentCard(project, s) })),
+    ...project.sessions.map(s => ({
+      label: s.label,
+      card: buildAgentCard(project, s, dir && s.kind === 'remote' ? readRemoteCard(dir, s.label) : undefined),
+    })),
   ];
 }
 
@@ -182,7 +211,7 @@ function writeAtomic(file: string, content: string): void {
  * are gone. context.json keeps its messageId until its content changes.
  * Pass `cards` if you have built them already.
  */
-export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project)): void {
+export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dir)): void {
   for (const { label, card } of cards) {
     const file = join(dir, cardRelativePath(label));
     const text = JSON.stringify(card, null, 2) + '\n';
@@ -209,4 +238,41 @@ export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{
     // No readable context.json yet: write the new one.
   }
   writeAtomic(contextFile, JSON.stringify(message, null, 2) + '\n');
+}
+
+const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+/** True if a remote member's card was never fetched or is older than a day. */
+export function cardIsStale(member: ProjectSession, now: number = Date.now()): boolean {
+  const fetched = Date.parse(member.remote?.cardFetchedAt ?? '');
+  return !(now - fetched < CARD_MAX_AGE_MS);
+}
+
+export interface RefreshCardOptions {
+  fetch?: typeof fetch;
+  now?: () => number;
+  /** Re-fetch even if the stored card is fresh. */
+  force?: boolean;
+}
+
+/**
+ * Re-fetches a remote member's card if it is older than a day (or `force`)
+ * and stores it. Returns the card in use. If the fetch fails the stored card
+ * stays, and the error is thrown only when there is none.
+ */
+export async function refreshCard(projects: ProjectStore, projectId: string, label: string, options: RefreshCardOptions = {}): Promise<AgentCard | undefined> {
+  const member = projects.requireProject(projectId).sessions.find(s => s.label === label && s.kind === 'remote');
+  if (!member?.remote?.cardUrl) throw new Error(`${label} is not a remote member of project ${projectId} with a card URL.`);
+  const now = options.now?.() ?? Date.now();
+  const dir = join(projects.home, 'projects', projectId);
+  const stored = readRemoteCard(dir, label);
+  if (stored && !options.force && !cardIsStale(member, now)) return stored;
+  try {
+    const card = await fetchAgentCard(member.remote.cardUrl, { fetch: options.fetch });
+    projects.setRemoteCard(projectId, label, card, new Date(now).toISOString());
+    return card;
+  } catch (error) {
+    if (!stored) throw error;
+    return stored;
+  }
 }
