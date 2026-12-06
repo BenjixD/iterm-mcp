@@ -241,8 +241,8 @@ export default class TaskTools {
         const result = await this.send(port, caller.project.id, token, to, message, { contextId });
         const task = result.task as Task | undefined;
         if (!task?.id) throw new Error(`The A2A daemon did not return a task for ${to}.`);
-        const { nudged, error, warning } = nudgeOf(result);
-        return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}) };
+        const { nudged, error, warning, reason, exited } = nudgeOf(result);
+        return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}) };
       } catch (error) {
         return { to, nudged: false, error: (error as Error).message };
       }
@@ -289,12 +289,14 @@ function updateView(result: Json): Json {
 }
 
 /** The nudge outcome the daemon reports next to a task. */
-function nudgeOf(result: Json): { nudged: boolean; error?: string; warning?: string } {
+function nudgeOf(result: Json): { nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true } {
   const nudge = (result.nudge ?? {}) as Json;
   return {
     nudged: nudge.nudged === true,
     ...(typeof nudge.error === 'string' ? { error: nudge.error } : {}),
     ...(typeof nudge.warning === 'string' ? { warning: nudge.warning } : {}),
+    ...(typeof nudge.reason === 'string' ? { reason: nudge.reason } : {}),
+    ...(nudge.exited === true ? { exited: true as const } : {}),
   };
 }
 

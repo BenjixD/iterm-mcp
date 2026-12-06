@@ -1,6 +1,7 @@
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../EventLog.js';
 import ProjectStore, { Project } from '../ProjectStore.js';
 import { markMessage } from '../Sender.js';
+import AgentPanes from '../AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../SessionIO.js';
 import TaskStore, { ArtifactInput, MessageContent, TaskEventData, summarize } from '../TaskStore.js';
 import type { RemoteGateway } from './contracts.js';
@@ -51,6 +52,12 @@ export interface TaskServiceDeps {
   events?: EventLog;
   /** Types the nudges. Default: SessionIO.send. */
   send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  /**
+   * Is a shell, not the agent, what runs in this pane? A nudge is never typed
+   * into such a pane: the shell would run it as a command. Default: look at
+   * the pane's tty, unless `send` is replaced (tests), then no check is made.
+   */
+  agentExited?: (sessionId: string) => Promise<boolean>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   /** How often wait looks at the event log. Default 1000. */
@@ -69,6 +76,9 @@ export interface NudgeResult {
   nudged: boolean;
   error?: string;
   warning?: string;
+  /** Why nobody was nudged, when the pane shows a shell (exited is then true). The task is kept. */
+  reason?: string;
+  exited?: true;
 }
 
 export type Args = Record<string, unknown>;
@@ -216,6 +226,7 @@ export default class TaskService {
   readonly events: EventLog;
   private gateway?: RemoteGateway;
   private send: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  private agentExited?: (sessionId: string) => Promise<boolean>;
   private now: () => number;
   private sleep: (ms: number) => Promise<void>;
   private pollMs: number;
@@ -226,6 +237,8 @@ export default class TaskService {
     this.events = deps.events ?? new EventLog();
     this.gateway = deps.gateway;
     this.send = deps.send ?? (messages => new SessionIO().send(messages));
+    const panes = deps.send ? undefined : new AgentPanes();
+    this.agentExited = deps.agentExited ?? (panes ? id => panes.exited(id) : undefined);
     this.now = deps.now ?? Date.now;
     this.sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
     this.pollMs = deps.pollMs ?? 1000;
@@ -274,6 +287,13 @@ export default class TaskService {
   async nudge(caller: Caller, label: string, text: string): Promise<NudgeResult> {
     const sessionId = this.paneOf(caller.project, label);
     if (!sessionId || sessionId === this.paneOfCaller(caller)) return { nudged: false };
+    if (this.agentExited && await this.agentExited(sessionId).catch(() => false)) {
+      return {
+        nudged: false,
+        exited: true,
+        reason: `The agent "${label}" is not running: its pane shows a shell, so the nudge was not typed (the shell would run it as a command). The task is kept; use relaunch_agent to start the agent again, and it will see the task with task_list.`,
+      };
+    }
     try {
       const [r] = await this.send([{ sessionId, text: markMessage(text, { sender: caller.label, prefix: `[from ${caller.label}] ` }) }]);
       if (!r?.ok) return { nudged: false, error: `Could not nudge ${label}: ${r?.error ?? 'unknown error'}` };
@@ -338,9 +358,9 @@ export default class TaskService {
       const problem = this.recipientProblem(caller, to);
       if (problem) return { to, nudged: false, error: problem };
       if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
-      const { task, nudged, error, warning } = await this.sendOne(caller, to, message, contextId);
+      const { task, nudged, error, warning, reason, exited } = await this.sendOne(caller, to, message, contextId);
       if (!task) return { to, nudged: false, error };
-      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}) };
+      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}) };
     }));
   }
 
@@ -349,7 +369,7 @@ export default class TaskService {
    * core of task_send, also used by the A2A server for SendMessage. No `task`
    * in the result means it was not created, and `error` says why.
    */
-  async sendOne(caller: Caller, to: string, message: MessageContent, contextId?: string): Promise<{ task?: Task; nudged: boolean; error?: string; warning?: string }> {
+  async sendOne(caller: Caller, to: string, message: MessageContent, contextId?: string): Promise<{ task?: Task } & NudgeResult> {
     const { project } = caller;
     const problem = this.recipientProblem(caller, to);
     if (problem) return { nudged: false, error: problem };

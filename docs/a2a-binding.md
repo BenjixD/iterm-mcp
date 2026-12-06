@@ -240,6 +240,13 @@ the other side must act on also types one short line into its pane, marked
 `[from <label>]`. The daemon does it. It is part of the behavior, not of the
 result: results say whether it happened (`nudged`, `error?`, `warning?`).
 
+A nudge is never typed into a pane that shows a shell (the agent has not
+started, has quit or failed to launch): the shell would run the line as a
+command. The daemon looks at the pane's foreground process first. If only a
+shell runs there, the task is still created (it stays in the store for
+`task_list` / `task_get`), and the result is `nudged: false, exited: true`
+with a `reason` naming `relaunch_agent`.
+
 | Change | Made by | Nudge to | Text after the marker |
 | --- | --- | --- | --- |
 | A2A `SendMessage` (new task) | the sender | assignee | `T-7: <summary> (task_get T-7)` |
@@ -252,7 +259,7 @@ The summary is the first line of the message, cut to 120 characters. The
 orchestrator's pane and a member without a pane (a remote one) are never
 nudged: they use `agent/wait`. For a local member caller, the A2A `SendMessage`
 result carries the outcome next to the task as `nudge: { nudged, error?,
-warning? }`, and `CancelTask` returns the Task with the same `nudge` field.
+warning?, reason?, exited? }`, and `CancelTask` returns the Task with the same `nudge` field.
 Remote callers get the plain A2A shapes.
 
 ## Examples

@@ -67,7 +67,7 @@ const layoutItemProperties = Object.fromEntries(Object.entries(createSessionProp
 const taskToolSchemas = (): Tools => [
   {
     name: "task_send",
-    description: "Gives work to members as tasks and nudges their panes; use it for all assignments and questions between members. Same text: `to` and `message`. Different text per member: `messages`. Returns [{ taskId?, to, nudged, error?, warning? }] per recipient; a failure has error and no taskId.",
+    description: "Gives work to members as tasks and nudges their panes; use it for all assignments and questions between members. Same text: `to` and `message`. Different text per member: `messages`. Returns [{ taskId?, to, nudged, error?, warning?, reason?, exited? }] per recipient; a failure has error and no taskId. A worker whose pane shows a shell (agent not running) is not typed into: the task is kept and the result has nudged: false, exited: true and a reason; relaunch_agent it.",
     inputSchema: {
       type: "object",
       properties: {

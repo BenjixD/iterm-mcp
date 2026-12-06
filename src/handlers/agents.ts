@@ -4,10 +4,14 @@ import AgentLauncher from "../AgentLauncher.js";
 import { parseSkills } from "../AgentCard.js";
 import ModelSwitcher, { cancelScheduledSwitch } from "../ModelSwitcher.js";
 import SessionIO from "../SessionIO.js";
+import AgentPanes from "../AgentPanes.js";
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from "../a2a/remote.js";
 import { launchFanout, type FanoutEntry, type FanoutOptions, type TaskSendOutcome } from "../Fanout.js";
 import { Handler, agentPaneIds, markOtherTabs, optionalString, text, toLaunchOptions } from "./shared.js";
+
+/** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
+const AGENT_START_WAIT_MS = 20_000;
 
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
@@ -28,6 +32,17 @@ export const launchAgents: Handler = async (args) => {
     launchMany: list => launcher.launchMany(list),
     closePanes: async ids => { await new SessionManager().closeSessions(ids); },
     briefDelivery: id => launcher.briefDelivery(id),
+    agentsUp: async ids => {
+      const panes = new AgentPanes();
+      const deadline = Date.now() + AGENT_START_WAIT_MS;
+      let down = new Set(ids);
+      while (down.size > 0) {
+        down = await panes.exitedMany([...down]);
+        if (down.size === 0 || Date.now() >= deadline) break;
+        await new Promise(resolve => setTimeout(resolve, 500));
+      }
+      return new Set(ids.filter(id => !down.has(id)));
+    },
     wait: async ids => {
       const results = await new SessionIO().wait({
         sessionIds: ids, timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, returnOnApproval: true,

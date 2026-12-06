@@ -85,6 +85,31 @@ describe('launchFanout', () => {
     expect(r.entries.map(e => (e.task as any).sent)).toEqual([false, false, false]);
   });
 
+  test('an agent that is not in its pane yet (a shell shows) gets no task and is reported as not started', async () => {
+    const { d } = deps({
+      agentsUp: jest.fn(async (ids: string[]) => new Set(ids.filter(id => id !== 's1'))),
+    });
+    const r = await launchFanout([
+      { sessionId: 's1', workingDirectory: '/r', label: 'a', projectId: 'p', task: 'A' },
+      { sessionId: 's2', workingDirectory: '/r', label: 'b', projectId: 'p', task: 'B' },
+    ], {}, d);
+    expect(d.agentsUp).toHaveBeenCalledWith(['s1', 's2']);
+    expect((d.agentsUp as any).mock.invocationCallOrder[0]).toBeLessThan((d.wait as any).mock.invocationCallOrder[0]);
+    expect(d.wait).toHaveBeenCalledWith(['s2']);
+    expect(d.sendTasks).toHaveBeenCalledWith('p', [{ to: 'b', message: 'B' }]);
+    expect(r.entries[0].task).toMatchObject({ sent: false });
+    expect((r.entries[0].task as any).reason).toMatch(/not running|shell|relaunch_agent/);
+    expect(r.entries[1].task).toMatchObject({ taskId: 'T-1' });
+  });
+
+  test('when no agent comes up there is no health check and no task_send', async () => {
+    const { d } = deps({ agentsUp: jest.fn(async () => new Set<string>()) });
+    const r = await launchFanout([{ sessionId: 's1', workingDirectory: '/r', label: 'a', projectId: 'p', task: 'A' }], {}, d);
+    expect(d.wait).not.toHaveBeenCalled();
+    expect(d.sendTasks).not.toHaveBeenCalled();
+    expect(r.entries[0].task).toMatchObject({ sent: false });
+  });
+
   test('a pane opened for an entry whose launch failed is closed again; a given pane is left alone', async () => {
     const { d } = deps({
       launchMany: jest.fn(async () => [
