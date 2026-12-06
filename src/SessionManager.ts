@@ -1,10 +1,6 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { LOOKUP_DETAIL_HANDLER, conciseError, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, validateSessionId, withSession } from './ItermScript.js';
+import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, sleep, validateSessionId, withSession } from './ItermScript.js';
 
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
-
-const execFilePromise = promisify(execFile);
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
@@ -39,8 +35,9 @@ export interface CreateSessionResult {
   sessions: GridSession[];
   /**
    * With location "current": which pane was split. "own" is the pane this
-   * server runs in; "focused" means that pane wasn't known or couldn't be
-   * found, and the focused pane was split instead.
+   * server runs in; "requested" is the pane named by sessionId; "focused"
+   * means the pane wasn't known or couldn't be found, and the focused pane
+   * was split instead.
    */
   splitTarget?: 'own' | 'requested' | 'focused';
   /** Why the server's own pane couldn't be used, when splitTarget is "focused". */
@@ -69,12 +66,13 @@ export interface SessionInfo {
   isCurrent: boolean;
 }
 
-type RunAppleScript = (script: string) => Promise<string>;
-
-const defaultRunner: RunAppleScript = async (script: string) => {
-  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
-  return stdout;
-};
+/** Worker panes from script output lines of the form "id|strip|index|columnsxrows". */
+function parseWorkerCells(cells: string[]): WorkerPanesResult['workers'] {
+  return cells.map(cell => {
+    const [sessionId, strip, index, size] = cell.split('|');
+    return { sessionId, strip: Number(strip), index: Number(index), size };
+  });
+}
 
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
@@ -147,8 +145,9 @@ export default class SessionManager {
 
   /**
    * Builds the AppleScript that creates the window/tab and its split panes.
-   * Output: first line is the window id, followed by one session id per line
-   * in row-major order.
+   * Output: first line is "<window id>|<note>" (the note is "fallback:..." when
+   * the pane to split wasn't found and the focused one was split; otherwise
+   * empty), followed by one session id per line in row-major order.
    */
   buildCreateScript(
     location: SessionLocation,
@@ -283,13 +282,7 @@ end tell`;
       const plan = planLayout(workers, target.columns, target.rows, 'window');
       return this.createFromPlan(plan, target.sessionId, profile);
     }
-    const plan: LayoutPlan = {
-      layout: stack ? 'side' : 'bottom',
-      strips: Array(n).fill(1),
-      workerColumns: stack ? target.columns : Math.floor((target.columns - workers) / n),
-      workerRows: stack ? Math.floor((target.rows - workers) / n) : target.rows,
-      readable: true,
-    };
+    const layout: WorkerLayout = stack ? 'side' : 'bottom';
     const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
     const split = stack ? 'split horizontally' : 'split vertically';
     const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
@@ -300,11 +293,7 @@ end tell`;
     lines.push(`return ${out.join(' & linefeed & ')}`);
     const stdout = await this.run(`${LOOKUP_DETAIL_HANDLER}\ntell application "iTerm2"\n  ${lines.join('\n  ')}\nend tell`);
     const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const workersOut = cells.map(cell => {
-      const [sessionId, strip, index, size] = cell.split('|');
-      return { sessionId, strip: Number(strip), index: Number(index), size };
-    });
-    return { windowId: (header ?? '').split('|')[0], layout: plan.layout, workers: workersOut, readable: true, addedTo: target.sessionId };
+    return { windowId: (header ?? '').split('|')[0], layout, workers: parseWorkerCells(cells), readable: true, addedTo: target.sessionId };
   }
 
   /**
@@ -316,7 +305,7 @@ end tell`;
     const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${withProfile})\n  return id of current session of w\nend tell`)).trim();
     let last = await this.paneSize(sessionId);
     for (let i = 0; i < 8; i++) {
-      await new Promise(resolve => setTimeout(resolve, this.settlePollMs));
+      await sleep(this.settlePollMs);
       const now = await this.paneSize(sessionId);
       if (now.columns === last.columns && now.rows === last.rows && i > 0) return now;
       last = now;
@@ -342,15 +331,11 @@ end tell`;
     if (!windowId || cells.length !== count) {
       throw new Error(`Unexpected response from iTerm2 while creating worker panes: ${stdout}`);
     }
-    const workers = cells.map(cell => {
-      const [sessionId, strip, index, size] = cell.split('|');
-      return { sessionId, strip: Number(strip), index: Number(index), size };
-    });
     return {
       windowId,
       layout: plan.layout,
       ...(plan.layout !== 'window' ? { orchestratorSessionId: orchestrator } : {}),
-      workers,
+      workers: parseWorkerCells(cells),
       readable: plan.readable,
     };
   }
@@ -415,17 +400,39 @@ end tell`;
     try
       set w to window id wid
       repeat with ti from 1 to (count of tabs of w)
-        repeat with si from 1 to (count of sessions of tab ti of w)
-          try
-            set s to session si of tab ti of w
-            set sid to id of s
-            set isCur to "false"
-            if sid is currentId then set isCur to "true"
-            set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
-          on error errMsg number errNum
-            set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-          end try
-        end repeat
+        -- One Apple event per property and tab, not per pane; if that fails,
+        -- fall back to reading the panes of this tab one at a time.
+        set bulk to false
+        try
+          set paneIds to (get id of sessions of tab ti of w)
+          set paneNames to (get name of sessions of tab ti of w)
+          set paneTtys to (get tty of sessions of tab ti of w)
+          set bulk to ((count of paneNames) is (count of paneIds)) and ((count of paneTtys) is (count of paneIds))
+        end try
+        if bulk then
+          repeat with si from 1 to (count of paneIds)
+            try
+              set sid to item si of paneIds
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        else
+          repeat with si from 1 to (count of sessions of tab ti of w)
+            try
+              set s to session si of tab ti of w
+              set sid to id of s
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        end if
       end repeat
     on error errMsg number errNum
       set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed

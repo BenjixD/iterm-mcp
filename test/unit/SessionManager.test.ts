@@ -80,7 +80,7 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create window');
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
-    expect(script).toContain('if (id of session si of tab ti of w) is "OWN-UUID" then');
+    expect(script).toContain('if (item si of paneIds) is "OWN-UUID" then');
     expect(script).toContain('set winIds to (get id of windows)');
     expect(script).not.toContain('contents of');
     expect(script).toContain('set s_0_0 to session si of tab ti of w');
@@ -102,7 +102,7 @@ describe('SessionManager.createSession', () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (id of session si of tab ti of w) is "OTHER-1" then');
+    expect(script).toContain('if (item si of paneIds) is "OTHER-1" then');
     expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1" & (my lookupDetail(lookupErrors))');
     expect(script).not.toContain('current session of targetWindow');
   });
@@ -150,6 +150,22 @@ describe('SessionManager.listSessions / closeSession', () => {
     ]);
   });
 
+  test('reads id, name and tty of a tab as lists, with the per-pane read only as a fallback', async () => {
+    const runner = jest.fn().mockResolvedValue('');
+    await new SessionManager(runner).listSessions();
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set paneNames to (get name of sessions of tab ti of w)');
+    expect(script).toContain('set paneTtys to (get tty of sessions of tab ti of w)');
+    const bulk = script.indexOf('if bulk then');
+    const fallback = script.indexOf('(name of s)');
+    expect(bulk).toBeGreaterThan(-1);
+    expect(fallback).toBeGreaterThan(script.indexOf('else', bulk));
+    // Row and error formats are unchanged.
+    expect(script.match(/"ROW" & sep/g)).toHaveLength(2);
+    expect(script.match(/"ERR" & sep/g)).toHaveLength(3);
+  });
+
   test('no generated script uses "contents of" inside the iTerm tell block', async () => {
     const scripts = [];
     const runner = jest.fn(async (script) => { scripts.push(script); return ''; });
@@ -187,7 +203,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const runner = jest.fn().mockResolvedValue('');
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
-    expect(runner.mock.calls[0][0]).toContain('if (id of session si of tab ti of w) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('if (item si of paneIds) is "ABC-123" then');
     expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
   });
@@ -216,7 +232,7 @@ describe('ItermScript', () => {
     expect(script).toContain('on error errMsg number errNum');
     expect(script).toContain('on lookupDetail(errs)');
     expect(script).toContain('& (my lookupDetail(lookupErrors))');
-    expect(script).toContain('if (id of session si of tab ti of w) is "ABC-1" then');
+    expect(script).toContain('if (item si of paneIds) is "ABC-1" then');
     expect(script).toContain('error "iTerm session not found: ABC-1"');
     // The body runs against the resolved session, outside the walk.
     expect(script.indexOf('tell targetSession')).toBeGreaterThan(script.lastIndexOf('end repeat'));
@@ -232,7 +248,22 @@ describe('ItermScript', () => {
     const broken = jest.fn().mockRejectedValue(new Error('syntax error'));
     await expect(retryTransient(broken, 3, 1)).rejects.toThrow('syntax error');
     expect(broken).toHaveBeenCalledTimes(1);
-    expect(isTransientItermError(new Error('iTerm session not found: X'))).toBe(true);
+  });
+
+  test('a pane that is not found is not retried, unless lookup errors name an index problem', async () => {
+    expect(isTransientItermError(new Error('iTerm session not found: X'))).toBe(false);
+    expect(isTransientItermError(new Error('iTerm session not found: X [lookup errors: window 3: Invalid index (-1719); ]'))).toBe(true);
+    const gone = jest.fn().mockRejectedValue(new Error('execution error: iTerm session not found: X (-2700)'));
+    await expect(retryTransient(gone, 3, 1)).rejects.toThrow('not found');
+    expect(gone).toHaveBeenCalledTimes(1);
+  });
+
+  test('the lookup reads the pane ids of a tab as one list', () => {
+    const script = withSession('ABC-1', 'return 1');
+    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).not.toContain('id of session si of tab ti of w');
+    // The pane is still addressed by position, once found.
+    expect(script).toContain('set targetSession to session si of tab ti of w');
   });
 
   test('normalizeSessionId treats blank as undefined and validates', () => {

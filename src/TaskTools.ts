@@ -7,6 +7,7 @@ import TaskStore, { ArtifactInput, TaskEventData, a2aEnabled, summarize } from '
 import {
   INTERRUPTED_STATES,
   ITERM_META,
+  ItermMessageMeta,
   Message,
   Part,
   ShortState,
@@ -46,8 +47,8 @@ export function isTaskTool(name: string): name is TaskToolName {
 export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 /** States that need a message: the question, the result, the reason. */
 const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
-/** States whose change the sender must act on, so it gets a nudge if it is a worker. */
-const NUDGE_SENDER_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+/** States whose change the sender must act on, so it gets a nudge if it is a worker. These are the same states that need a message; split this out if they ever differ. */
+const NUDGE_SENDER_STATES = MESSAGE_STATES;
 
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 100;
@@ -129,7 +130,7 @@ function lastMessageText(task: Task): string {
 }
 
 function writer(task: Task, message: Message): string {
-  const meta = message.metadata?.[ITERM_META] as { from?: string } | undefined;
+  const meta = message.metadata?.[ITERM_META] as Partial<ItermMessageMeta> | undefined;
   if (meta?.from) return meta.from;
   const t = itermMeta(task);
   return message.role === 'ROLE_AGENT' ? t.to : t.from;
@@ -248,7 +249,9 @@ export default class TaskTools {
 
   /**
    * Who is calling, from the pane the call comes from. With no projectId, the
-   * project the caller belongs to (an error if none or several).
+   * project the caller belongs to (an error if none or several). A pane that
+   * is a project's orchestrator and also one of its sessions counts once, as
+   * the orchestrator.
    */
   caller(projectId?: string): Caller {
     const pane = this.self();
@@ -256,7 +259,10 @@ export default class TaskTools {
     const memberships: Caller[] = [];
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
-      if (project.orchestratorSessionId === pane) memberships.push({ project, label: 'orchestrator', pane });
+      if (project.orchestratorSessionId === pane) {
+        memberships.push({ project, label: 'orchestrator', pane });
+        continue;
+      }
       const member = project.sessions.find(s => s.sessionId === pane);
       if (member) memberships.push({ project, label: member.label, pane });
     }
@@ -515,9 +521,9 @@ export default class TaskTools {
 
     const watchesByDefault = (from: string, to: string) => isOrchestrator || from === label || to === label;
     /** Open tasks to watch right now: the explicit ones, or by default what the caller sent or was assigned (orchestrator: all). */
-    const watchedTasks = (): Task[] => explicit
+    const watchedTasks = (ordered = true): Task[] => explicit
       ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t))
-      : this.store.list(project.id).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
+      : this.store.list(project.id, ordered ? {} : { unordered: true }).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
     const relevant = (d: TaskEventData) => explicit ? explicit.has(d.taskId) : watchesByDefault(d.from, d.to);
 
     let allSet: Task[] | undefined;
@@ -538,6 +544,7 @@ export default class TaskTools {
       : [];
 
     const changedIds: string[] = snapshot.map(t => t.id);
+    let current: Task[] | undefined;
     for (;;) {
       const fresh = this.events.after(project.id, seen);
       const cursor = () => encodeCursor({ ...base, [project.id]: fresh.length ? fresh[fresh.length - 1].seq : seen });
@@ -548,11 +555,12 @@ export default class TaskTools {
         if (at >= 0) changedIds.splice(at, 1);
         changedIds.push(id);
       }
-      const attention = this.attention(fresh, watchedTasks, label);
+      const attention = this.attention(fresh, () => watchedTasks(false), label);
 
       let ready = false;
       if (returnWhen === 'all') {
-        const current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
+        // Every task change appends a task.updated event, so the files are read again only when one arrived.
+        if (!current || fresh.some(e => e.name === 'task.updated')) current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
         ready = current.every(t => settled(t.status.state));
         if (ready) return { changed: current.map(compactTask), ...(attention.length ? { attention } : {}), cursor: cursor(), ...extra };
       }

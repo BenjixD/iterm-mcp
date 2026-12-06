@@ -85,7 +85,7 @@ export function opencodeSidebarColumn(lines: string[]): number | undefined {
 }
 
 /** opencode's tab bar of recent sessions, on the top row: "  Fix login   • New session      +". */
-export function isOpencodeTabBar(line: string): boolean {
+function isOpencodeTabBar(line: string): boolean {
   return /\S.*\s\+\s*$/.test(line) && !/^\s*┃/.test(line);
 }
 

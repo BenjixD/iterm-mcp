@@ -1,34 +1,28 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { conciseError, escapeAppleScriptLiteral, ownSessionId, retryTransient, typeAndSubmitBody, withSession } from './ItermScript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from './ItermScript.js';
 import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
-import { contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
-
-const execFilePromise = promisify(execFile);
-
-type RunAppleScript = (script: string) => Promise<string>;
-
-const defaultRunner: RunAppleScript = async (script: string) => {
-  const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
-  return stdout;
-};
+import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
 
 export interface LaunchAgentOptions {
   sessionId: string;
   workingDirectory: string;
-  /** Starting context for the agent. Written to a brief file and passed as the initial prompt. */
+  /**
+   * Starting context for the agent. Written to a brief file. opencode and other
+   * commands get it as their initial prompt; Claude Code is told to read the
+   * file once its input box is ready.
+   */
   prompt?: string;
   /**
    * An existing file to use as the brief instead of `prompt`, e.g. one brief
-   * shared by several agents. Used as is; not copied.
+   * shared by several agents. Used as is, unless it has {{placeholders}}: then
+   * a copy filled in for this pane is written and used instead.
    */
   promptFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
@@ -137,7 +131,7 @@ export interface RetaskAgentResult {
   message: string;
 }
 
-export const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
+const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
 
 /**
  * Fills {{label}}, {{role}}, {{sessionId}}, {{projectId}}, {{projectName}},
@@ -163,32 +157,33 @@ export function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-export function expandHome(path: string): string {
+function expandHome(path: string): string {
   if (path === '~') return homedir();
   if (path.startsWith('~/')) return join(homedir(), path.slice(2));
   return path;
 }
 
 /**
- * Starts an agent (Claude Code by default) in an existing iTerm session, with
- * an optional starting brief, and optionally registers it in a project.
- */
-/**
  * Environment variables passed on to launched agents, so their copy of this
  * server uses the same project registry and trace file as the launcher.
  */
-export const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
-
-/** Footer / banner text that only a running Claude Code input box shows (a shell prompt never does). */
-const CLAUDE_READY_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
+const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL', 'ITERM_MCP_A2A'] as const;
 
 /**
  * Is the pane at Claude Code's empty input box, ready to take a message? False
  * while a trust or permission dialog is up, or before Claude has started.
  */
 export function claudeReadyForInput(screen: string): boolean {
-  return !detectApprovalPrompt(screen) && CLAUDE_READY_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
+  return !detectApprovalPrompt(screen) && CLAUDE_UI_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
 }
+
+/**
+ * Lines read from the bottom of a pane while a new agent starts: enough for
+ * opencode's screen, or for Claude's input box and the dialogs above it, not
+ * the whole scrollback.
+ */
+const START_TAIL_LINES = 200;
+const READY_TAIL_LINES = 100;
 
 /** Message typed into a new agent to hand it its brief. */
 export function briefMessage(briefPath: string): string {
@@ -251,7 +246,6 @@ export default class AgentLauncher {
     const timeoutMs = Math.min(this.delivery.submitTimeoutMs ?? 45_000, this.delivery.timeoutMs ?? Infinity);
     const pollMs = this.delivery.pollMs ?? 500;
     const unsentMs = this.delivery.unsentMs ?? 8_000;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     const start = Date.now();
     let unsentSince: number | undefined;
     let last: ReturnType<typeof readPane> | undefined;
@@ -259,7 +253,7 @@ export default class AgentLauncher {
       await sleep(pollMs);
       let screen: string;
       try {
-        screen = await this.io.readContents(sessionId);
+        screen = await this.io.readContents(sessionId, START_TAIL_LINES);
       } catch {
         return { submitted: false, note: 'The pane could not be read.' };
       }
@@ -289,14 +283,13 @@ export default class AgentLauncher {
     const timeoutMs = this.delivery.timeoutMs ?? 15 * 60_000;
     const pollMs = this.delivery.pollMs ?? 1_000;
     const stableMs = this.delivery.stableMs ?? 2_000;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     const start = Date.now();
     let readySince: number | undefined;
     while (Date.now() - start < timeoutMs) {
       await sleep(pollMs);
       let screen: string;
       try {
-        screen = await this.io.readContents(sessionId);
+        screen = await this.io.readContents(sessionId, READY_TAIL_LINES);
       } catch {
         return false; // pane gone
       }
@@ -359,6 +352,13 @@ export default class AgentLauncher {
       labelCount.set(labelKey(o), (labelCount.get(labelKey(o)) ?? 0) + 1);
     }
 
+    // Agents in the same directory share one `opencode models` run.
+    const modelsByDirectory = new Map<string, Promise<string[]>>();
+    const listModels = (directory: string) => {
+      if (!modelsByDirectory.has(directory)) modelsByDirectory.set(directory, this.opencode.listModels(directory));
+      return modelsByDirectory.get(directory)!;
+    };
+
     return Promise.all(list.map(async o => {
       const label = this.labelFor(o);
       if ((sessionCount.get(o.sessionId) ?? 0) > 1) {
@@ -368,7 +368,7 @@ export default class AgentLauncher {
         return { ok: false as const, sessionId: o.sessionId, label, error: `The label "${label}" appears more than once in this batch for the same project` };
       }
       try {
-        const result = await this.launch(o);
+        const result = await this.launch(o, listModels);
         // Started, but it can't work: not a success.
         if (result.problem) return { ok: false as const, sessionId: o.sessionId, label: result.label, state: result.problem.state, launched: true as const, error: result.problem.reason };
         return { ok: true as const, result };
@@ -386,7 +386,6 @@ export default class AgentLauncher {
     const attempts = opts.attempts ?? 4;
     const waitMs = opts.waitMs ?? 2_500;
     const pollMs = opts.pollMs ?? 250;
-    const sleep = (ms: number) => new Promise(r => setTimeout(r, ms));
     for (let i = 0; i <= attempts; i++) {
       const start = Date.now();
       do {
@@ -507,7 +506,11 @@ export default class AgentLauncher {
     return { sessionId: options.sessionId, label: entry.label, projectId: project.id, phase, briefPath, ...(retiredStatus ? { retiredStatus } : {}), message };
   }
 
-  async launch(options: LaunchAgentOptions): Promise<LaunchAgentResult> {
+  /**
+   * Starts an agent (Claude Code by default) in an existing iTerm session, with
+   * an optional starting brief, and optionally registers it in a project.
+   */
+  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
     if (options.sessionId === ownSessionId()) {
@@ -584,7 +587,7 @@ export default class AgentLauncher {
       // Fail before starting anything if the model can't be used here.
       let available: string[] = [];
       try {
-        available = await this.opencode.listModels(workingDirectory);
+        available = await listModels(workingDirectory);
       } catch {
         // Can't tell; let opencode decide.
       }

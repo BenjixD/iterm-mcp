@@ -8,8 +8,7 @@
  * (JSON-RPC/HTTP) can serve them without conversion. Anything iterm-mcp
  * needs beyond the spec goes under `metadata[ITERM_META]`.
  *
- * CONTRACT: shared by every worker on the A2A project. Change only through the
- * orchestrator, and only to follow the spec.
+ * Change these types only to follow the spec.
  */
 
 export const A2A_PROTOCOL_VERSION = '1.0';
@@ -86,7 +85,7 @@ export interface Task {
   metadata?: Record<string, unknown>;
 }
 
-/** A2A 4.2.1 */
+/** A2A 4.2.1. Not used yet: the phase 2 binding streams it (docs/a2a-design.md). */
 export interface TaskStatusUpdateEvent {
   taskId: string;
   contextId: string;
@@ -94,7 +93,7 @@ export interface TaskStatusUpdateEvent {
   metadata?: Record<string, unknown>;
 }
 
-/** A2A 4.2.2 */
+/** A2A 4.2.2. Not used yet: the phase 2 binding streams it (docs/a2a-design.md). */
 export interface TaskArtifactUpdateEvent {
   taskId: string;
   contextId: string;

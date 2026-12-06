@@ -79,6 +79,15 @@ describe('caller identity', () => {
     expect(await errorOf(call('task_get', { taskId: 'T-1' }))).toMatch(/Can't tell which pane/);
   });
 
+  test('an orchestrator pane that is also a registered session counts once, as the orchestrator', async () => {
+    projects.addSession('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
+    const [r] = await call('task_send', { to: 'api', message: 'x' });
+    expect(r.taskId).toBe('T-1');
+    expect(store.get('team', 'T-1').metadata[ITERM_META].from).toBe('orchestrator');
+    expect(tools.caller()).toMatchObject({ label: 'orchestrator', project: { id: 'team' } });
+    expect(tools.caller('team').label).toBe('orchestrator');
+  });
+
   test('projectId is inferred, and needed when the caller is in several projects', async () => {
     projects.create({ name: 'Other', orchestratorSessionId: ORCH });
     expect(await errorOf(call('task_send', { to: 'api', message: 'x' }))).toMatch(/several projects \(team, other\); pass projectId/);
@@ -519,6 +528,36 @@ describe('task_wait', () => {
     const full = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 3 });
     expect(full.timedOut).toBeUndefined();
     expect(full.changed.map(t => [t.id, t.state])).toEqual([['T-2', 'input-required']]);
+  });
+
+  test('returnWhen all still notices tasks finishing during the wait', async () => {
+    let polls = 0;
+    tools = new TaskTools({
+      store, projects, events: log, self: () => pane, send: async () => [], now: () => clock,
+      sleep: async (ms) => {
+        clock += ms;
+        if (++polls === 5) {
+          const p = pane;
+          as(API); await call('task_update', { taskId: 'T-1', state: 'completed', message: 'a' });
+          as(WEB); await call('task_update', { taskId: 'T-2', state: 'completed', message: 'b' });
+          as(p);
+        }
+      },
+    });
+    const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 30 });
+    expect(r.timedOut).toBeUndefined();
+    expect(r.changed.map(t => [t.id, t.state]).sort()).toEqual([['T-1', 'completed'], ['T-2', 'completed']]);
+    expect(polls).toBe(5);
+  });
+
+  test('returnWhen all does not re-read the tasks on polls without news', async () => {
+    let reads = 0;
+    const realGet = store.get.bind(store);
+    store.get = (...a) => { reads++; return realGet(...a); };
+    const r = await call('task_wait', { returnWhen: 'all', timeoutSeconds: 10 });
+    expect(r.timedOut).toBe(true);
+    // 10 polls: 2 reads up front (watched list + first pass), 2 for the timeout result and pending.
+    expect(reads).toBeLessThanOrEqual(8);
   });
 
   test('returnWhen all with nothing open returns at once', async () => {

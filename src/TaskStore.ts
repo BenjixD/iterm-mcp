@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 import EventLog, { withProjectLock } from './EventLog.js';
 import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
-import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
+import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
 
 /**
  * Tasks between members of a project (the "data plane" in
@@ -34,9 +34,8 @@ import type { Artifact, ItermTaskMeta, Message, Part, Role, Task, TaskState } fr
  * "Tools"). It does reject changes to a task in a terminal state, except the
  * monitor's stalled flags.
  *
- * CONTRACT: the exported types and the method signatures below are shared by
- * the task-store, task-tools, task-monitor and task-docs workers. Change them
- * only through the orchestrator.
+ * The exported types and the methods below are what TaskTools, WorkerMonitor
+ * and the tests use.
  */
 
 /** Content for a new message: plain text, or A2A parts. */
@@ -81,6 +80,8 @@ export interface TaskFilter {
   contextId?: string;
   /** Only tasks whose status.timestamp is at or after this (A2A ListTasks statusTimestampAfter). */
   statusTimestampAfter?: string;
+  /** The caller doesn't need the order: skip the stat of each file and return the tasks in directory order. */
+  unordered?: boolean;
 }
 
 /** Data of the `task.updated` event written to the project's EventLog on every create and update. */
@@ -197,7 +198,7 @@ export default class TaskStore {
       taskId: task.id,
       role,
       parts: toParts(content, 'message'),
-      metadata: { [ITERM_META]: { from } },
+      metadata: { [ITERM_META]: { from } satisfies ItermMessageMeta },
       extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
@@ -259,7 +260,7 @@ export default class TaskStore {
     return this.read(projectId, taskId);
   }
 
-  /** Most recently updated first (A2A ListTasks order). */
+  /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. Only tasks that pass the filter are stat'ed. */
   list(projectId: string, filter: TaskFilter = {}): Task[] {
     const dir = this.tasksDir(projectId);
     let names: string[];
@@ -274,11 +275,9 @@ export default class TaskStore {
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       let task: Task;
-      let updated: number;
+      const file = join(dir, name);
       try {
-        const file = join(dir, name);
         task = JSON.parse(readFileSync(file, 'utf8'));
-        updated = statSync(file).mtimeMs;
       } catch {
         continue; // replaced or removed while we listed
       }
@@ -289,8 +288,17 @@ export default class TaskStore {
       if (filter.ids && !filter.ids.includes(task.id)) continue;
       if (filter.contextId !== undefined && task.contextId !== filter.contextId) continue;
       if (after !== undefined && !(Date.parse(task.status.timestamp ?? '') >= after)) continue;
+      let updated = 0;
+      if (!filter.unordered) {
+        try {
+          updated = statSync(file).mtimeMs;
+        } catch {
+          continue; // removed while we listed
+        }
+      }
       found.push({ task, updated, n: Number(/^T-(\d+)$/.exec(task.id)?.[1] ?? 0) });
     }
+    if (filter.unordered) return found.map(f => f.task);
     found.sort((a, b) => b.updated - a.updated || b.n - a.n || (a.task.id < b.task.id ? 1 : -1));
     return found.map(f => f.task);
   }
