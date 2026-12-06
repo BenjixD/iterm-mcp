@@ -7,7 +7,6 @@ import {
 import type ProjectStore from './ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from './ProjectStore.js';
 import { slugify } from './ProjectStore.js';
-import { fetchAgentCard } from './a2a/client.js';
 
 /**
  * The team in A2A form (docs/a2a-design.md, "The team in A2A form"): an Agent
@@ -268,6 +267,7 @@ export async function refreshCard(projects: ProjectStore, projectId: string, lab
   const stored = readRemoteCard(dir, label);
   if (stored && !options.force && !cardIsStale(member, now)) return stored;
   try {
+    const { fetchAgentCard } = await import('./a2a/client.js');
     const card = await fetchAgentCard(member.remote.cardUrl, { fetch: options.fetch });
     projects.setRemoteCard(projectId, label, card, new Date(now).toISOString());
     return card;
