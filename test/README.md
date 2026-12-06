@@ -30,6 +30,9 @@ yarn test:watch
 # Run tests with coverage report
 yarn test:coverage
 
+# Type-check src/ and test/ without emitting (ts-jest only reports type errors in files it loads)
+yarn typecheck
+
 # Run e2e tests
 yarn e2e
 ```

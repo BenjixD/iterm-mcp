@@ -23,6 +23,7 @@
   "scripts": {
     "build": "tsc && node -e \"['build/index.js','build/a2a/daemon.js'].forEach(f=>require('fs').chmodSync(f, '755'))\"",
     "prepublishOnly": "yarn run build",
+    "typecheck": "tsc -p test/tsconfig.json",
     "watch": "tsc --watch",
     "inspector": "npx @modelcontextprotocol/inspector build/index.js",
     "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js --config=jest.config.cjs",
