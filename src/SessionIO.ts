@@ -186,15 +186,16 @@ const APPROVAL_PATTERNS = [
   /yes, and don'?t ask again/i,
   /no, and tell claude what to do differently/i,
   /^\s*[❯>]\s*1\.\s*yes\b/im,
-  // Claude Code's folder trust question: "Is this a directory you created or one you trust?"
-  // (when --add-dir names a new folder) and, in newer versions, "Quick safety check: Is this a
-  // project you created or one you trust?" with "Yes, I trust this folder".
-  /is this a (directory|project|folder) you created or one you trust/i,
-  /quick safety check/i,
-  /yes, i trust this folder/i,
+  // Claude Code, when --add-dir names a folder it hasn't seen.
+  /is this a directory you created or one you trust/i,
   // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
   /permission required/i,
   /allow once\s+always allow\s+reject/i,
+  // Claude Code 2.1.337's trust question for a new folder: "Quick safety check: Is this a
+  // project you created or one you trust?" with "Yes, I trust this folder".
+  /is this a project you created or one you trust/i,
+  /quick safety check/i,
+  /yes, i trust this folder/i,
 ];
 
 /**
