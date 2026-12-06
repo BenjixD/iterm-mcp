@@ -39,15 +39,24 @@ const optionalString = (value: unknown): string | undefined =>
 async function describeProject(project: Project, outputLines = 0) {
   const live = await new SessionManager().listSessions();
   const byId = new Map(live.map(s => [s.sessionId, s]));
-  const sessions = await Promise.all(project.sessions.map(async s => {
+  const liveIds = project.sessions.map(s => s.sessionId).filter(id => byId.has(id));
+  // One AppleScript for every pane, not one per pane.
+  let outputs = new Map<string, { text: string } | { error: string }>();
+  let outputError: string | undefined;
+  if (outputLines > 0 && liveIds.length > 0) {
+    try {
+      outputs = await TtyOutputReader.callMany(liveIds, outputLines);
+    } catch (error) {
+      outputError = (error as Error).message;
+    }
+  }
+  const sessions = project.sessions.map(s => {
     const info = byId.get(s.sessionId);
     let recentOutput: string | undefined;
     if (info && outputLines > 0) {
-      try {
-        recentOutput = await TtyOutputReader.call(outputLines, s.sessionId);
-      } catch (error) {
-        recentOutput = `(could not read output: ${(error as Error).message})`;
-      }
+      const read = outputs.get(s.sessionId);
+      if (read && 'text' in read) recentOutput = read.text;
+      else recentOutput = `(could not read output: ${read && 'error' in read ? read.error : outputError ?? 'unknown error'})`;
     }
     return {
       ...s,
@@ -58,7 +67,7 @@ async function describeProject(project: Project, outputLines = 0) {
       ...(recentOutput !== undefined ? { recentOutput } : {}),
       ...(recentOutput !== undefined && looksScrolled(recentOutput) ? { looksScrolled: true } : {}),
     };
-  }));
+  });
   return { ...project, sessions };
 }
 
