@@ -300,7 +300,10 @@ describe('task_update', () => {
       ['stats', [{ data: { passed: 14 } }]],
     ]);
     expect(artifacts[1].description).toBe('CI');
-    expect((await call('task_get', { taskId: 'T-1' })).artifacts[0]).toMatchObject({ name: 'branch', parts: [{ text: 'feat/retry' }] });
+    const view = (await call('task_get', { taskId: 'T-1' })).artifacts;
+    expect(view[0]).toEqual({ name: 'branch', text: 'feat/retry' });
+    expect(view[1]).toEqual({ name: 'report', description: 'CI', parts: [{ url: 'https://ci.example/1' }] });
+    expect(view[2]).toEqual({ name: 'stats', parts: [{ data: { passed: 14 } }] });
   });
 
   test('artifacts need a name and exactly one of text, url, data', () => {
@@ -743,7 +746,7 @@ describe('task_list', () => {
     expect('artifacts' in without.tasks[0]).toBe(false);
     expect(await call('task_list', { to: 'api', includeArtifacts: false })).toEqual(without);
     const withIt = await call('task_list', { to: 'api', includeArtifacts: true });
-    expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', parts: [{ text: 'feat/x' }] }]);
+    expect(withIt.tasks[0].artifacts).toMatchObject([{ name: 'branch', text: 'feat/x' }]);
     const noArtifacts = await call('task_list', { to: 'web', includeArtifacts: true });
     expect(noArtifacts.tasks.every(t => Array.isArray(t.artifacts))).toBe(true);
   });

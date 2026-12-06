@@ -170,11 +170,13 @@ export function taskView(task: Task, historyLength?: number) {
         ...(nonText.length ? { parts: nonText.map(partView) } : {}),
       };
     }),
+    // The shape task_update takes: no id, and one text part is just `text`.
     artifacts: (task.artifacts ?? []).map(a => ({
-      artifactId: a.artifactId,
       name: a.name,
       ...(a.description ? { description: a.description } : {}),
-      parts: a.parts.map(partView),
+      ...(a.parts.length === 1 && typeof a.parts[0].text === 'string' && Object.keys(partView(a.parts[0])).length === 1
+        ? { text: a.parts[0].text }
+        : { parts: a.parts.map(partView) }),
     })),
   };
 }
