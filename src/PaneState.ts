@@ -321,13 +321,29 @@ export const EXITED_REASON = 'The agent has quit: this pane now shows a shell, s
  * blank runs collapsed.
  */
 export function compactOutput(output: string): string {
-  const kept = output.split('\n')
-    .map(line => line.replace(/\s+$/, ''))
+  return collapseBlanks(chromeFree(output.split('\n').map(line => line.replace(/\s+$/, ''))));
+}
+
+/**
+ * What read_terminal_output returns: trailing spaces cut and blank runs
+ * collapsed on every pane; an agent UI's chrome is dropped too, but a plain
+ * shell pane's lines are never judged (a rule line there may be real output).
+ */
+export function tidyOutput(output: string): string {
+  const lines = output.split('\n').map(line => line.replace(/\s+$/, ''));
+  return collapseBlanks(detectUi(output) ? chromeFree(lines) : lines);
+}
+
+function chromeFree(lines: string[]): string[] {
+  return lines
     .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
     .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
     .filter(line => !/^\s*[❯>]\s*$/.test(line))
     .filter(line => !/^\s*⏵⏵ /.test(line))
     .filter(line => !/^\s*\? for shortcuts\s*$/.test(line));
+}
+
+function collapseBlanks(kept: string[]): string {
   const collapsed: string[] = [];
   for (const line of kept) {
     if (line.trim() === '' && (collapsed.length === 0 || collapsed[collapsed.length - 1].trim() === '')) continue;
