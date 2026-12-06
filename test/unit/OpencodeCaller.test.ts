@@ -228,7 +228,7 @@ describe('opencodeSessionTitle', () => {
   });
 
   test('a failed lookup is not kept', async () => {
-    const fetch = jest.fn().mockRejectedValueOnce(new Error('cli failed')).mockResolvedValue('t');
+    const fetch = jest.fn<(id: string) => Promise<string | undefined>>().mockRejectedValueOnce(new Error('cli failed')).mockResolvedValue('t');
     await expect(opencodeSessionTitle('ses_1', fetch)).rejects.toThrow('cli failed');
     expect(await opencodeSessionTitle('ses_1', fetch)).toBe('t');
   });
