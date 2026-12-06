@@ -201,6 +201,12 @@ export default class AgentLauncher {
   private opencode: OpencodeOps;
   /** Pending brief deliveries, so callers (and tests) can wait for them. */
   readonly pendingDeliveries = new Set<Promise<boolean>>();
+  private readonly deliveries = new Map<string, Promise<boolean>>();
+
+  /** The pending brief delivery of a Claude agent started by this launcher: true once typed. */
+  briefDelivery(sessionId: string): Promise<boolean> | undefined {
+    return this.deliveries.get(sessionId);
+  }
 
   constructor(
     store: ProjectStore = new ProjectStore(),
@@ -573,6 +579,7 @@ export default class AgentLauncher {
     if (deferBrief) {
       const p = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
       this.pendingDeliveries.add(p);
+      this.deliveries.set(options.sessionId, p);
       void p.finally(() => this.pendingDeliveries.delete(p));
     }
 

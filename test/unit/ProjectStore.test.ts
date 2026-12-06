@@ -173,6 +173,8 @@ describe('AgentLauncher', () => {
     const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
     expect(result.briefPath).toBe(shared);
     expect(result.briefDelivery).toBe('when-ready');
+    expect(launcher.briefDelivery('A')).toBeInstanceOf(Promise);
+    expect(launcher.briefDelivery('nobody')).toBeUndefined();
     expect(result.commandLine).not.toContain('$(cat');
     await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
       .rejects.toThrow('promptFile does not exist');

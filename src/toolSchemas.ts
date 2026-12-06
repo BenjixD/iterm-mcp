@@ -34,12 +34,13 @@ const skillsProperty = {
 };
 
 const launchAgentProperties = {
-  sessionId: { type: "string", description: "Pane to start it in (from create_session); must be at a shell prompt." },
+  sessionId: { type: "string", description: "Existing pane at a shell prompt. Omit to open a new worker pane." },
   workingDirectory: { type: "string", description: "Usually the repo root. Absolute or ~/ path." },
   prompt: { type: "string", description: "Starting brief. Omit for an empty session. {{label}}, {{role}}, {{teamFile}}, {{sessionId}}, {{projectId}}, {{projectName}} and {{workingDirectory}} are filled in per agent." },
   promptFile: { type: "string", description: "Instead of prompt: an existing file as the brief (e.g. one brief for several agents). Placeholders in it are filled in per agent." },
   label: { type: "string", description: "Short task name, e.g. 'api-auth'; also names the brief file." },
   role: { type: "string", description: "One line on what it owns; listed in the team file." },
+  task: { type: "string", description: "Sent as a task once it is up (needs projectId). Say what done looks like; it can just point at the brief." },
   skills: skillsProperty,
   projectId: { type: "string", description: "Project to register it in." },
   extraArgs: { type: "string", description: "Extra CLI flags, e.g. '--permission-mode plan'." },
@@ -349,10 +350,15 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "launch_agents",
-    description: "Starts agents in existing sessions, one per entry (use one entry for a single agent), all concurrently: cds into workingDirectory and runs the CLI you run in (claude or opencode) with the prompt as its brief (saved to a file first, so long prompts are safe). Names each pane and registers it in projectId if given. Each succeeds or fails alone; a sessionId used twice, or a label used twice in one project, is rejected. opencode: returns once it has taken its brief (up to about 45 s); Claude: returns at once and types the brief when the input box is ready. Watch with read_terminal_output; type with write_to_terminal.",
+    description: "Starts agents, one per entry (one entry for a single agent), all concurrently: cds into workingDirectory and runs the CLI you run in (claude or opencode) with the prompt as its brief (saved to a file first, so long prompts are safe). Names each pane and registers it in projectId if given. An entry without sessionId gets a new worker pane (as create_session with workers), so no separate create_session call is needed. Each succeeds or fails alone; a sessionId or a label (in one project) used twice is rejected. With a `task` on any entry it also checks the agents came up (like wait_for_sessions, up to 60 s) and task_sends each healthy one its task, returning taskId; an agent on a permission or trust prompt is not sent it and comes back with health.needsApproval. Without `task`: opencode returns once it has taken its brief (up to about 45 s), Claude at once.",
     inputSchema: {
       type: "object",
-      properties: { agents: { type: "array", minItems: 1, items: { type: "object", properties: launchAgentProperties, required: ["sessionId", "workingDirectory"] } } },
+      properties: {
+        agents: { type: "array", minItems: 1, items: { type: "object", properties: launchAgentProperties, required: ["workingDirectory"] } },
+        layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "For entries without sessionId, as create_session." },
+        addTo: { type: "string", description: "For entries without sessionId: add to this worker pane's group, as create_session." },
+        orchestratorSessionId: { type: "string", description: "Your own pane ($ITERM_SESSION_ID), whose size decides the layout for new panes." }
+      },
       required: ["agents"]
     }
   },
