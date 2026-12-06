@@ -13,11 +13,13 @@ If you need something from another member, send the orchestrator a task (below) 
 ## Tasks
 
 - Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.
+- You report only through `task_update`; nobody reads your pane for results.
 - Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.
-- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can't do it: `state: "failed"` with the reason.
+- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can't do it: `state: "failed"` or `"rejected"` with the reason.
 - Need something from the orchestrator (you are blocked, or the user asks for a change that could affect the whole project: ask first) or, at a shared interface, from a peer: `task_send` to them. Don't wait idle for the answer unless it blocks you.
+- Remote A2A agents can appear in the roster (Session: `remote`). Reach them the same way, with `task_send`.
 - A message without `T-n` is chat or the user: answer it in your pane.
-- Still end each turn with the `STATUS:` line (see below).
+- `send_to_sessions` is only for shell panes and free-form chat, never for work.
 
 ## How everyone works
 
@@ -26,5 +28,4 @@ If you need something from another member, send the orchestrator a task (below) 
 - For code changes: read what you'll change first, work on a branch named `<project id>/<your label>`, commit in small steps, run the tests for what you change, and don't push or open a PR unless the user asks. If your task is read-only (a plan, a review, research), don't branch or commit.
 - Revising your own output when new evidence comes in is expected, not churn. Say briefly what changed.
 - Never print secrets into your session: don't `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check that a value is set without printing it.
-- Keep replies short: the orchestrator reads your pane. Don't repeat your brief or paste long logs; point to files instead.
-- When you finish, get blocked, or need a decision, end your message with one line: `STATUS: done | blocked | needs-input — <one sentence>`.
+- Keep replies and task messages short. Don't repeat your brief or paste long logs; point to files instead.
