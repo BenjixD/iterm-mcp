@@ -22,6 +22,7 @@ import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool, listedTaskTools } from "./TaskTools.js";
 import { a2aHttpEnabled } from "./a2a/contracts.js";
+import { dropMemberToken, ensureMemberToken } from "./a2a/members.js";
 import { addRemoteAgent } from "./a2a/remote.js";
 import { isTokenTool, runTokenTool } from "./a2a/tokens.js";
 
@@ -903,6 +904,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const manager = new SessionManager();
       await manager.closeSession(sessionId);
       new ProjectStore().forgetAgentPanes([sessionId]);
+      dropTokensOfPanes(new ProjectStore(), [sessionId]);
       return {
         content: [{
           type: "text",
@@ -1023,13 +1025,15 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const ids = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v) ?? "") : [];
       const results = await new SessionManager().closeSessions(ids);
       new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
+      dropTokensOfPanes(new ProjectStore(), results.filter(r => r.ok).map(r => r.sessionId));
       const ok = results.filter(r => r.ok).length;
       return text(`Closed ${ok} of ${results.length} session(s).\n${JSON.stringify(results)}`);
     }
     case "create_project": {
       const args = request.params.arguments ?? {};
       const orchestrator = await orchestratorFor(optionalString(args.orchestratorSessionId));
-      const project = new ProjectStore().create({
+      const projects = new ProjectStore();
+      const project = projects.create({
         name: String(args.name ?? ""),
         description: optionalString(args.description),
         designDoc: optionalString(args.designDoc),
@@ -1037,6 +1041,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         orchestratorSessionId: orchestrator.pane,
         orchestratorAgentSessionId: orchestrator.agentSessionId,
       });
+      ensureMemberToken(project.id, "orchestrator", projects.home);
       return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project)}`);
     }
     case "set_project_context": {
@@ -1073,6 +1078,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       if (kind !== undefined && kind !== "agent" && kind !== "shell") {
         throw new Error('kind must be "agent" or "shell"');
       }
+      const before = project.sessions.find(s => s.sessionId === sessionId);
       const entry = store.addSession(project.id, {
         sessionId,
         label: String(args.label ?? ""),
@@ -1081,6 +1087,8 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         role: optionalString(args.role),
         notes: optionalString(args.notes),
       });
+      if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
+      if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
       try {
         await new SessionManager().setSessionName(sessionId, `${project.name} · ${entry.label}`);
       } catch {
@@ -1092,7 +1100,11 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const args = request.params.arguments ?? {};
       const sessionId = normalizeSessionId(args.sessionId);
       if (!sessionId) throw new Error("sessionId is required");
-      const removed = new ProjectStore().removeSession(String(args.projectId ?? ""), sessionId);
+      const store = new ProjectStore();
+      const projectId = String(args.projectId ?? "");
+      const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
+      const removed = store.removeSession(projectId, sessionId);
+      if (removed && leaving?.kind === "agent") dropMemberToken(projectId, leaving.label, store.home);
       return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
     }
     case "delete_project": {
@@ -1115,6 +1127,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         }
       }
       store.delete(project.id);
+      for (const label of ["orchestrator", ...project.sessions.filter(s => s.kind === "agent").map(s => s.label)]) dropMemberToken(project.id, label, store.home);
       return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}`);
     }
     case "relaunch_agent": {
@@ -1172,6 +1185,14 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
     }
     default:
       throw new Error("Unknown tool");
+  }
+}
+
+/** Drops the tokens of the agent members whose panes were closed. */
+function dropTokensOfPanes(store: ProjectStore, paneIds: string[]): void {
+  const gone = new Set(paneIds);
+  for (const project of store.list()) {
+    for (const s of project.sessions) if (s.kind === "agent" && gone.has(s.sessionId)) dropMemberToken(project.id, s.label, store.home);
   }
 }
 
