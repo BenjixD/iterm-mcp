@@ -198,7 +198,7 @@ describe('SendMessage', () => {
     expect(stored.metadata[ITERM_META]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
     expect(world.sent).toHaveLength(1);
     expect(world.sent[0].sessionId).toBe(API);
-    expect(world.sent[0].text).toMatch(/^\[from guest\] T-1: Add retry to the client \(task_get "T-1" for the full task\)$/);
+    expect(world.sent[0].text).toMatch(/^\[from guest\] T-1: Add retry to the client \(task_get T-1\)$/);
   });
 
   test('uses the project context id unless the message has one; ignores a claimed taskId on a new message', async () => {

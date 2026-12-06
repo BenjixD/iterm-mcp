@@ -1,17 +1,19 @@
-// @ts-nocheck
 import { describe, expect, test, afterEach } from '@jest/globals';
-import { A2AClient, A2AClientError, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, sseData, validateCard } from '../../../src/a2a/client.js';
+import { A2AClient, A2AClientError, MAX_RESPONSE_BYTES, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, readJson, sseData, validateCard } from '../../../src/a2a/client.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';
+import type { AgentCard, Message, StreamResponse } from '../../../src/A2ATypes.js';
 
-let agent;
+let agent: Awaited<ReturnType<typeof startFakeRemote>> | undefined;
 afterEach(async () => { await agent?.close(); agent = undefined; });
 
-const stream = (...chunks) => new ReadableStream({
+const stream = (...chunks: string[]) => new ReadableStream({
   start(c) { for (const chunk of chunks) c.enqueue(new TextEncoder().encode(chunk)); c.close(); },
 });
-const collect = async (it) => { const out = []; for await (const x of it) out.push(x); return out; };
-const errorOf = async (promise) => { try { await promise; } catch (e) { return e; } throw new Error('expected an error'); };
-const message = { messageId: 'm1', role: 'ROLE_USER', parts: [{ text: 'hi' }] };
+const collect = async <T>(it: AsyncIterable<T>) => { const out: T[] = []; for await (const x of it) out.push(x); return out; };
+const errorOf = async (promise: Promise<unknown>) => { try { await promise; } catch (e) { return e as A2AClientError; } throw new Error('expected an error'); };
+const message: Message = { messageId: 'm1', role: 'ROLE_USER', parts: [{ text: 'hi' }] };
+/** Cards the tests build are partial, on purpose. */
+const asCard = (card: unknown) => card as AgentCard;
 
 describe('Agent Card', () => {
   test('fetches and validates a card', async () => {
@@ -57,7 +59,7 @@ describe('Agent Card', () => {
 });
 
 describe('auth', () => {
-  const card = (schemes, requirements) => ({ name: 'x', supportedInterfaces: [], capabilities: {}, securitySchemes: schemes, securityRequirements: requirements });
+  const card = (schemes: unknown, requirements?: unknown) => asCard({ name: 'x', supportedInterfaces: [], capabilities: {}, securitySchemes: schemes, securityRequirements: requirements });
 
   test('bearer, API key in a header, in the query, and nothing without a credential', () => {
     const bearer = { b: { httpAuthSecurityScheme: { scheme: 'Bearer' } } };
@@ -65,7 +67,7 @@ describe('auth', () => {
     expect(authFor(card({ k: { apiKeySecurityScheme: { location: 'header', name: 'X-Key' } } }), 's3').headers).toEqual({ 'X-Key': 's3' });
     expect(authFor(card({ k: { apiKeySecurityScheme: { location: 'query', name: 'key' } } }), 's3').query).toEqual({ key: 's3' });
     expect(authFor(card(bearer), undefined)).toEqual({ headers: {}, query: {} });
-    expect(authFor({ name: 'x' }, 's3')).toEqual({ headers: {}, query: {} });
+    expect(authFor(asCard({ name: 'x' }), 's3')).toEqual({ headers: {}, query: {} });
   });
 
   test('the first requirement we can satisfy wins; a Basic scheme is skipped', () => {
@@ -97,7 +99,7 @@ describe('JSON-RPC calls', () => {
       agent = await startFakeRemote({ wrapSendResult: wrap });
       const client = new A2AClient({ card: await fetchAgentCard(agent.cardUrl) });
       const sent = await client.sendMessage({ message, configuration: { returnImmediately: true } });
-      expect(sent.task.id).toBe('rt-1');
+      expect('task' in sent && sent.task.id).toBe('rt-1');
       expect(agent.rpc('SendMessage')[0].body.params.configuration.returnImmediately).toBe(true);
       expect((await client.getTask('rt-1')).status.state).toBe('TASK_STATE_WORKING');
       expect((await client.cancelTask('rt-1')).status.state).toBe('TASK_STATE_CANCELED');
@@ -110,7 +112,7 @@ describe('JSON-RPC calls', () => {
     agent.messageOnly = true;
     const client = new A2AClient({ card: await fetchAgentCard(agent.cardUrl) });
     const sent = await client.sendMessage({ message });
-    expect(sent.message.parts[0].text).toBe('Paris.');
+    expect('message' in sent && sent.message.parts[0]).toEqual({ text: 'Paris.' });
   });
 
   test('A2A error codes are mapped back to their names', async () => {
@@ -144,14 +146,14 @@ describe('SubscribeToTask', () => {
     const client = new A2AClient({ card: await fetchAgentCard(agent.cardUrl) });
     expect(client.streaming).toBe(true);
     await client.sendMessage({ message });
-    const events = [];
+    const events: StreamResponse[] = [];
     const reading = (async () => { for await (const e of client.subscribeToTask('rt-1')) events.push(e); })();
     while (events.length < 1) await new Promise(r => setTimeout(r, 5));
     agent.update('rt-1', { artifacts: [{ artifactId: 'a1', name: 'out', parts: [{ text: 'x' }] }] });
     agent.update('rt-1', { state: 'TASK_STATE_COMPLETED', message: 'done' });
     await reading;
     expect(events.map(e => Object.keys(e)[0])).toEqual(['task', 'artifactUpdate', 'statusUpdate']);
-    expect(events[2].statusUpdate.status.state).toBe('TASK_STATE_COMPLETED');
+    expect(events[2].statusUpdate!.status.state).toBe('TASK_STATE_COMPLETED');
     expect(agent.rpc('SubscribeToTask')[0].headers.accept).toBe('text/event-stream');
   });
 
@@ -185,5 +187,64 @@ describe('sseData', () => {
   test('a lone CR at the end of a chunk is not an extra blank line', async () => {
     const out = await collect(sseData(stream('data: a\r', '\n\r\ndata: b\r\n\r\n')));
     expect(out).toEqual(['a', 'b']);
+  });
+});
+
+describe('safety against the remote agent', () => {
+  const card = (url) => ({
+    name: 'x',
+    capabilities: {},
+    supportedInterfaces: [{ url, protocolBinding: 'JSONRPC', protocolVersion: '1.0' }],
+    securitySchemes: { bearer: { httpAuthSecurityScheme: { scheme: 'Bearer' } } },
+    securityRequirements: [{ schemes: { bearer: { list: [] } } }],
+  });
+
+  test('a credential is not sent over plain http to another machine', () => {
+    const e = (() => { try { new A2AClient({ card: card('http://agent.example.com/rpc'), credential: 'secret' }); } catch (err) { return err; } })();
+    expect(e).toBeInstanceOf(A2AClientError);
+    expect(e.name).toBe('AuthenticationError');
+    expect(e.message).toContain('agent.example.com');
+    expect(e.message).not.toContain('secret');
+    expect(() => new A2AClient({ card: card('https://agent.example.com/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://127.0.0.1:9/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://localhost:9/rpc'), credential: 'secret' })).not.toThrow();
+    expect(() => new A2AClient({ card: card('http://agent.example.com/rpc') })).not.toThrow();
+    // the interface URL decides, not the card URL
+    expect(() => new A2AClient({ card: card('http://agent.example.com/rpc'), cardUrl: 'https://agent.example.com/card.json', credential: 'secret' })).toThrow(/plain http/);
+  });
+
+  test('an authenticated call does not follow a redirect', async () => {
+    const seen = [];
+    const fetchFn = async (url, init) => {
+      seen.push({ url, redirect: init.redirect });
+      return new Response('', { status: 307, headers: { location: 'https://elsewhere.example.com/rpc' } });
+    };
+    const client = new A2AClient({ card: card('https://agent.example.com/rpc'), credential: 'secret', fetch: fetchFn });
+    const e = await errorOf(client.getTask('t1'));
+    expect(e.message).toMatch(/redirected us \(HTTP 307\)/);
+    expect(seen).toEqual([{ url: 'https://agent.example.com/rpc', redirect: 'manual' }]);
+    const s = await errorOf(collect(client.subscribeToTask('t1')));
+    expect(s.message).toMatch(/redirected us/);
+  });
+
+  test('a response over the size limit is refused, declared or not', async () => {
+    await expect(readJson(new Response('{"a":1}'))).resolves.toEqual({ a: 1 });
+    await expect(readJson(new Response('{"a":"' + 'x'.repeat(100) + '"}'), 50)).rejects.toThrow(/larger than 50 bytes/);
+    await expect(readJson(new Response('{}', { headers: { 'content-length': '999999999' } }), 50)).rejects.toThrow(/larger than 50 bytes/);
+    const fetchFn = async () => new Response('{"jsonrpc":"2.0","id":1,"result":{}}', { status: 200, headers: { 'content-length': String(MAX_RESPONSE_BYTES + 1) } });
+    const client = new A2AClient({ card: card('https://agent.example.com/rpc'), fetch: fetchFn });
+    expect((await errorOf(client.getTask('t1'))).message).toMatch(/larger than/);
+  });
+
+  test('an event stream line or event that never ends is refused', async () => {
+    const chunk = 'x'.repeat(1024 * 1024);
+    const endless = (prefix) => new ReadableStream({
+      start(c) { for (let i = 0; i < 12; i++) c.enqueue(new TextEncoder().encode(prefix + chunk)); c.close(); },
+    });
+    expect((await errorOf(collect(sseData(endless(''))))).message).toMatch(/line in the event stream is too long/);
+    const manyLines = new ReadableStream({
+      start(c) { for (let i = 0; i < 12; i++) c.enqueue(new TextEncoder().encode(`data: ${chunk}\n`)); c.close(); },
+    });
+    expect((await errorOf(collect(sseData(manyLines)))).message).toMatch(/event in the stream is too large/);
   });
 });

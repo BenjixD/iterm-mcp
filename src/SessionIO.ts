@@ -1,4 +1,4 @@
-import { PaneRead, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { PaneRead, PaneReadBatcher, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
 import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
 import AgentPanes, { exitedError } from './AgentPanes.js';
 
@@ -188,9 +188,17 @@ const APPROVAL_PATTERNS = [
   /^\s*[❯>]\s*1\.\s*yes\b/im,
   // Claude Code, when --add-dir names a folder it hasn't seen.
   /is this a directory you created or one you trust/i,
+  // The same dialog, whose sentence wraps over two lines in a narrow pane.
+  /adding a new directory/i,
+  /this session hasn'?t worked here before/i,
   // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
   /permission required/i,
   /allow once\s+always allow\s+reject/i,
+  // Claude Code 2.1.337's trust question for a new folder: "Quick safety check: Is this a
+  // project you created or one you trust?" with "Yes, I trust this folder".
+  /is this a project you created or one you trust/i,
+  /quick safety check/i,
+  /yes, i trust this folder/i,
 ];
 
 /**
@@ -280,6 +288,9 @@ export function tailLines(text: string, n: number): string {
   return out.slice(-n).join('\n');
 }
 
+let sharedPanes: AgentPanes | undefined;
+let sharedReads: PaneReadBatcher | undefined;
+
 /**
  * Talks to several iTerm sessions at once: send to many panes without
  * waiting, and wait on many panes concurrently.
@@ -287,12 +298,15 @@ export function tailLines(text: string, n: number): string {
 export default class SessionIO {
   private run: RunAppleScript;
   private now: () => number;
-  private panes: AgentPanes;
+  private reads: PaneReadBatcher;
+  private panes: Pick<AgentPanes, 'exited'> & Partial<Pick<AgentPanes, 'exitedMany'>>;
 
-  constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: AgentPanes) {
+  constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: SessionIO['panes']) {
     this.run = runner || defaultRunner;
     this.now = now;
-    this.panes = panes ?? new AgentPanes(this.run);
+    this.reads = runner ? new PaneReadBatcher(this.run) : (sharedReads ??= new PaneReadBatcher(this.run));
+    // Every tool call makes a SessionIO; the default one shares its pane ttys, which never change.
+    this.panes = panes ?? (runner ? new AgentPanes(this.run) : (sharedPanes ??= new AgentPanes()));
   }
 
   /**
@@ -365,12 +379,12 @@ export default class SessionIO {
 
   /** A pane's text, scrollback included, or only its last `tailLines` lines. */
   async readContents(sessionId: string, tailLines?: number): Promise<string> {
-    const id = validateSessionId(sessionId);
-    return retryTransient(() => this.run(readContentsScript(id, tailLines)));
+    return this.reads.read(sessionId, tailLines);
   }
 
   /** Which of these registered agent panes show a shell because their agent quit. */
   private async exitedAgents(ids: string[]): Promise<Set<string>> {
+    if (this.panes.exitedMany) return this.panes.exitedMany(ids);
     const exited = await Promise.all(ids.map(async id => (await this.panes.exited(id)) ? id : undefined));
     return new Set(exited.filter((id): id is string => id !== undefined));
   }

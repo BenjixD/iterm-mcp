@@ -10,6 +10,8 @@ import { TokenStore } from '../../src/a2a/tokens.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../src/AgentLauncher.js';
 
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
+// The AppleScript that reads a pane's contents (the launcher polls it after starting Claude).
+const READ_SCRIPT = /return (my tailText\()?contents/;
 
 // The launcher otherwise follows whichever agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
@@ -173,6 +175,8 @@ describe('AgentLauncher', () => {
     const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, promptFile: shared });
     expect(result.briefPath).toBe(shared);
     expect(result.briefDelivery).toBe('when-ready');
+    expect(launcher.briefDelivery('A')).toBeInstanceOf(Promise);
+    expect(launcher.briefDelivery('nobody')).toBeUndefined();
     expect(result.commandLine).not.toContain('$(cat');
     await expect(launcher.launch({ sessionId: 'B', workingDirectory: home, promptFile: join(home, 'nope.md') }))
       .rejects.toThrow('promptFile does not exist');
@@ -269,7 +273,7 @@ describe('AgentLauncher', () => {
     const unavailable = readFileSync(new URL('../fixtures/opencode-model-unavailable.txt', import.meta.url), 'utf8');
     const done = readFileSync(new URL('../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
     store.create({ name: 'Team' });
-    const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20 };
+    const fast = { ...FAST, timeoutMs: 2_000, unsentMs: 20, quitWaitMs: 20 };
     let screen = unavailable;
     const scripts = [];
     const runner = jest.fn(async (script) => { scripts.push(script); return /return (my tailText\()?contents/.test(script) ? screen : ''; });
@@ -345,7 +349,9 @@ describe('AgentLauncher.launchMany', () => {
   test('launches agents concurrently and registers each', async () => {
     let inFlight = 0;
     let maxInFlight = 0;
-    const runner = jest.fn(async () => {
+    const runner = jest.fn(async (script: string) => {
+      if (READ_SCRIPT.test(script)) return '  ? for shortcuts'; // Claude's input box: the brief goes in
+      if (!script.includes('set name to')) return ''; // only count the launches themselves
       inFlight++;
       maxInFlight = Math.max(maxInFlight, inFlight);
       await new Promise(r => setTimeout(r, 30));
@@ -407,7 +413,7 @@ describe('brief placeholders', () => {
   });
 
   test('a shared promptFile with {{label}} gives each agent its own filled-in brief', async () => {
-    const runner = jest.fn().mockResolvedValue('');
+    const runner = jest.fn(async (script: string) => READ_SCRIPT.test(script) ? '  ? for shortcuts' : '');
     const project = store.create({ name: 'Guess Game' });
     const shared = join(home, 'rules.md');
     writeFileSync(shared, 'You are player {{label}}. Write your number to secret-{{label}}.txt\n');
@@ -733,6 +739,43 @@ describe('AgentLauncher brief delivery', () => {
     expect(reads).toBeGreaterThanOrEqual(3);
     expect(typed.length).toBeGreaterThan(launchTyped);
     expect(typed.slice(launchTyped).join('\n')).toContain('Your starting brief is in');
+  });
+});
+
+describe('AgentLauncher brief delivery, as launch reports it', () => {
+  const fx = (name: string) => readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), 'utf8');
+  const launchWith = async (screen: string) => {
+    const home = mkdtempSync(join(tmpdir(), 'iterm-mcp-test-'));
+    const runner = async (script: string) => READ_SCRIPT.test(script) ? screen : '';
+    const launcher = new AgentLauncher(new ProjectStore(home), runner, { timeoutMs: 600, claudeStartMs: 150, pollMs: 5, stableMs: 0 });
+    const [r] = await launcher.launchMany([{ sessionId: 'D-1', workingDirectory: home, prompt: 'do it' }]);
+    await Promise.all(launcher.pendingDeliveries);
+    return r;
+  };
+
+  test('a Claude Code 2.1.337 pane at its input box takes the brief: ok', async () => {
+    const r = await launchWith(fx('claude-2.1.337-ready-accept-edits'));
+    expect(r).toMatchObject({ ok: true, result: { briefSubmitted: true } });
+  });
+
+  test('the new trust question is recognised: ok, with a warning that the user has to answer it', async () => {
+    const r: any = await launchWith(fx('claude-2.1.337-trust-prompt'));
+    expect(r.ok).toBe(true);
+    expect(r.result.briefSubmitted).toBe(false);
+    expect(r.result.warning).toMatch(/waiting on a prompt/);
+    expect(r.result.warning).toMatch(/Quick safety check/);
+  });
+
+  test('a permission prompt over the pane is a prompt too', async () => {
+    const r: any = await launchWith(fx('claude-2.1.337-permission-read'));
+    expect(r.ok).toBe(true);
+    expect(r.result.warning).toMatch(/waiting on a prompt/);
+  });
+
+  test('a pane showing neither the input box nor a known prompt is reported unsent, not ok', async () => {
+    const r: any = await launchWith('Some dialog nobody has heard of\n  Press any key');
+    expect(r).toMatchObject({ ok: false, launched: true, state: 'unsent' });
+    expect(r.error).toMatch(/neither its input box nor a prompt/);
   });
 });
 

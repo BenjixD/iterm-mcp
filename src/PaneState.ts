@@ -23,7 +23,7 @@ export type AgentUi = 'claude' | 'opencode';
 export type PaneState = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
-export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on/i;
+export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on|· \/effort|← for agents/i;
 const OPENCODE_UI_PATTERN = /ctrl\+p commands|esc interrupt|╹▀▀▀/;
 
 const CLAUDE_BUSY = /esc to interrupt/i;
@@ -321,13 +321,53 @@ export const EXITED_REASON = 'The agent has quit: this pane now shows a shell, s
  * blank runs collapsed.
  */
 export function compactOutput(output: string): string {
-  const kept = output.split('\n')
-    .map(line => line.replace(/\s+$/, ''))
+  return collapseBlanks(dedent(chromeFree(output.split('\n').map(line => line.replace(/\s+$/, '')))));
+}
+
+/**
+ * What read_terminal_output returns: trailing spaces cut and blank runs
+ * collapsed on every pane; an agent UI's chrome is dropped too, but a plain
+ * shell pane's lines are never judged (a rule line there may be real output).
+ * For opencode that includes the input box and footer, except text typed in
+ * the box and a model it calls unavailable, which are kept as "[input box]"
+ * lines. `keepChrome` leaves the opencode screen whole (e.g. while a
+ * permission prompt is up, which sits where the input box is).
+ */
+export function tidyOutput(output: string, { keepChrome = false }: { keepChrome?: boolean } = {}): string {
+  const ui = detectUi(output);
+  if (ui === 'opencode' && !keepChrome) {
+    const box = opencodeInputBox(output);
+    const kept = [...(box?.text ?? []), ...(box?.modelLine && /unavailable/i.test(box.modelLine) ? [box.modelLine] : [])];
+    return collapseBlanks(dedent([...contentLines(output, 'opencode'), ...kept.map(t => `[input box] ${t}`)]));
+  }
+  const lines = output.split('\n').map(line => line.replace(/\s+$/, ''));
+  return collapseBlanks(ui ? dedent(chromeFree(lines)) : lines);
+}
+
+/**
+ * opencode draws its messages behind a "┃" gutter and indents the rest: without
+ * the gutter, and with the indentation every line shares taken off, the text is
+ * the same and shorter. Only done when every line is indented, so unrelated
+ * text keeps its layout.
+ */
+function dedent(lines: string[]): string[] {
+  const plain = lines.map(line => line.replace(/^(\s*)┃ ?/, '$1'));
+  const body = plain.filter(line => line.trim() !== '');
+  const indent = body.length ? Math.min(...body.map(line => line.match(/^ */)![0].length)) : 0;
+  return indent >= 2 ? plain.map(line => line.slice(Math.min(indent, line.length))) : plain;
+}
+
+function chromeFree(lines: string[]): string[] {
+  return lines
+    .filter(line => !/^\s*Press ctrl\+b to move running work to the background\s*$/.test(line))
     .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
     .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
     .filter(line => !/^\s*[❯>]\s*$/.test(line))
     .filter(line => !/^\s*⏵⏵ /.test(line))
     .filter(line => !/^\s*\? for shortcuts\s*$/.test(line));
+}
+
+function collapseBlanks(kept: string[]): string {
   const collapsed: string[] = [];
   for (const line of kept) {
     if (line.trim() === '' && (collapsed.length === 0 || collapsed[collapsed.length - 1].trim() === '')) continue;

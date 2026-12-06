@@ -8,6 +8,9 @@ import { TokenStore, hashToken, issueRemoteToken } from '../../../src/a2a/tokens
 import AgentLauncher from '../../../src/AgentLauncher.js';
 import ProjectStore from '../../../src/ProjectStore.js';
 
+// The launcher otherwise runs ps to find which agent is running the tests.
+process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
+
 let home, tokens;
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-members-'));

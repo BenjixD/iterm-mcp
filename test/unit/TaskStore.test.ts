@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { describe, expect, test, beforeAll, beforeEach, afterEach, afterAll } from '@jest/globals';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
@@ -7,7 +6,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import TaskStore, { summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
-import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText } from '../../src/A2ATypes.js';
+import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../src/A2ATypes.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const P = 'proj';
@@ -20,6 +19,9 @@ beforeEach(() => {
   store = new TaskStore(home);
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+/** The iterm-mcp metadata of a task or message. */
+const meta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as Record<string, unknown>;
 
 const brief = (text = 'Add retry to the billing client') => ({ from: 'orchestrator', to: 'p1', toSessionId: 'S1', message: text });
 const events = () => new EventLog(home).entries(P);
@@ -60,8 +62,8 @@ describe('create', () => {
     expect(m.taskId).toBe('T-1');
     expect(m.contextId).toBe(t.contextId);
     expect(m.parts).toEqual([{ text: 'Add retry to the billing client' }]);
-    expect(m.metadata[ITERM_META]).toEqual({ from: 'orchestrator' });
-    expect(t.metadata[ITERM_META]).toEqual({
+    expect(meta(m)).toEqual({ from: 'orchestrator' });
+    expect(meta(t)).toEqual({
       projectId: P, from: 'orchestrator', to: 'p1', toSessionId: 'S1', createdAt: t.status.timestamp,
     });
     expect(keysDeep(t)).not.toContain('kind');
@@ -78,8 +80,8 @@ describe('create', () => {
     expect(t.contextId).toBe('ctx-1');
     expect(t.history![0].referenceTaskIds).toEqual(['T-1']);
     expect(t.history![0].parts).toHaveLength(2);
-    expect(t.metadata[ITERM_META].toSessionId).toBeUndefined();
-    expect('toSessionId' in t.metadata[ITERM_META]).toBe(false);
+    expect(meta(t).toSessionId).toBeUndefined();
+    expect('toSessionId' in meta(t)).toBe(false);
   });
 
   test('ids are per project and skip ids of other shapes', () => {
@@ -127,7 +129,7 @@ describe('get and update', () => {
     expect(m.taskId).toBe('T-1');
     expect(m.contextId).toBe(t.contextId);
     expect(m.messageId).toMatch(UUID);
-    expect(m.metadata[ITERM_META]).toEqual({ from: 'p1' });
+    expect(meta(m)).toEqual({ from: 'p1' });
     expect(t.status.message).toEqual(m);
     expect(store.get(P, 'T-1')).toEqual(t);
   });
@@ -139,7 +141,7 @@ describe('get and update', () => {
     const t = store.update(P, 'T-1', { by: 'orchestrator', message: [{ text: '60s' }, { data: { cap: 60 } }] });
     expect(t.status).toEqual(before.status);
     expect(t.history![2].role).toBe('ROLE_USER');
-    expect(t.history![2].metadata[ITERM_META]).toEqual({ from: 'orchestrator' });
+    expect(meta(t.history![2])).toEqual({ from: 'orchestrator' });
     expect(t.history![2].parts).toHaveLength(2);
     expect(t.contextId).toBe(t0.contextId);
   });
@@ -183,31 +185,31 @@ describe('get and update', () => {
     store.create(P, brief());
     store.update(P, 'T-1', { by: 'p1', state: 'TASK_STATE_COMPLETED', message: 'done' });
     const t = store.update(P, 'T-1', { by: 'system', stalled: true });
-    expect(t.metadata[ITERM_META].stalled).toBe(true);
+    expect(meta(t).stalled).toBe(true);
     expect(t.status.state).toBe('TASK_STATE_COMPLETED');
   });
 
   test('stalled flags are cleared by any other update', () => {
     store.create(P, brief());
     store.update(P, 'T-1', { by: 'system', stallNudged: true });
-    expect(store.get(P, 'T-1')!.metadata[ITERM_META]).toMatchObject({ stallNudged: true });
+    expect(meta(store.get(P, 'T-1'))).toMatchObject({ stallNudged: true });
     store.update(P, 'T-1', { by: 'system', stalled: true });
     // The monitor's flag-only updates keep each other.
-    expect(store.get(P, 'T-1')!.metadata[ITERM_META]).toMatchObject({ stalled: true, stallNudged: true });
+    expect(meta(store.get(P, 'T-1'))).toMatchObject({ stalled: true, stallNudged: true });
     expect(store.get(P, 'T-1')!.status.state).toBe('TASK_STATE_SUBMITTED');
     expect(store.get(P, 'T-1')!.history).toHaveLength(1);
 
     store.update(P, 'T-1', { by: 'p1', state: 'TASK_STATE_WORKING' });
-    const meta = store.get(P, 'T-1')!.metadata[ITERM_META];
-    expect('stalled' in meta).toBe(false);
-    expect('stallNudged' in meta).toBe(false);
+    const flags = meta(store.get(P, 'T-1'));
+    expect('stalled' in flags).toBe(false);
+    expect('stallNudged' in flags).toBe(false);
 
     store.update(P, 'T-1', { by: 'system', stalled: true, stallNudged: true });
     store.update(P, 'T-1', { by: 'p1', message: 'still on it' });
-    expect(store.get(P, 'T-1')!.metadata[ITERM_META].stalled).toBeUndefined();
+    expect(meta(store.get(P, 'T-1')).stalled).toBeUndefined();
     store.update(P, 'T-1', { by: 'system', stalled: true });
     store.update(P, 'T-1', { by: 'system', stalled: false });
-    expect(store.get(P, 'T-1')!.metadata[ITERM_META].stalled).toBeUndefined();
+    expect(meta(store.get(P, 'T-1')).stalled).toBeUndefined();
   });
 });
 
@@ -261,7 +263,7 @@ describe('list', () => {
     store.create(P, brief());
     store.create(P, { from: 'orchestrator', to: 'p2', message: 'two' });
     store.create(P, { from: 'p1', to: 'orchestrator', message: 'three' });
-    const sorted = (list) => list.map(t => t.id).sort();
+    const sorted = (list: Task[]) => list.map(t => t.id).sort();
     expect(sorted(store.list(P, { unordered: true }))).toEqual(['T-1', 'T-2', 'T-3']);
     expect(sorted(store.list(P, { unordered: true, to: 'p2' }))).toEqual(['T-2']);
     expect(sorted(store.list(P, { unordered: true, states: ['TASK_STATE_WORKING'] }))).toEqual([]);
@@ -309,7 +311,7 @@ describe('files, log and events', () => {
       status: { state: 'TASK_STATE_COMPLETED', timestamp: done.status.timestamp },
       artifacts: [{ artifactId: done.artifacts![0].artifactId, name: 'branch' }, { artifactId: done.artifacts![1].artifactId }],
     });
-    expect(e[2].data.artifacts[1].name).toBeUndefined();
+    expect((e[2].data.artifacts as Array<{ name?: string }>)[1].name).toBeUndefined();
   });
 
   test('stalled flags produce events with the flag', () => {

@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -34,14 +33,19 @@ const noGateway = () => ({
   resume: async () => {}, following: () => 0, stop: async () => {},
 });
 
-let home, projects, store, log, daemons, savedEnv;
+let home: string;
+let projects: ProjectStore;
+let store: TaskStore;
+let log: EventLog;
+let daemons: Array<Awaited<ReturnType<typeof startDaemon>>>;
+let savedEnv: { s: string | undefined };
 
-const start = async (options = {}) => {
+const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) => {
   const d = await startDaemon({ home, port: 0, createGateway: noGateway, liveMembers: async () => false, idleMs: 60_000, ...options });
   daemons.push(d);
   return d;
 };
-const until = async (f, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); return f(); };
+const until = async (f: () => unknown, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); return f(); };
 const attention = () => log.entries('team').filter(e => e.name === 'worker.attention').map(e => e.data);
 
 beforeEach(() => {
@@ -75,7 +79,7 @@ describe('the monitor in the daemon', () => {
 
   test('nudges an idle agent with an unchanged task, then flags it stalled and reports it', async () => {
     const task = store.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'build it' });
-    const typed = [];
+    const typed: Array<{ sessionId: string; text: string }> = [];
     const monitor = new WorkerMonitor({
       store: projects, log, tasks: store,
       livePanes: async () => new Set(['W1']),
@@ -83,11 +87,11 @@ describe('the monitor in the daemon', () => {
       send: async (sessionId, text) => { typed.push({ sessionId, text }); return true; },
     }, { taskIdleMs: 30, stallMs: 60 });
     await start({ monitor, monitorPollMs: 10 });
-    const flagged = () => store.get('team', task.id).metadata[ITERM_META].stalled === true;
+    const flagged = () => (store.get('team', task.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled === true;
     expect(await until(flagged)).toBe(true);
     expect(typed).toEqual([{ sessionId: 'W1', text: stallNudgeText(task.id) }]);
     expect(attention()).toEqual([expect.objectContaining({ kind: 'stalled', label: 'api', reason: task.id })]);
-    expect(log.entries('team').filter(e => e.name === 'task.updated').at(-1).data).toMatchObject({ taskId: task.id, by: 'system', stalled: true });
+    expect(log.entries('team').filter(e => e.name === 'task.updated').at(-1)!.data).toMatchObject({ taskId: task.id, by: 'system', stalled: true });
   });
 
   test('rounds never overlap, and a failing round does not stop the next ones', async () => {

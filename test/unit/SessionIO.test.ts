@@ -1,5 +1,6 @@
 // @ts-nocheck
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
+import * as fs from 'node:fs';
 import { paneRunner } from './paneRunner.js';
 import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../src/SessionIO.js';
 
@@ -74,12 +75,16 @@ describe('SessionIO.send', () => {
   });
 
   test('flags a message that still shows in the input box', async () => {
+    const screenOf = (id) => id === 'STUCK'
+      ? 'reply: yes\n\n╭────────────╮\n│ > is it 7? │\n╰────────────╯\n  ? for shortcuts\n'
+      : '> is it 7?\n\n⏺ no\n\n╭──────╮\n│ >    │\n╰──────╯\n  ? for shortcuts\n';
     const runner = jest.fn(async (script) => {
-      if (script.includes('return contents')) {
-        return idIn(script) === 'STUCK'
-          ? 'reply: yes\n\n╭────────────╮\n│ > is it 7? │\n╰────────────╯\n  ? for shortcuts\n'
-          : '> is it 7?\n\n⏺ no\n\n╭──────╮\n│ >    │\n╰──────╯\n  ? for shortcuts\n';
+      // The verification reads both panes with one script.
+      if (script.includes('set wanted to')) {
+        const ids = [...script.match(/set wanted to \{(.*?)\}/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
+        return ids.map(id => `${id}\u001fok\u001f${screenOf(id)}\u001e`).join('') + '\u001flookup\u001f\u001e\n';
       }
+      if (script.includes('return contents')) return screenOf(idIn(script));
       return '';
     });
     const results = await new SessionIO(runner).send([
@@ -256,6 +261,13 @@ describe('detectApprovalPrompt', () => {
     expect(detectApprovalPrompt(TRUST)).toContain('Do you trust the files in this folder?');
   });
 
+  test('recognises the real Claude Code 2.1.337 trust question and read permission', () => {
+    const fx = (name: string) => fs.readFileSync(new URL(`../fixtures/${name}.txt`, import.meta.url), 'utf8');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-trust-prompt'))).toContain('Is this a project you created or one you trust?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-permission-read'))).toContain('Do you want to proceed?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-ready-accept-edits'))).toBeNull();
+  });
+
   test('recognises Claude Code\'s add-directory prompt', () => {
     const ADD_DIR = [
       ' Adding a new directory:',
@@ -270,6 +282,18 @@ describe('detectApprovalPrompt', () => {
       ' Enter to confirm · Esc to exit',
     ].join('\n');
     expect(detectApprovalPrompt(ADD_DIR)).toContain('Adding a new directory');
+  });
+
+  test('recognises the add-directory prompt when a narrow pane wraps its sentence', () => {
+    const WRAPPED = [
+      ' Adding a new directory:',
+      ' /Users/me/.iterm-mcp/projects/exc',
+      " This session hasn't worked here before. Is this a directory you created or one",
+      ' you trust?',
+      ' ❯ No, start without it',
+      '   Yes, add it',
+    ].join('\n');
+    expect(detectApprovalPrompt(WRAPPED)).toContain('Yes, add it');
   });
 
   test('recognises an opencode permission prompt', () => {

@@ -1,0 +1,22 @@
+
+❯ Your starting brief is in
+  /private/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T/cap-brief.md. Read
+  it now and follow it.
+
+⏺ Reading /private/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T/cap-brief.md
+  ⎿  /private/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T/cap-brief.md
+
+────────────────────────────────────────────────────────────────────────────────
+ Read file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Read(/private/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T/cap-brief.md)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, allow reading from
+      /private/var/folders/5s/8kn8kc8129b3d5ncbw5chzbr0000gp/T during this
+      session
+   3. No
+
+ Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt
+────────────────────────────────────────────────────────────────────── capture ─

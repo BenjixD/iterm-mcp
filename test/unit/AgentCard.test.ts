@@ -1,4 +1,3 @@
-// @ts-nocheck
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -8,14 +7,18 @@ import AgentLauncher from '../../src/AgentLauncher.js';
 import {
   ORCHESTRATOR_LABEL, ORCHESTRATOR_ROLE, buildAgentCard, buildContextMessage, cardFolder, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../src/AgentCard.js';
+import type { RunAppleScript } from '../../src/ItermScript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../src/A2ATypes.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
-let home;
-let store;
+/** Parsed JSON: the shape is what the test checks. */
+type Json = Record<string, any>;
+
+let home: string;
+let store: ProjectStore;
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-card-'));
@@ -26,16 +29,16 @@ afterEach(() => {
   rmSync(home, { recursive: true, force: true });
 });
 
-const nonEmpty = (v) => typeof v === 'string' && v.length > 0;
+const nonEmpty = (v: unknown) => typeof v === 'string' && v.length > 0;
 
 /** Every `kind` key anywhere in the value. */
-function kindFields(value, path = '$') {
+function kindFields(value: unknown, path = '$'): string[] {
   if (!value || typeof value !== 'object') return [];
   return Object.entries(value).flatMap(([k, v]) => [...(k === 'kind' ? [`${path}.kind`] : []), ...kindFields(v, `${path}.${k}`)]);
 }
 
 /** A2A v1.0 AgentCard: required fields, non-empty required arrays. */
-function expectValidCard(card) {
+function expectValidCard(card: Json) {
   for (const key of ['name', 'description', 'version']) expect(nonEmpty(card[key])).toBe(true);
   for (const key of ['supportedInterfaces', 'defaultInputModes', 'defaultOutputModes', 'skills']) {
     expect(Array.isArray(card[key])).toBe(true);
@@ -55,7 +58,7 @@ function expectValidCard(card) {
 }
 
 /** A2A v1.0 Message: required fields and exactly one content field per Part. */
-function expectValidMessage(message) {
+function expectValidMessage(message: Json) {
   expect(message.messageId).toMatch(UUID);
   expect(['ROLE_USER', 'ROLE_AGENT']).toContain(message.role);
   expect(Array.isArray(message.parts)).toBe(true);
@@ -74,7 +77,7 @@ function makeProject() {
   });
   store.addSession(project.id, { sessionId: 'PANE-1', label: 'api', kind: 'agent', role: 'Owns the invoice API', workingDirectory: '/Users/me/repos/api' });
   store.addSession(project.id, { sessionId: 'PANE-2', label: 'logs', kind: 'shell', workingDirectory: '/Users/me/logs' });
-  return store.get(project.id);
+  return store.get(project.id)!;
 }
 
 describe('buildAgentCard', () => {
@@ -95,7 +98,7 @@ describe('buildAgentCard', () => {
       defaultOutputModes: ['text/plain', 'application/json'],
       skills: [{ id: 'orchestrator', name: 'orchestrator', description: ORCHESTRATOR_ROLE, tags: ['billing-v2', 'orchestrator'] }],
     });
-    expect(nonEmpty(card.capabilities.extensions[0].description)).toBe(true);
+    expect(nonEmpty(card.capabilities.extensions![0].description)).toBe(true);
   });
 
   test('a worker without skills gets one made from its label and role', () => {
@@ -104,7 +107,7 @@ describe('buildAgentCard', () => {
     expectValidCard(card);
     expect(card.name).toBe('api');
     expect(card.description).toBe('Owns the invoice API');
-    expect(card.capabilities.extensions[0].params).toEqual({ projectId: 'billing-v2', member: 'worker' });
+    expect(card.capabilities.extensions![0].params).toEqual({ projectId: 'billing-v2', member: 'worker' });
     expect(card.skills).toEqual([{ id: 'api', name: 'api', description: 'Owns the invoice API', tags: ['billing-v2', 'worker'] }]);
   });
 
@@ -137,7 +140,7 @@ describe('buildAgentCard', () => {
   test('an empty skills list means the default skill', () => {
     const project = makeProject();
     const card = buildAgentCard(project, { ...project.sessions[0], skills: [] });
-    expect(card.skills.map(s => s.id)).toEqual(['api']);
+    expect(card.skills.map((s: Json) => s.id)).toEqual(['api']);
   });
 
   test('version is the package.json version', () => {
@@ -148,7 +151,7 @@ describe('buildAgentCard', () => {
 
   test('has no pane ids, paths or other local data', () => {
     const project = makeProject();
-    for (const member of [ORCHESTRATOR_LABEL, ...project.sessions]) {
+    for (const member of [ORCHESTRATOR_LABEL, ...project.sessions] as const) {
       const json = JSON.stringify(buildAgentCard(project, member));
       expect(json).not.toMatch(/PANE-|ORCH-PANE|sessionId|workingDirectory|briefPath|\/Users\/|\/d\/billing/);
     }
@@ -183,7 +186,7 @@ describe('buildContextMessage', () => {
     expectValidMessage(message);
     expect(message.parts).toHaveLength(1);
     expect(message.parts[0].mediaType).toBe('application/json');
-    expect(message.parts[0].data.project).toEqual({ id: 'bare', name: 'Bare' });
+    expect((message.parts[0] as { data: Json }).data.project).toEqual({ id: 'bare', name: 'Bare' });
   });
 
   test('each message has its own messageId', () => {
@@ -198,8 +201,8 @@ describe('buildContextMessage', () => {
 });
 
 describe('cards and context.json on disk', () => {
-  const dir = (project) => join(home, 'projects', project.id);
-  const readJson = (...parts) => JSON.parse(readFileSync(join(...parts), 'utf8'));
+  const dir = (project: { id: string }) => join(home, 'projects', project.id);
+  const readJson = (...parts: string[]): Json => JSON.parse(readFileSync(join(...parts), 'utf8'));
 
   test('written with the team file for every member, orchestrator included', () => {
     const project = makeProject();
@@ -209,14 +212,14 @@ describe('cards and context.json on disk', () => {
       const card = readJson(base, 'agents', label, 'agent-card.json');
       expectValidCard(card);
       expect(card.name).toBe(label);
-      expect(card.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
+      expect(card.supportedInterfaces.map((i: Json) => i.protocolBinding)).toEqual(['JSONRPC']);
       expect(JSON.stringify(card)).not.toContain('mcp-tasks');
     }
     const context = readJson(base, 'context.json');
     expectValidMessage(context);
     expect(context.contextId).toBe(project.contextId);
-    expect(context.parts[1].data.members.map(m => m.label)).toEqual(['orchestrator', 'api', 'logs']);
-    for (const m of context.parts[1].data.members) expect(existsSync(join(base, m.card))).toBe(true);
+    expect(context.parts[1].data.members.map((m: Json) => m.label)).toEqual(['orchestrator', 'api', 'logs']);
+    for (const m of context.parts[1].data.members as Json[]) expect(existsSync(join(base, m.card))).toBe(true);
   });
 
   test('written for a project with no members yet', () => {
@@ -230,7 +233,7 @@ describe('cards and context.json on disk', () => {
     store.addSession(project.id, { sessionId: 'PANE-1', label: 'api', role: 'Owns billing', skills: [{ name: 'Billing', description: 'Billing rules' }] });
     const card = readJson(dir(project), 'agents', 'api', 'agent-card.json');
     expect(card.description).toBe('Owns billing');
-    expect(card.skills.map(s => s.id)).toEqual(['billing']);
+    expect(card.skills.map((s: Json) => s.id)).toEqual(['billing']);
   });
 
   test('a removed member loses its card folder; the others stay', () => {
@@ -239,7 +242,7 @@ describe('cards and context.json on disk', () => {
     expect(existsSync(join(dir(project), 'agents', 'api'))).toBe(false);
     expect(existsSync(join(dir(project), 'agents', 'logs', 'agent-card.json'))).toBe(true);
     expect(existsSync(join(dir(project), 'agents', 'orchestrator', 'agent-card.json'))).toBe(true);
-    expect(readJson(dir(project), 'context.json').parts.at(-1).data.members.map(m => m.label)).toEqual(['orchestrator', 'logs']);
+    expect(readJson(dir(project), 'context.json').parts.at(-1).data.members.map((m: Json) => m.label)).toEqual(['orchestrator', 'logs']);
   });
 
   test('a session moved to another project takes its card with it', () => {
@@ -284,7 +287,7 @@ describe('cards and context.json on disk', () => {
 
   test('writes leave no temporary files', () => {
     const project = makeProject();
-    const files = (d) => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(d, e.name)) : [e.name]);
+    const files = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap(e => e.isDirectory() ? files(join(d, e.name)) : [e.name]);
     expect(files(dir(project)).filter(f => f.endsWith('.tmp'))).toEqual([]);
   });
 
@@ -312,7 +315,7 @@ describe('parseSkills', () => {
 });
 
 describe('skills at launch', () => {
-  const runner = () => jest.fn().mockResolvedValue('');
+  const runner = () => jest.fn<RunAppleScript>().mockResolvedValue('');
   const fast = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
   const skills = [{ name: 'API design', description: 'Designs the API' }];
 
@@ -321,8 +324,8 @@ describe('skills at launch', () => {
     const result = await new AgentLauncher(store, runner(), fast).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the API', projectId: project.id, skills,
     });
-    expect(result.projectSession.skills).toEqual(skills);
-    expect(store.get('team').sessions[0].skills).toEqual(skills);
+    expect(result.projectSession!.skills).toEqual(skills);
+    expect(store.get('team')!.sessions[0].skills).toEqual(skills);
     const card = JSON.parse(readFileSync(join(home, 'projects', 'team', 'agents', 'api', 'agent-card.json'), 'utf8'));
     expect(card.skills).toEqual([{ id: 'api-design', name: 'API design', description: 'Designs the API', tags: ['team', 'worker'] }]);
   });
@@ -334,7 +337,7 @@ describe('skills at launch', () => {
       { sessionId: 'W-2', workingDirectory: home, label: 'b', projectId: project.id },
     ]);
     expect(results.map(r => r.ok)).toEqual([true, true]);
-    const [a, b] = store.get('team').sessions;
+    const [a, b] = store.get('team')!.sessions;
     expect(a.skills).toEqual(skills);
     expect(b.skills).toBeUndefined();
   });
@@ -344,9 +347,9 @@ describe('skills at launch', () => {
     const launcher = new AgentLauncher(store, runner(), fast, { agentRunning: async () => false });
     await launcher.launch({ sessionId: 'W-1', workingDirectory: home, label: 'api', projectId: project.id, skills });
     await launcher.relaunch({ sessionId: 'W-1' });
-    expect(store.get('team').sessions[0].skills).toEqual(skills);
+    expect(store.get('team')!.sessions[0].skills).toEqual(skills);
     const newer = [{ name: 'Reviews', description: 'Reviews PRs', tags: ['review'] }];
     await launcher.relaunch({ sessionId: 'W-1', skills: newer });
-    expect(store.get('team').sessions[0].skills).toEqual(newer);
+    expect(store.get('team')!.sessions[0].skills).toEqual(newer);
   });
 });
