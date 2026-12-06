@@ -13,6 +13,8 @@
 
 It is a [Model Context Protocol](https://modelcontextprotocol.io) server for Claude Code, opencode, Claude Desktop and other MCP clients. An orchestrator agent opens panes, starts worker agents in them with a brief, hands them work as [A2A v1.0](https://a2a-protocol.org/v1.0.0/specification) tasks and follows their progress, while you see every worker's screen and can type into any of them. The same server also gives a single agent direct control of your terminal: run commands, read output and lay out windows, tabs and split panes.
 
+![iterm-mcp demo (2x speed)](docs/demo.gif)
+
 > [!NOTE]
 > **Scope:** iterm-mcp is an *orchestrator for visible agents*. It doesn't sandbox or evaluate commands: workers run with your user's permissions and your agent CLI's normal permission prompts. See [Security](#security).
 
