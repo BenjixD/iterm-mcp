@@ -209,6 +209,8 @@ describe('cards and context.json on disk', () => {
       const card = readJson(base, 'agents', label, 'agent-card.json');
       expectValidCard(card);
       expect(card.name).toBe(label);
+      expect(card.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
+      expect(JSON.stringify(card)).not.toContain('mcp-tasks');
     }
     const context = readJson(base, 'context.json');
     expectValidMessage(context);
