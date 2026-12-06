@@ -19,6 +19,7 @@ import { markMessage, senderMarkFor } from "./Sender.js";
 import AgentPanes, { exitedError } from "./AgentPanes.js";
 import SessionIO, { WaitResult, looksScrolled } from "./SessionIO.js";
 import { compactOutput } from "./PaneState.js";
+import { paneRow, projectView } from "./Replies.js";
 import { traceToolCall } from "./Trace.js";
 import { SERVER_INSTRUCTIONS } from "./instructions.js";
 import TaskTools, { MAX_WAIT_SECONDS, UPDATE_STATES, isTaskTool } from "./TaskTools.js";
@@ -48,14 +49,11 @@ async function describeProject(project: Project, outputLines = 0) {
     return {
       ...s,
       alive: Boolean(info),
-      windowId: info?.windowId,
-      tabIndex: info?.tabIndex,
-      paneName: info?.name,
       ...(recentOutput !== undefined ? { recentOutput } : {}),
       ...(recentOutput !== undefined && looksScrolled(recentOutput) ? { looksScrolled: true } : {}),
     };
   }));
-  return { ...project, sessions };
+  return projectView(project, sessions);
 }
 
 /** The panes registered as agents in any project: checked for an agent that has quit. */
@@ -280,7 +278,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
       const self = ownSessionId();
       const manager = new SessionManager();
       const sessions = (await manager.listSessions())
-        .map(s => ({ ...s, ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))
+        .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))
         .filter(s => !filter || (s as { projectId?: string }).projectId === filter);
       const warn = manager.lastListErrors.length
         ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`
@@ -468,7 +466,7 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         orchestratorAgentSessionId: orchestrator.agentSessionId,
       });
       ensureMemberToken(project.id, "orchestrator", projects.home);
-      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}\n${JSON.stringify(project)}`);
+      return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}`);
     }
     case "set_project_context": {
       const args = request.params.arguments ?? {};
@@ -482,7 +480,6 @@ async function handleToolCall(request: CallToolRequest): Promise<CallToolResult>
         name: p.name,
         description: p.description,
         designDoc: p.designDoc,
-        createdAt: p.createdAt,
         sessionCount: p.sessions.length,
       }));
       return text(projects.length ? JSON.stringify(projects) : "No projects yet. Use create_project to make one.");
