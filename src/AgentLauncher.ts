@@ -178,6 +178,8 @@ export interface BriefDeliveryOptions {
   submitTimeoutMs?: number;
   /** opencode: a brief left in the input box this long is reported as unsent (default 8 s). */
   unsentMs?: number;
+  /** relaunch: how long each Ctrl-C gets to quit the old agent (default 2.5 s). */
+  quitWaitMs?: number;
 }
 
 /** What the launcher asks of opencode's service and the OS; replaceable in tests. */
@@ -405,7 +407,7 @@ export default class AgentLauncher {
     const neverReplied = ui ? !hasAgentReply(contentLines(before, ui), ui) : false;
     const running = await this.opencode.agentRunning(options.sessionId).catch(() => undefined);
     if (running ?? Boolean(ui || detectApprovalPrompt(before))) {
-      if (!(await this.quitAgent(options.sessionId))) {
+      if (!(await this.quitAgent(options.sessionId, { waitMs: this.delivery.quitWaitMs, pollMs: this.delivery.pollMs }))) {
         throw new Error(`Could not quit the agent in ${options.sessionId}: it still shows its UI after several Ctrl-C. Read the pane.`);
       }
     }
