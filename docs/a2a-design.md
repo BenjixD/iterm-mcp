@@ -192,7 +192,7 @@ results:
 | Event | Nudge typed into | Text after the sender marker |
 | --- | --- | --- |
 | new task | assignee | `T-7: <summary> (task_get T-7)` |
-| reply | assignee | `T-7 reply: <summary> (task_get "T-7" for the full text)` |
+| reply | assignee | `T-7 reply: <summary> (task_get T-7)` |
 | cancel | assignee | `T-7 canceled: <reason or "no reason given">. Stop work on it.` |
 | assignee sets input-required / auth-required / completed / failed / rejected | sender, **only if the sender is a worker** | `T-7 <state>: <summary>` |
 | pane went quiet on an open task (monitor) | assignee | `[iterm-mcp] You stopped without updating task T-7. Call task_update for it: working, input-required, completed or failed.` |
