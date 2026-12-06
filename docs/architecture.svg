@@ -1,0 +1,179 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 790" width="1280" height="790" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#3b6fd8"/></marker>
+    <marker id="ao" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#d9822b"/></marker>
+    <marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#2f9e5b"/></marker>
+    <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#7a4fd0"/></marker>
+    <marker id="ay" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#8a8f98"/></marker>
+    <style>
+      .t { font-size: 13px; fill: #1f2328; }
+      .s { font-size: 11px; fill: #57606a; }
+      .h { font-size: 14px; font-weight: 600; fill: #1f2328; }
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+      .lt { font-size: 12px; fill: #e6e6e6; }
+      .ls { font-size: 10.5px; fill: #a9b1bd; }
+      .lbl { font-size: 11px; fill: #3b4048; }
+      .mod { fill: #ffffff; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <rect width="1280" height="790" fill="#fbfbfd"/>
+  <text x="30" y="44" font-size="22" font-weight="700" fill="#1f2328">iterm-mcp architecture</text>
+  <text x="30" y="66" class="s">Agents in iTerm panes, coordinated through A2A tasks. You watch, type into and approve every pane yourself.</text>
+
+  <!-- ============ iTerm2 window ============ -->
+  <rect x="30" y="90" width="370" height="485" rx="10" fill="#1e1f29"/>
+  <rect x="30" y="90" width="370" height="26" rx="10" fill="#33343f"/>
+  <rect x="30" y="106" width="370" height="10" fill="#33343f"/>
+  <circle cx="48" cy="103" r="5" fill="#ff5f57"/><circle cx="64" cy="103" r="5" fill="#febc2e"/><circle cx="80" cy="103" r="5" fill="#28c840"/>
+  <text x="215" y="107" text-anchor="middle" class="ls">iTerm2 window</text>
+
+  <rect x="46" y="128" width="338" height="162" rx="5" fill="#282a36" stroke="#5b7fd6"/>
+  <text x="60" y="150" class="lt" font-weight="600">Orchestrator pane</text>
+  <text x="60" y="168" class="ls">Claude Code or opencode: you talk to it here</text>
+  <text x="60" y="186" class="ls">plans, launches workers, answers their questions</text>
+  <text x="60" y="210" class="ls">skills:</text>
+  <g class="mono" font-size="10.5">
+    <rect x="60" y="218" width="98" height="20" rx="4" fill="#3a3d4d"/><text x="109" y="232" text-anchor="middle" fill="#cdd6f4">iterm-fanout</text>
+    <rect x="166" y="218" width="92" height="20" rx="4" fill="#3a3d4d"/><text x="212" y="232" text-anchor="middle" fill="#cdd6f4">iterm-spawn</text>
+    <rect x="60" y="244" width="146" height="20" rx="4" fill="#3a3d4d"/><text x="133" y="258" text-anchor="middle" fill="#cdd6f4">iterm-project-status</text>
+    <rect x="214" y="244" width="158" height="20" rx="4" fill="#3a3d4d"/><text x="293" y="258" text-anchor="middle" fill="#cdd6f4">iterm-project-teardown</text>
+  </g>
+  <text x="60" y="280" class="ls">wakes on task.updated / worker.attention events</text>
+
+  <g>
+    <rect x="46" y="302" width="110" height="150" rx="5" fill="#282a36" stroke="#4a4e60"/>
+    <rect x="160" y="302" width="110" height="150" rx="5" fill="#282a36" stroke="#4a4e60"/>
+    <rect x="274" y="302" width="110" height="150" rx="5" fill="#282a36" stroke="#4a4e60"/>
+    <text x="58" y="323" class="lt" font-weight="600">worker p1</text>
+    <text x="172" y="323" class="lt" font-weight="600">worker p2</text>
+    <text x="286" y="323" class="lt" font-weight="600">worker p3</text>
+    <g class="ls">
+      <text x="58" y="342">claude / opencode</text><text x="58" y="358">reads its brief</text><text x="58" y="374">and TEAM.md</text><text x="58" y="398">gets tasks,</text><text x="58" y="414">reports with</text><text x="58" y="430" class="mono">task_update</text>
+      <text x="172" y="342">claude / opencode</text><text x="172" y="358">reads its brief</text><text x="172" y="374">and TEAM.md</text><text x="172" y="398">gets tasks,</text><text x="172" y="414">reports with</text><text x="172" y="430" class="mono">task_update</text>
+      <text x="286" y="342">claude / opencode</text><text x="286" y="358">reads its brief</text><text x="286" y="374">and TEAM.md</text><text x="286" y="398">gets tasks,</text><text x="286" y="414">reports with</text><text x="286" y="430" class="mono">task_update</text>
+    </g>
+  </g>
+  <rect x="46" y="464" width="338" height="96" rx="5" fill="#282a36" stroke="#4a4e60"/>
+  <text x="60" y="486" class="lt" font-weight="600">shell panes</text>
+  <text x="60" y="504" class="ls">dev servers, logs, tests in watch mode</text>
+  <text x="60" y="520" class="ls mono">tail -f a2a-log.md   (follow the team)</text>
+  <text x="60" y="546" class="ls">grids: create_session  rows × columns  or  workers: N</text>
+
+  <!-- ============ MCP server ============ -->
+  <rect x="470" y="90" width="360" height="485" rx="10" fill="#eef4ff" stroke="#3b6fd8" stroke-width="1.5"/>
+  <text x="490" y="116" class="h">iterm-mcp  (MCP server, stdio)</text>
+  <text x="490" y="134" class="s"><tspan class="mono">build/index.js</tspan> · one process per agent client</text>
+
+  <g>
+    <rect class="mod" x="490" y="150" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="170" class="t" font-weight="600">Tool handlers  <tspan class="s mono">src/handlers/</tspan></text>
+    <text x="502" y="187" class="s">sessions · io · projects · agents, schemas in toolSchemas.ts</text>
+    <text x="502" y="202" class="s">27 tools listed (5 more with ITERM_MCP_ALL_TOOLS=1)</text>
+
+    <rect class="mod" x="490" y="218" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="238" class="t" font-weight="600">Pane I/O</text>
+    <text x="502" y="255" class="s">ItermScript · CommandExecutor · TtyOutputReader</text>
+    <text x="502" y="270" class="s">PaneState · SessionIO: batched reads, tidied output</text>
+
+    <rect class="mod" x="490" y="286" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="306" class="t" font-weight="600">Agent launch</text>
+    <text x="502" y="323" class="s">AgentLauncher · Fanout · ModelSwitcher · OpencodeCaller</text>
+    <text x="502" y="338" class="s">briefs, trust/permission prompt detection, relaunch</text>
+
+    <rect class="mod" x="490" y="354" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="374" class="t" font-weight="600">Projects</text>
+    <text x="502" y="391" class="s">ProjectStore: members, labels, roles, panes</text>
+    <text x="502" y="406" class="s">writes TEAM.md (context, roster, task rules)</text>
+
+    <rect class="mod" x="490" y="422" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="442" class="t" font-weight="600">Task tools  <tspan class="s mono">task_*</tspan></text>
+    <text x="502" y="459" class="s">A2A client using the caller's member token</text>
+    <text x="502" y="474" class="s">starts the daemon when the first project is created</text>
+
+    <rect class="mod" x="490" y="490" width="320" height="58" rx="6" stroke="#9db6ea"/>
+    <text x="502" y="510" class="t" font-weight="600">MCP Events hub</text>
+    <text x="502" y="527" class="s">task.updated (filter by states) · worker.attention</text>
+    <text x="502" y="542" class="s">pushed to opencode automations, resumable cursor</text>
+  </g>
+
+  <!-- ============ A2A daemon ============ -->
+  <rect x="910" y="90" width="340" height="350" rx="10" fill="#effaf3" stroke="#2f9e5b" stroke-width="1.5"/>
+  <text x="925" y="116" class="h">iterm-mcp-a2a  (A2A daemon)</text>
+  <text x="925" y="134" class="s"><tspan class="mono">build/a2a/daemon.js</tspan> · loopback HTTP · one per machine</text>
+  <g>
+    <rect class="mod" x="925" y="150" width="310" height="48" rx="6" stroke="#8fd1aa"/>
+    <text x="937" y="169" class="t" font-weight="600">A2A JSON-RPC server + executor API</text>
+    <text x="937" y="186" class="s">SendMessage · GetTask · ListTasks · Cancel · Subscribe</text>
+
+    <rect class="mod" x="925" y="206" width="310" height="48" rx="6" stroke="#8fd1aa"/>
+    <text x="937" y="225" class="t" font-weight="600">TaskService</text>
+    <text x="937" y="242" class="s">only writer of the task store; nudges assignees</text>
+
+    <rect class="mod" x="925" y="262" width="310" height="48" rx="6" stroke="#8fd1aa"/>
+    <text x="937" y="281" class="t" font-weight="600">Tokens</text>
+    <text x="937" y="298" class="s">bearer token per member, rotated on every launch</text>
+
+    <rect class="mod" x="925" y="318" width="310" height="48" rx="6" stroke="#8fd1aa"/>
+    <text x="937" y="337" class="t" font-weight="600">WorkerMonitor</text>
+    <text x="937" y="354" class="s">pane health every 4 s: 1 osascript + 1 ps for all panes</text>
+
+    <rect class="mod" x="925" y="374" width="310" height="48" rx="6" stroke="#8fd1aa"/>
+    <text x="937" y="393" class="t" font-weight="600">Follower + SSE</text>
+    <text x="937" y="410" class="s">tracks tasks given to remote agents; task streams</text>
+  </g>
+
+  <!-- Remote agents -->
+  <rect x="1010" y="490" width="240" height="85" rx="10" fill="#f6f0ff" stroke="#7a4fd0" stroke-width="1.5"/>
+  <text x="1024" y="514" class="h">Remote A2A agents</text>
+  <text x="1024" y="533" class="s">any A2A SDK, found by Agent Card</text>
+  <text x="1024" y="549" class="s">add_remote_agent · a2a_issue_token</text>
+  <text x="1024" y="565" class="s">(listed with ITERM_MCP_ALL_TOOLS=1)</text>
+  <line x1="1130" y1="444" x2="1130" y2="486" stroke="#7a4fd0" stroke-width="1.6" marker-start="url(#ap)" marker-end="url(#ap)"/>
+  <text x="1140" y="470" class="lbl">A2A over HTTP</text>
+
+  <!-- ============ Arrows: panes <-> MCP server ============ -->
+  <line x1="404" y1="178" x2="466" y2="178" stroke="#3b6fd8" stroke-width="1.6" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="435" y="170" text-anchor="middle" class="lbl">MCP stdio</text>
+  <text x="435" y="194" text-anchor="middle" class="s">calls · events</text>
+
+  <line x1="466" y1="250" x2="404" y2="250" stroke="#d9822b" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+  <text x="435" y="242" text-anchor="middle" class="lbl">osascript</text>
+  <text x="435" y="266" text-anchor="middle" class="s">split · type</text>
+  <text x="435" y="279" text-anchor="middle" class="s">read · close</text>
+
+  <line x1="404" y1="377" x2="466" y2="377" stroke="#3b6fd8" stroke-width="1.6" marker-start="url(#ab)" marker-end="url(#ab)"/>
+  <text x="435" y="369" text-anchor="middle" class="lbl">MCP stdio</text>
+  <text x="435" y="393" text-anchor="middle" class="s">one server</text>
+  <text x="435" y="406" text-anchor="middle" class="s">per agent</text>
+
+  <!-- Task tools -> daemon -->
+  <path d="M812 451 H862 V174 H906" fill="none" stroke="#2f9e5b" stroke-width="1.6" marker-end="url(#ag)"/>
+  <text x="852" y="312" class="lbl" transform="rotate(-90 852 312)" text-anchor="middle">A2A JSON-RPC + bearer token</text>
+
+  <!-- Daemon nudges / health reads -> panes -->
+  <path d="M921 342 H884 V608 H215 V579" fill="none" stroke="#d9822b" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ao)"/>
+  <text x="228" y="600" class="lbl">nudges typed into panes: <tspan class="mono">[from orchestrator] T-7: …</tspan> · health reads</text>
+
+  <!-- ============ Storage ============ -->
+  <rect x="30" y="640" width="1220" height="130" rx="10" fill="#fff8ec" stroke="#d08a1c" stroke-width="1.5"/>
+  <text x="48" y="666" class="h">~/.iterm-mcp  <tspan class="s mono">($ITERM_MCP_HOME)</tspan></text>
+  <g class="mono" font-size="10.5">
+    <rect x="48" y="680" width="120" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="108" y="697" text-anchor="middle" fill="#1f2328">projects.json</text>
+    <rect x="178" y="680" width="200" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="278" y="697" text-anchor="middle" fill="#1f2328">projects/&lt;id&gt;/TEAM.md</text>
+    <rect x="388" y="680" width="112" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="444" y="697" text-anchor="middle" fill="#1f2328">…/briefs/</text>
+    <rect x="510" y="680" width="112" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="566" y="697" text-anchor="middle" fill="#1f2328">…/tasks</text>
+    <rect x="632" y="680" width="140" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="702" y="697" text-anchor="middle" fill="#1f2328">…/events.jsonl</text>
+    <rect x="782" y="680" width="130" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="847" y="697" text-anchor="middle" fill="#1f2328">…/a2a-log.md</text>
+    <rect x="922" y="680" width="150" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="997" y="697" text-anchor="middle" fill="#1f2328">tokens · daemon.json</text>
+    <rect x="1082" y="680" width="150" height="26" rx="5" fill="#fff" stroke="#e5c08a"/><text x="1157" y="697" text-anchor="middle" fill="#1f2328">archive/</text>
+  </g>
+  <text x="48" y="732" class="s">Projects, briefs and the team file are written by the MCP server; tasks, events and tokens only by the daemon. Events are durable: a subscriber resumes from its cursor.</text>
+  <text x="48" y="750" class="s">Remote agents' credentials live in the macOS Keychain. A deleted project's folder moves to archive/.</text>
+
+  <line x1="780" y1="579" x2="780" y2="636" stroke="#8a8f98" stroke-width="1.4" marker-start="url(#ay)" marker-end="url(#ay)"/>
+  <line x1="1000" y1="444" x2="1000" y2="636" stroke="#8a8f98" stroke-width="1.4" marker-start="url(#ay)" marker-end="url(#ay)"/>
+  <text x="790" y="630" class="s">read · write</text>
+  <text x="1008" y="630" class="s">read · write</text>
+
+</svg>
