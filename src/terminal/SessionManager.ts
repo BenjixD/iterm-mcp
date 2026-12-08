@@ -18,7 +18,6 @@ const MAX_WINDOW_SIZE_CHECKS = 8;
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
 
-export type { SessionLocation };
 
 export interface CreateSessionOptions {
   location?: SessionLocation;

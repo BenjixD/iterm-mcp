@@ -66,23 +66,6 @@ has finished (and on exit or interrupt). The players run this checkout's server
 home) so that they have the task tools, and may call only `task_get` and
 `task_update` besides `pick.sh`. The orchestrator may call every iterm-mcp tool.
 
-## Screen vs A2A baseline (before the screen protocol was removed)
-
-The eval used to run in two modes, so the transports could be compared. This
-is the last comparison, from 5 runs of each mode with 3 players, before the
-screen protocol (`STATUS` lines, questions typed into panes) was removed.
-
-| | Screen | A2A | Change |
-| --- | --- | --- | --- |
-| Pass rate | 4/5 | 4/5 | |
-| Seconds per round | 14.2 | 7.2 | −49% |
-| Wall time | 118 s | 88 s | −25% |
-| Tool result bytes | 10127 | 6283 | −38% |
-| Cost | $0.25 | $0.23 | −7% |
-| Input tokens | 660k | 785k | +19% |
-| Output tokens | 7.7k | 5.6k | −28% |
-| Rounds | 4 | 5 | |
-
 ## Scenario: guess-game
 
 Each player runs `pick.sh`, which picks a secret number, saves it with a salt

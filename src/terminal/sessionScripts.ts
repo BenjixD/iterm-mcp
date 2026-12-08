@@ -34,7 +34,7 @@ export function outputLines(stdout: string): string[] {
 }
 
 /** The AppleScript clause that picks the profile for a new window, tab or split. */
-export function profileClause(profile?: string): string {
+function profileClause(profile?: string): string {
   return profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
 }
 
