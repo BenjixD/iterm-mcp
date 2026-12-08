@@ -19,7 +19,7 @@ type LaunchOutcome =
   | { ok: true; result: LaunchAgentResult }
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
-export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true }
+export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true; delivered?: 'events'; note?: string }
 
 export interface FanoutDeps {
   openPanes(count: number, options: FanoutOptions): Promise<{ sessionIds: string[]; description: string }>;

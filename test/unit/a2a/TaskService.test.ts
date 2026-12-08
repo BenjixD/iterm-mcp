@@ -125,6 +125,21 @@ describe('task_send', () => {
     expect(meta(stored('T-1')).toSessionId).toBe(API);
   });
 
+  test('to the orchestrator the result says it is delivered through events, so it does not look like a failed send', async () => {
+    as('api');
+    const [r] = await call('task_send', { to: 'orchestrator', message: 'blocked on the schema' });
+    expect(r).toMatchObject({ taskId: 'T-1', to: 'orchestrator', nudged: false, delivered: 'events' });
+    expect(r).not.toHaveProperty('error');
+    expect(stored('T-1').status.state).toBe('TASK_STATE_SUBMITTED');
+    expect(sent).toEqual([]);
+  });
+
+  test('a worker result has no delivered or note', async () => {
+    const [ok] = await call('task_send', { to: 'api', message: 'x' });
+    expect(ok).not.toHaveProperty('delivered');
+    expect(ok).not.toHaveProperty('note');
+  });
+
   test('cuts the summary to 120 characters', async () => {
     await call('task_send', { to: 'api', message: 'x'.repeat(300) });
     expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get T-1)`);
@@ -135,7 +150,7 @@ describe('task_send', () => {
     as('api');
     const out = await call('task_send', { to: ['orchestrator', 'web', 'web'], message: 'need a hand' });
     expect(out).toEqual([
-      { taskId: 'T-1', to: 'orchestrator', nudged: false },
+      { taskId: 'T-1', to: 'orchestrator', nudged: false, delivered: 'events', note: expect.stringMatching(/task_wait and task\.updated events.*Not a failure/) },
       { taskId: 'T-2', to: 'web', nudged: true },
     ]);
     expect(sent.map((m: Result) => m.sessionId)).toEqual([WEB]);

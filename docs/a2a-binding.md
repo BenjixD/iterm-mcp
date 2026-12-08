@@ -259,7 +259,8 @@ The summary is the first line of the message, cut to 120 characters. The
 orchestrator's pane and a member without a pane (a remote one) are never
 nudged: they use `agent/wait`. For a local member caller, the A2A `SendMessage`
 result carries the outcome next to the task as `nudge: { nudged, error?,
-warning?, reason?, exited? }`, and `CancelTask` returns the Task with the same `nudge` field.
+warning?, reason?, exited?, delivered?, note? }`, and `CancelTask` returns the Task with the same `nudge` field.
+A `SendMessage` to the orchestrator has `nudged: false, delivered: "events"` and a `note`: the task is stored `submitted`, and the orchestrator learns through `agent/wait` and `task.updated` events ([events](events.md)). That is not a failure.
 Remote callers get the plain A2A shapes.
 
 ## Examples
