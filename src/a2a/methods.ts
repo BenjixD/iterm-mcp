@@ -66,16 +66,16 @@ function countParam(params: Params, name: string): number | undefined {
 function readParts(value: unknown): Part[] {
   if (!Array.isArray(value) || value.length === 0) throw invalidParams('message.parts: at least one part is required');
   return value.map((raw, i) => {
-    const p = raw as Part | null;
-    if (!p || typeof p !== 'object') throw invalidParams(`message.parts[${i}] must be an object`);
-    const set = PART_FIELDS.filter(f => p[f] !== undefined);
+    const part = raw as Part | null;
+    if (!part || typeof part !== 'object') throw invalidParams(`message.parts[${i}] must be an object`);
+    const set = PART_FIELDS.filter(field => part[field] !== undefined);
     if (set.length !== 1) throw invalidParams(`message.parts[${i}] needs exactly one of text, raw, url, data`);
-    if (set[0] !== 'data' && typeof p[set[0]] !== 'string') throw invalidParams(`message.parts[${i}].${set[0]} must be a string`);
+    if (set[0] !== 'data' && typeof part[set[0]] !== 'string') throw invalidParams(`message.parts[${i}].${set[0]} must be a string`);
     return {
-      [set[0]]: p[set[0]],
-      ...(typeof p.filename === 'string' ? { filename: p.filename } : {}),
-      ...(typeof p.mediaType === 'string' ? { mediaType: p.mediaType } : {}),
-      ...(p.metadata && typeof p.metadata === 'object' ? { metadata: p.metadata } : {}),
+      [set[0]]: part[set[0]],
+      ...(typeof part.filename === 'string' ? { filename: part.filename } : {}),
+      ...(typeof part.mediaType === 'string' ? { mediaType: part.mediaType } : {}),
+      ...(part.metadata && typeof part.metadata === 'object' ? { metadata: part.metadata } : {}),
     } as Part;
   });
 }

@@ -1,5 +1,5 @@
 /**
- * Shared interfaces of the A2A daemon (docs/a2a-phase2.md): daemon.json, the
+ * Shared interfaces of the A2A daemon: daemon.json, the
  * member URLs, the RemoteGateway (remote.ts) that talks to remote A2A agents
  * and keeps mirrored R-<n> tasks up to date, and the executor API's methods
  * and params.
@@ -87,7 +87,7 @@ export interface RemoteGatewayDeps {
 
 export type CreateRemoteGateway = (deps: RemoteGatewayDeps) => RemoteGateway;
 
-/* ---- Every member speaks A2A (docs/a2a-local.md) ---- */
+/* ---- The executor API: how a local member talks to the daemon ---- */
 
 /** The executor API endpoint of a member: JSON-RPC 2.0, Bearer <member token>. */
 export function memberExecutorUrl(port: number, projectId: string, label: string): string {
@@ -104,7 +104,7 @@ export type ExecutorMethod = (typeof EXECUTOR_METHODS)[number];
 
 export interface ExecutorGetTaskParams { id: string; historyLength?: number }
 
-/** Same filters and paging as task_list (docs/a2a-binding.md). */
+/** Same filters and paging as task_list. */
 export interface ExecutorListTasksParams {
   contextId?: string;
   state?: ShortState;

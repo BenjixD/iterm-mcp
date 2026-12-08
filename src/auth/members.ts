@@ -6,7 +6,7 @@ import { defaultHome } from '../projects/ProjectStore.js';
 import { TokenStore } from './TokenStore.js';
 
 /**
- * Bearer tokens of the local members (docs/a2a-local.md, "Member tokens").
+ * Bearer tokens of the local members.
  * Every pane member, the orchestrator included, has one. Its sha256 is in
  * tokens.json like a remote member's, and the token itself is in
  * $ITERM_MCP_HOME/projects/<id>/a2a/members.json (mode 0600, only the same

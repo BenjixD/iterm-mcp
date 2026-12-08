@@ -10,9 +10,8 @@ import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortS
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
 /**
- * Tasks between members of a project (the "data plane" in
- * docs/a2a-design.md), stored as A2A v1.0 Task objects (src/A2ATypes.ts) so
- * an A2A protocol binding can serve them as they are.
+ * Tasks between members of a project, stored as A2A v1.0 Task objects
+ * (src/a2a/types.ts) so an A2A protocol binding can serve them as they are.
  *
  * The A2A daemon (src/a2a/daemon.ts) is the only writer; other iterm-mcp
  * processes may read. The files, under $ITERM_MCP_HOME/projects/<projectId>/:
@@ -32,7 +31,7 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * are UUIDs (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
  * lists TEAM_EXTENSION_URI in `extensions`.
  *
- * The store does not decide who may do what; TaskService does (docs/a2a-local.md).
+ * The store does not decide who may do what; TaskService does.
  * It does reject changes to a task in a terminal state, except the monitor's
  * stalled flags. TaskService, remote.ts (through TaskMirror) and
  * WorkerMonitor write tasks through it.

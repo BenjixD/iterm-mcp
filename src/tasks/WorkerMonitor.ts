@@ -19,11 +19,11 @@ import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
  *   model opencode can't use, an agent whose process has quit (exited), or
  *   an agent that stopped for a long time with a task still open.
  *
- * It also looks for stalled tasks (docs/a2a-design.md, "Events and the
- * monitor"): an agent pane idle for a minute while it has an open task nobody
- * updated gets one nudge; if it is still idle and the task still not updated
- * two minutes later, the task is flagged stalled and worker.attention (kind
- * stalled) is written. The orchestrator is never nudged or flagged.
+ * It also looks for stalled tasks: an agent pane idle for a minute while it
+ * has an open task nobody updated gets one nudge; if it is still idle and the
+ * task still not updated two minutes later, the task is flagged stalled and
+ * worker.attention (kind stalled) is written. The orchestrator is never
+ * nudged or flagged.
  *
  * Only confirmed readings count: the same reading on two polls in a row.
  * Low-confidence states (unsent, starting) never produce events. What was

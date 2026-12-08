@@ -143,19 +143,61 @@ interface StreamContext {
   notify: Notify;
 }
 
-/** Serves one events/stream request until it is cancelled. */
-export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContext): Promise<Record<string, unknown>> {
+type StreamParamsData = z.infer<typeof StreamParams>;
+
+/** What a subscriber asked to see. */
+interface StreamFilter {
+  eventName: string;
+  labels?: string[];
+  states?: string[];
+  withMessage: boolean;
+}
+
+/** Checks the params of an events/stream request against the known events, projects and states. */
+function parseStreamRequest(hub: EventHub, raw: unknown): { params: StreamParamsData; projectId?: string; filter: StreamFilter } {
   const parsed = StreamParams.safeParse(raw);
   if (!parsed.success) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: parsed.error.message });
   const params = parsed.data;
-  if (!EVENT_TYPES.some(t => t.name === params.name)) throw new ProtocolError(NOT_FOUND, 'NotFound', { kind: 'event', name: params.name });
+  if (!EVENT_TYPES.some(type => type.name === params.name)) throw new ProtocolError(NOT_FOUND, 'NotFound', { kind: 'event', name: params.name });
   const projectId = params.arguments?.projectId;
   if (projectId && !hub.store.get(projectId)) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown project: ${projectId}` });
-  const labels = params.arguments?.labels;
-  const states = params.arguments?.states?.map(s => s.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
-  const badState = states?.find(s => !(SHORT_STATES as readonly string[]).includes(s));
-  if (badState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${badState}. Use one of ${SHORT_STATES.join(', ')}.` });
-  const withMessage = params.arguments?.withMessage === true;
+  const states = params.arguments?.states?.map(state => state.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
+  const unknownState = states?.find(state => !(SHORT_STATES as readonly string[]).includes(state));
+  if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${SHORT_STATES.join(', ')}.` });
+  return { params, projectId, filter: { eventName: params.name, labels: params.arguments?.labels, states, withMessage: params.arguments?.withMessage === true } };
+}
+
+/** Whether `event` is one the subscriber asked for. */
+function matchesFilter(event: LoggedEvent, filter: StreamFilter): boolean {
+  if (event.name !== filter.eventName) return false;
+  const { labels, states, withMessage } = filter;
+  // Worker events match by the worker's label, task events by the sender's or the assignee's.
+  if (labels) {
+    const matchesLabel = event.name === 'task.updated'
+      ? labels.includes(String(event.data.from)) || labels.includes(String(event.data.to))
+      : labels.includes(String(event.data.label));
+    if (!matchesLabel) return false;
+  }
+  // states and withMessage only narrow task.updated, and never hide a stalled flag.
+  if (event.name !== 'task.updated' || event.data.stalled === true) return true;
+  const stateMatches = !states || states.includes(toShortState((event.data.status as { state: TaskState }).state));
+  return stateMatches && (!withMessage || Boolean(event.data.summary));
+}
+
+/** Where a new stream starts reading: from its cursor if it has a valid one, else from now. */
+function startingPositions(hub: EventHub, projectIds: string[], cursor: string | null | undefined, maxAgeMs: number | undefined): { positions: Positions; truncated: boolean } {
+  const fromNow = () => Object.fromEntries(projectIds.map(id => [id, hub.log.lastSeq(id)]));
+  if (!cursor) return { positions: fromNow(), truncated: false };
+  const decoded = decodeCursor(cursor);
+  // Not a cursor we minted: start from now and say events may be missing.
+  if (!decoded) return { positions: fromNow(), truncated: true };
+  const { start, truncated } = hub.log.resume(projectIds, decoded, maxAgeMs);
+  return { positions: start, truncated };
+}
+
+/** Serves one events/stream request until it is cancelled. */
+export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContext): Promise<Record<string, unknown>> {
+  const { params, projectId, filter } = parseStreamRequest(hub, raw);
 
   const meta = { [SUBSCRIPTION_ID_KEY]: ctx.id };
   // The project list is read from projects.json, so a stream without a projectId looks again only every projectsMs.
@@ -169,18 +211,7 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
     }
     return known;
   };
-  let positions: Positions;
-  let truncated = false;
-  const decoded = params.cursor ? decodeCursor(params.cursor) : undefined;
-  if (!params.cursor) {
-    positions = Object.fromEntries(projectIds().map(id => [id, hub.log.lastSeq(id)]));
-  } else if (!decoded) {
-    // Not a cursor we minted: start from now and say events may be missing.
-    positions = Object.fromEntries(projectIds().map(id => [id, hub.log.lastSeq(id)]));
-    truncated = true;
-  } else {
-    ({ start: positions, truncated } = hub.log.resume(projectIds(), decoded, params.maxAgeMs));
-  }
+  const { positions, truncated } = startingPositions(hub, projectIds(), params.cursor, params.maxAgeMs);
   // The heartbeat is the liveness signal; keep it under common idle timeouts.
   const heartbeatMs = Math.min(60_000, Math.max(5_000, params.heartbeatMs ?? 30_000));
 
@@ -191,14 +222,6 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   };
   await send('notifications/events/active', { cursor: encodeCursor(positions), truncated, heartbeatMs });
 
-  // Worker events match by the worker's label, task events by the sender's or the assignee's.
-  const matchesLabels = (e: LoggedEvent) => !labels || (e.name === 'task.updated'
-    ? labels.includes(String(e.data.from)) || labels.includes(String(e.data.to))
-    : labels.includes(String(e.data.label)));
-  // states and withMessage only narrow task.updated, and never hide a stalled flag.
-  const matchesTaskFilter = (e: LoggedEvent) => e.name !== 'task.updated' || e.data.stalled === true
-    || ((!states || states.includes(toShortState((e.data.status as { state: TaskState }).state))) && (!withMessage || Boolean(e.data.summary)));
-  const matches = (e: LoggedEvent) => e.name === params.name && matchesLabels(e) && matchesTaskFilter(e);
   const sizes = new Map<string, number>();
   const drain = async () => {
     for (const id of projectIds()) {
@@ -211,7 +234,7 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
       for (const e of hub.log.after(id, positions[id])) {
         positions[id] = e.seq;
         // Every event carries a cursor; events of other types still move it on.
-        if (matches(e)) await send('notifications/events/event', { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: e.data, cursor: encodeCursor(positions) });
+        if (matchesFilter(e, filter)) await send('notifications/events/event', { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: e.data, cursor: encodeCursor(positions) });
       }
     }
     if (Date.now() - lastSentAt >= heartbeatMs) await send('notifications/events/heartbeat', { cursor: encodeCursor(positions) });

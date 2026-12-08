@@ -1,7 +1,7 @@
 import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus } from './types.js';
 
 /**
- * What a remote A2A caller may see (docs/a2a-phase2.md, section 2): Tasks and
+ * What a remote A2A caller may see: Tasks and
  * Messages without local-only data. Which tasks it may see is TaskService.canSee.
  * Under metadata[TEAM_EXTENSION_URI] only `from` and `to` are kept: no pane
  * ids, stalled flags, project ids or remote-mirroring details.

@@ -6,8 +6,7 @@ import { withProjectLock } from '../shared/lock.js';
 import ProjectStore, { ProjectSession, defaultHome } from '../projects/ProjectStore.js';
 
 /**
- * Bearer tokens for A2A callers (docs/a2a-phase2.md, section 3; docs/a2a-local.md,
- * "Tokens"). Only the sha256 of a token is stored, in
+ * Bearer tokens for A2A callers. Only the sha256 of a token is stored, in
  * $ITERM_MCP_HOME/projects/<id>/a2a/tokens.json (mode 0600). The token decides
  * who the sender is: the label it was issued for.
  *

@@ -18,7 +18,7 @@ import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 
 /**
- * Remote A2A agents as assignees (docs/a2a-phase2.md, section 4): the
+ * Remote A2A agents as assignees: the
  * RemoteGateway the daemon hosts. A task sent to a remote member is posted
  * with SendMessage (returnImmediately), mirrored into the TaskStore as R-<n>,
  * and followed until it is terminal. Every change goes through
