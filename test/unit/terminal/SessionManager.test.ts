@@ -1,5 +1,6 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager, { type CreateSessionOptions } from '../../../src/terminal/SessionManager.js';
+import { createGridScript } from '../../../src/terminal/sessionScripts.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 describe('SessionManager.createSession', () => {
@@ -44,7 +45,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('splits 4 columns by bisection for even widths', () => {
-    const script = manager.buildCreateScript('window', 1, 4);
+    const script = createGridScript('window', 1, 4);
     const splits = script.split('\n').filter(l => l.includes('split vertically')).map(l => l.trim());
     expect(splits).toEqual([
       'tell s_0_0 to set s_0_2 to (split vertically with default profile)',
@@ -56,7 +57,7 @@ describe('SessionManager.createSession', () => {
   test('every grid variable is defined before it is used', () => {
     for (let rows = 1; rows <= 3; rows++) {
       for (let cols = 1; cols <= 4; cols++) {
-        const script = manager.buildCreateScript('window', rows, cols);
+        const script = createGridScript('window', rows, cols);
         const defined = new Set();
         for (const line of script.split('\n')) {
           const used = [...line.matchAll(/tell (s_\d_\d)/g)].map(m => m[1]);
@@ -92,7 +93,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('splits the focused session when not running inside iTerm', () => {
-    const script = manager.buildCreateScript('current', 1, 2);
+    const script = createGridScript('current', 1, 2);
     expect(script).not.toContain('repeat with w in windows');
     expect(script).toContain('set s_0_0 to current session of targetWindow');
   });
@@ -113,7 +114,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('uses and escapes a named profile', () => {
-    const script = manager.buildCreateScript('window', 1, 2, 'My "Dev" \\ Profile');
+    const script = createGridScript('window', 1, 2, 'My "Dev" \\ Profile');
     expect(script).toContain('create window with profile "My \\"Dev\\" \\\\ Profile"');
     expect(script).toContain('split vertically with profile "My \\"Dev\\" \\\\ Profile"');
   });
@@ -172,7 +173,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const manager = new SessionManager(runner);
     await manager.listSessions();
     await manager.closeSession('ABC');
-    scripts.push(manager.buildCreateScript('current', 2, 2, undefined, { sessionId: 'ABC' }));
+    scripts.push(createGridScript('current', 2, 2, undefined, { sessionId: 'ABC' }));
     for (const script of scripts) expect(script).not.toContain('contents of');
   });
 

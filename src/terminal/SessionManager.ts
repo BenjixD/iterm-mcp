@@ -4,20 +4,21 @@
  * into or reading panes.
  */
 
-import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
 import { callerSessionId } from './caller.js';
-
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './layout.js';
+import {
+  LIST_SESSIONS_SCRIPT, SessionLocation, WorkerCell, addWorkersScript, closePaneScript, createGridScript, createWorkersScript,
+  newWindowScript, outputLines, paneSizeScript, parseWorkerCells,
+} from './sessionScripts.js';
 
-/** Pause after splitting, before reading the new panes' sizes: iTerm resizes them a moment later. */
-const SPLIT_SETTLE_SECONDS = 0.2;
 /** How often a new window's size is read before giving up on it settling. */
 const MAX_WINDOW_SIZE_CHECKS = 8;
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
 
-export type SessionLocation = 'current' | 'window' | 'tab';
+export type { SessionLocation };
 
 export interface CreateSessionOptions {
   location?: SessionLocation;
@@ -62,7 +63,7 @@ export interface WorkerPanesResult {
   /** The pane that was split ("side" and "bottom"): the orchestrator's own. */
   orchestratorSessionId?: string;
   /** In order. `strip` is the row ("side", "window") or column ("bottom"); `size` is columns x rows. */
-  workers: Array<{ sessionId: string; strip: number; index: number; size: string }>;
+  workers: WorkerCell[];
   /** With addTo: the worker pane that was split to make room. */
   addedTo?: string;
   /** False when even the best layout leaves workers smaller than MIN_WORKER_COLUMNS x MIN_WORKER_ROWS. */
@@ -77,86 +78,6 @@ export interface SessionInfo {
   tty: string;
   isCurrent: boolean;
 }
-
-/** Worker panes from script output lines of the form "id|strip|index|columnsxrows". */
-function parseWorkerCells(cells: string[]): WorkerPanesResult['workers'] {
-  return cells.map(cell => {
-    const [sessionId, strip, index, size] = cell.split('|');
-    return { sessionId, strip: Number(strip), index: Number(index), size };
-  });
-}
-
-/** The AppleScript clause that picks the profile for a new window, tab or split. */
-function profileClause(profile?: string): string {
-  return profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
-}
-
-/** The non-empty, trimmed lines of a script's output. */
-function outputLines(stdout: string): string[] {
-  return stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-}
-
-/**
- * Lists every pane as "ROW<tab>window<tab>tab<tab>id<tab>name<tab>tty<tab>isCurrent" lines, and
- * every window, tab or pane it fails to read as an "ERR<tab>message" line, so one broken window
- * doesn't hide the rest. Windows are read by unique id, tabs and panes by position inside each
- * window (see findSessionLines).
- */
-const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
-  set sep to (ASCII character 9)
-  set currentId to ""
-  try
-    set currentId to id of current session of current window
-  end try
-  set out to ""
-  -- Windows by unique id, read once; tabs and panes by position inside each
-  -- window (see findSessionLines). Errors are reported, not swallowed.
-  set winIds to (get id of windows)
-  repeat with wi from 1 to (count of winIds)
-    set wid to item wi of winIds
-    try
-      set w to window id wid
-      repeat with ti from 1 to (count of tabs of w)
-        -- One Apple event per property and tab, not per pane; if that fails,
-        -- fall back to reading the panes of this tab one at a time.
-        set bulk to false
-        try
-          set sessionIds to (get id of sessions of tab ti of w)
-          set paneNames to (get name of sessions of tab ti of w)
-          set paneTtys to (get tty of sessions of tab ti of w)
-          set bulk to ((count of paneNames) is (count of sessionIds)) and ((count of paneTtys) is (count of sessionIds))
-        end try
-        if bulk then
-          repeat with si from 1 to (count of sessionIds)
-            try
-              set sid to item si of sessionIds
-              set isCur to "false"
-              if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
-            on error errMsg number errNum
-              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-            end try
-          end repeat
-        else
-          repeat with si from 1 to (count of sessions of tab ti of w)
-            try
-              set s to session si of tab ti of w
-              set sid to id of s
-              set isCur to "false"
-              if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
-            on error errMsg number errNum
-              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-            end try
-          end repeat
-        end if
-      end repeat
-    on error errMsg number errNum
-      set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed
-    end try
-  end repeat
-  return out
-end tell`;
 
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
@@ -195,7 +116,7 @@ export default class SessionManager {
     const rows = validateDimension('rows', options.rows ?? 1, MAX_ROWS);
     const columns = validateDimension('columns', options.columns ?? 1, MAX_COLUMNS);
 
-    const script = this.buildCreateScript(location, rows, columns, options.profile, {
+    const script = createGridScript(location, rows, columns, options.profile, {
       sessionId: explicitId ?? callerSessionId(),
       strict: Boolean(explicitId),
     });
@@ -228,112 +149,12 @@ export default class SessionManager {
     return result;
   }
 
-  /**
-   * Builds the AppleScript that creates the window/tab and its split panes.
-   * Output: first line is "<window id>|<note>" (the note is "fallback:..." when
-   * the pane to split wasn't found and the focused one was split; otherwise
-   * empty), followed by one session id per line in row-major order.
-   */
-  buildCreateScript(
-    location: SessionLocation,
-    rows: number,
-    columns: number,
-    profile?: string,
-    current: { sessionId?: string; strict?: boolean } = {}
-  ): string {
-    const withProfile = profileClause(profile);
-
-    const name = (r: number, c: number) => `s_${r}_${c}`;
-    const lines: string[] = [];
-
-    if (location === 'current') {
-      // Split an existing session in place; it stays the top-left pane.
-      lines.push(`set ${name(0, 0)} to missing value`);
-      lines.push(`set lookupErrors to ""`);
-      if (current.sessionId) {
-        lines.push(...findSessionLines(current.sessionId, name(0, 0), 'targetWindow'));
-      }
-      if (current.sessionId && current.strict) {
-        lines.push(notFoundLine(current.sessionId, name(0, 0)));
-      } else {
-        // Say so in the output when falling back, rather than silently
-        // splitting whichever pane has focus.
-        lines.push(`if ${name(0, 0)} is missing value then`);
-        lines.push(`  if (count of windows) is 0 then error "No iTerm window is open to split"`);
-        lines.push(`  set fallbackNote to "fallback:" & lookupErrors`);
-        lines.push(`  set targetWindow to current window`);
-        lines.push(`  set ${name(0, 0)} to current session of targetWindow`);
-        lines.push(`end if`);
-      }
-    } else if (location === 'window') {
-      lines.push(`set targetWindow to (create window ${withProfile})`);
-      lines.push(`set ${name(0, 0)} to current session of targetWindow`);
-    } else {
-      lines.push(`if (count of windows) is 0 then`);
-      lines.push(`  set targetWindow to (create window ${withProfile})`);
-      lines.push(`  set ${name(0, 0)} to current session of targetWindow`);
-      lines.push(`else`);
-      lines.push(`  set targetWindow to current window`);
-      lines.push(`  tell targetWindow to set newTab to (create tab ${withProfile})`);
-      lines.push(`  set ${name(0, 0)} to current session of newTab`);
-      lines.push(`end if`);
-    }
-
-    // iTerm halves a pane on every split. Bisecting recursively keeps the panes
-    // as even as possible (exactly even for 1, 2 and 4; 1/4,1/4,1/2 for 3).
-    const bisect = (from: number, to: number, split: (src: number, dst: number) => void) => {
-      if (to <= from) return;
-      const mid = from + Math.ceil((to - from + 1) / 2);
-      split(from, mid);
-      bisect(from, mid - 1, split);
-      bisect(mid, to, split);
-    };
-
-    // 1. Columns across the top row (vertical dividers).
-    bisect(0, columns - 1, (src, dst) => {
-      lines.push(`tell ${name(0, src)} to set ${name(0, dst)} to (split vertically ${withProfile})`);
-    });
-
-    // 2. Rows within each column (horizontal dividers).
-    for (let c = 0; c < columns; c++) {
-      bisect(0, rows - 1, (src, dst) => {
-        lines.push(`tell ${name(src, c)} to set ${name(dst, c)} to (split horizontally ${withProfile})`);
-      });
-    }
-
-    // Focus the top-left pane so un-targeted tools act on it.
-    lines.push(`tell ${name(0, 0)} to select`);
-
-    const outputParts = ['((id of targetWindow) as string) & "|" & fallbackNote'];
-    for (let r = 0; r < rows; r++) {
-      for (let c = 0; c < columns; c++) {
-        outputParts.push(`(id of ${name(r, c)})`);
-      }
-    }
-    lines.push(`return ${outputParts.join(' & linefeed & ')}`);
-
-    return `${LOOKUP_DETAIL_HANDLER}
-tell application "iTerm2"
-  ${location === 'current' ? '' : 'activate'}
-  set fallbackNote to ""
-  ${lines.join('\n  ')}
-end tell`;
-  }
-
   /** A pane's size in characters: the given one, else this server's own, else the focused one. */
   async paneSize(sessionId?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
     const id = sessionId ? validateSessionId(sessionId) : callerSessionId();
-    const script = `${LOOKUP_DETAIL_HANDLER}
-tell application "iTerm2"
-  set targetSession to missing value
-  set lookupErrors to ""
-  ${id ? findSessionLines(id).join('\n  ') : ''}
-  ${id && sessionId ? notFoundLine(id) : ''}
-  if targetSession is missing value then set targetSession to current session of current window
-  return (id of targetSession) & "|" & (columns of targetSession) & "|" & (rows of targetSession)
-end tell`;
-    const [sid, columns, rows] = (await retryTransient(() => this.run(script))).trim().split('|');
-    return { sessionId: sid, columns: Number(columns), rows: Number(rows) };
+    const stdout = await retryTransient(() => this.run(paneSizeScript(id, Boolean(sessionId))));
+    const [foundId, columns, rows] = stdout.trim().split('|');
+    return { sessionId: foundId, columns: Number(columns), rows: Number(rows) };
   }
 
   /**
@@ -365,18 +186,15 @@ end tell`;
       const plan = planLayout(workers, target.columns, target.rows, 'window');
       return this.createFromPlan(plan, target.sessionId, profile);
     }
-    const layout: WorkerLayout = stack ? 'side' : 'bottom';
-    const withProfile = profileClause(profile);
-    const split = stack ? 'split horizontally' : 'split vertically';
-    const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
-    for (let i = 1; i <= workers; i++) lines.push(`tell c_${i - 1} to set c_${i} to (${split} ${withProfile})`);
-    lines.push(`delay ${SPLIT_SETTLE_SECONDS}`);
-    const out = [`((id of targetWindow) as string) & "|"`];
-    for (let i = 1; i <= workers; i++) out.push(`(id of c_${i}) & "|0|${i}|" & (columns of c_${i}) & "x" & (rows of c_${i})`);
-    lines.push(`return ${out.join(' & linefeed & ')}`);
-    const stdout = await this.run(`${LOOKUP_DETAIL_HANDLER}\ntell application "iTerm2"\n  ${lines.join('\n  ')}\nend tell`);
+    const stdout = await this.run(addWorkersScript(target.sessionId, workers, stack, profile));
     const [header, ...cells] = outputLines(stdout);
-    return { windowId: (header ?? '').split('|')[0], layout, workers: parseWorkerCells(cells), readable: true, addedTo: target.sessionId };
+    return {
+      windowId: (header ?? '').split('|')[0],
+      layout: stack ? 'side' : 'bottom',
+      workers: parseWorkerCells(cells),
+      readable: true,
+      addedTo: target.sessionId,
+    };
   }
 
   /**
@@ -384,7 +202,7 @@ end tell`;
    * window reports a default size for a moment before iTerm sizes it.
    */
   private async openWindow(profile?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
-    const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${profileClause(profile)})\n  return id of current session of w\nend tell`)).trim();
+    const sessionId = (await this.run(newWindowScript(profile))).trim();
     let last = await this.paneSize(sessionId);
     for (let check = 0; check < MAX_WINDOW_SIZE_CHECKS; check++) {
       await sleep(this.settlePollMs);
@@ -403,7 +221,7 @@ end tell`;
       plan = planLayout(count, win.columns, win.rows, 'window');
       orchestratorId = win.sessionId;
     }
-    const stdout = await this.run(this.buildWorkerScript(plan, orchestratorId, profile));
+    const stdout = await this.run(createWorkersScript(plan, orchestratorId, profile));
     const [header, ...cells] = outputLines(stdout);
     const [windowId, orchestrator] = (header ?? '').split('|');
     const count = plan.strips.reduce((a, b) => a + b, 0);
@@ -417,44 +235,6 @@ end tell`;
       workers: parseWorkerCells(cells),
       readable: plan.readable,
     };
-  }
-
-  private buildWorkerScript(plan: LayoutPlan, orchestratorId: string, profile?: string): string {
-    const withProfile = profileClause(profile);
-    const byRows = plan.layout !== 'bottom';
-    const stripSplit = byRows ? 'split horizontally' : 'split vertically';
-    const cellSplit = byRows ? 'split vertically' : 'split horizontally';
-    const lines: string[] = [];
-    // In a "window" plan, orchestratorId is the new window's first pane (see createFromPlan): fill that window.
-    const first = plan.layout === 'window' ? 'c_0_0' : 'orch';
-    lines.push(`set lookupErrors to ""`);
-    lines.push(...findSessionLines(validateSessionId(orchestratorId), first, 'targetWindow'));
-    lines.push(notFoundLine(orchestratorId, first));
-    if (plan.layout !== 'window') {
-      lines.push(`tell orch to set c_0_0 to (${plan.layout === 'side' ? 'split vertically' : 'split horizontally'} ${withProfile})`);
-    }
-    // Strips first, each split from the previous one so they stay in order;
-    // then the cells within each strip.
-    for (let s = 1; s < plan.strips.length; s++) {
-      lines.push(`tell c_${s - 1}_0 to set c_${s}_0 to (${stripSplit} ${withProfile})`);
-    }
-    plan.strips.forEach((count, s) => {
-      for (let i = 1; i < count; i++) lines.push(`tell c_${s}_${i - 1} to set c_${s}_${i} to (${cellSplit} ${withProfile})`);
-    });
-    if (plan.layout !== 'window') lines.push(`tell orch to select`);
-    lines.push(`delay ${SPLIT_SETTLE_SECONDS}`);
-    const out = [`((id of targetWindow) as string) & "|" & ${plan.layout === 'window' ? '""' : '(id of orch)'}`];
-    plan.strips.forEach((count, s) => {
-      for (let i = 0; i < count; i++) {
-        out.push(`(id of c_${s}_${i}) & "|${s}|${i}|" & (columns of c_${s}_${i}) & "x" & (rows of c_${s}_${i})`);
-      }
-    });
-    lines.push(`return ${out.join(' & linefeed & ')}`);
-    return `${LOOKUP_DETAIL_HANDLER}
-tell application "iTerm2"
-  ${plan.layout === 'window' ? 'activate' : ''}
-  ${lines.join('\n  ')}
-end tell`;
   }
 
   /** Lists every session in every iTerm2 window. */
@@ -518,13 +298,7 @@ end tell`;
 
   /** Closes a single session (pane) by id. */
   async closeSession(sessionId: string): Promise<void> {
-    const id = validateSessionId(sessionId);
-    const script = `${LOOKUP_DETAIL_HANDLER}
-tell application "iTerm2"
-  ${findSessionLines(id).join('\n  ')}
-  ${notFoundLine(id)}
-  close targetSession
-end tell`;
+    const script = closePaneScript(validateSessionId(sessionId));
     await retryTransient(() => this.run(script));
   }
 
