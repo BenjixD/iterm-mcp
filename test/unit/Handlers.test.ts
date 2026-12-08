@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import { handlers, runTool } from '../../src/handlers/index.js';
 import { listTools } from '../../src/toolSchemas.js';
 import { isTaskTool } from '../../src/TaskTools.js';
-import { isTokenTool } from '../../src/a2a/tokens.js';
+import { isTokenTool } from '../../src/a2a/tokenTools.js';
 
 // Tools a handler still accepts but tools/list no longer shows.
 const UNLISTED = ['close_session', 'launch_agent'];
