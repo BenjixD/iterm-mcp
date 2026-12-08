@@ -11,19 +11,19 @@ import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import {
-  SHORT_STATES,
+  TASK_STATE_NAMES,
   TEAM_EXTENSION_URI,
   ItermMessageMeta,
   Message,
   Part,
-  ShortState,
+  TaskStateName,
   Task,
   TaskState,
   isInterruptedState,
   isTerminalState,
   itermMeta,
   messageText,
-  toShortState,
+  toTaskStateName,
   toTaskState,
 } from '../a2a/types.js';
 
@@ -39,7 +39,7 @@ import {
  */
 
 /** States that need a message (the question, the result, the reason), and whose change the sender must act on, so it gets a nudge if it is a worker. */
-const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
@@ -149,7 +149,7 @@ function compactTask(task: Task) {
     id: task.id,
     from: meta.from,
     to: meta.to,
-    state: toShortState(task.status.state),
+    state: toTaskStateName(task.status.state),
     ...(meta.stalled ? { stalled: true } : {}),
     lastMessage: lastMessageText(task),
     artifacts: (task.artifacts ?? []).map(a => ({
@@ -169,7 +169,7 @@ function taskView(task: Task, historyLength?: number) {
     contextId: task.contextId,
     from: meta.from,
     to: meta.to,
-    state: toShortState(task.status.state),
+    state: toTaskStateName(task.status.state),
     ...(meta.stalled ? { stalled: true } : {}),
     createdAt: meta.createdAt,
     updatedAt: task.status.timestamp,
@@ -440,7 +440,7 @@ export default class TaskService {
     const from = str(args.from, 'from');
     const to = str(args.to, 'to');
     const rawState = str(args.state, 'state');
-    if (rawState !== undefined && !SHORT_STATES.includes(rawState as ShortState)) throw new Error(`state must be one of ${SHORT_STATES.join(', ')}`);
+    if (rawState !== undefined && !TASK_STATE_NAMES.includes(rawState as TaskStateName)) throw new Error(`state must be one of ${TASK_STATE_NAMES.join(', ')}`);
     const after = str(args.statusTimestampAfter, 'statusTimestampAfter');
     if (after !== undefined && Number.isNaN(Date.parse(after))) throw new Error('statusTimestampAfter must be an ISO 8601 timestamp, e.g. 2026-12-05T10:00:00Z');
 
@@ -459,7 +459,7 @@ export default class TaskService {
       ...(contextId ? { contextId } : {}),
       ...(from ? { from } : {}),
       ...(to ? { to } : {}),
-      ...(rawState ? { states: [toTaskState(rawState as ShortState)] } : {}),
+      ...(rawState ? { states: [toTaskState(rawState as TaskStateName)] } : {}),
       ...(after ? { statusTimestampAfter: after } : {}),
     }).filter(t => this.canSee(caller, t));
 
@@ -486,13 +486,13 @@ export default class TaskService {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
     if (caller.label !== meta.to) throw new Error(`Not allowed: only the assignee (${meta.to}) can update ${taskId}.`);
-    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; a finished task can't be updated.`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toTaskStateName(task.status.state)}; a finished task can't be updated.`);
 
     const rawState = str(args.state, 'state');
-    if (rawState !== undefined && !UPDATE_STATES.includes(rawState as ShortState)) {
+    if (rawState !== undefined && !UPDATE_STATES.includes(rawState as TaskStateName)) {
       throw new Error(`state must be one of ${UPDATE_STATES.join(', ')}`);
     }
-    const state = rawState as ShortState | undefined;
+    const state = rawState as TaskStateName | undefined;
     const message = str(args.message, 'message');
     if (state && MESSAGE_STATES.includes(state) && !message) {
       throw new Error(`state ${state} needs a message: ${state === 'input-required' || state === 'auth-required' ? 'the question' : state === 'completed' ? 'the one-sentence result' : 'the reason'}.`);
@@ -507,7 +507,7 @@ export default class TaskService {
       ...(message ? { message } : {}),
       ...(artifacts?.length ? { artifacts } : {}),
     });
-    const short = toShortState(updated.status.state);
+    const short = toTaskStateName(updated.status.state);
     const result: Record<string, unknown> = { taskId, state: short };
     if (state && MESSAGE_STATES.includes(state)) {
       Object.assign(result, await this.nudge(caller, meta.from, `${taskId} ${state}: ${summarize(message!)}`));
@@ -523,7 +523,7 @@ export default class TaskService {
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
     if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; use task_update to answer.`);
-    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; send a new task instead.`);
+    if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toTaskStateName(task.status.state)}; send a new task instead.`);
     if (meta.remote) return this.replyToRemote(caller, task, message);
 
     const updated = this.store.update(caller.project.id, taskId, {
@@ -539,7 +539,7 @@ export default class TaskService {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
-    if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toShortState(task.status.state)}.`);
+    if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toTaskStateName(task.status.state)}.`);
     if (meta.remote) return this.cancelOnRemote(caller, task, reason);
 
     const updated = this.store.update(caller.project.id, taskId, {

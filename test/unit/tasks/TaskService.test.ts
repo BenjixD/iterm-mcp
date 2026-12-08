@@ -8,7 +8,7 @@ import TaskStore, { summarize } from '../../../src/tasks/TaskStore.js';
 import TaskService, { toArtifactInput } from '../../../src/tasks/TaskService.js';
 import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
-import { TEAM_EXTENSION_URI, toShortState } from '../../../src/a2a/types.js';
+import { TEAM_EXTENSION_URI, toTaskStateName } from '../../../src/a2a/types.js';
 
 /** A tool result: JSON of whatever shape the tool returns. */
 type Result = any;
@@ -42,11 +42,11 @@ const run = async (svc: TaskService, name: string, args: Args = {}): Promise<Res
     case 'task_wait': return svc.wait(caller, args);
     case 'task_reply': {
       const { task, nudge } = await svc.replyTo(caller, args.taskId, args.message);
-      return { taskId: args.taskId, state: toShortState(task.status.state), ...nudge };
+      return { taskId: args.taskId, state: toTaskStateName(task.status.state), ...nudge };
     }
     case 'task_cancel': {
       const { task, nudge } = await svc.cancelAs(caller, args.taskId, args.reason);
-      return { taskId: args.taskId, state: toShortState(task.status.state), ...nudge };
+      return { taskId: args.taskId, state: toTaskStateName(task.status.state), ...nudge };
     }
   }
 };
@@ -184,7 +184,7 @@ describe('task_send', () => {
     expect(r.reason).toMatch(/shell/);
     expect(r.reason).toMatch(/relaunch_agent/);
     expect(store.get('team', 'T-1')?.status.state).toBe('TASK_STATE_SUBMITTED');
-    expect(toShortState(store.get('team', 'T-1')!.status.state)).toBe('submitted');
+    expect(toTaskStateName(store.get('team', 'T-1')!.status.state)).toBe('submitted');
   });
 
   test('a reply, a cancel and a state nudge are refused the same way, and a running agent is still nudged', async () => {

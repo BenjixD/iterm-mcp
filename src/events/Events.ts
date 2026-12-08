@@ -4,7 +4,7 @@ import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import { ATTENTION_KINDS } from './types.js';
-import { SHORT_STATES, TASK_STATES, toShortState, type TaskState } from '../a2a/types.js';
+import { TASK_STATE_NAMES, TASK_STATES, toTaskStateName, type TaskState } from '../a2a/types.js';
 
 /**
  * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
@@ -82,7 +82,7 @@ const taskInputSchema = {
   properties: {
     projectId: { type: 'string', description: 'Only this project\'s tasks. Omit for every project.' },
     labels: { type: 'array', items: { type: 'string' }, description: 'Only tasks sent by or assigned to these members (by label).' },
-    states: { type: 'array', items: { type: 'string', enum: [...SHORT_STATES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
+    states: { type: 'array', items: { type: 'string', enum: [...TASK_STATE_NAMES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
     withMessage: { type: 'boolean', description: 'Only changes that came with a message (a summary). Omit or false for all. Updates flagged stalled are always delivered.' },
   },
 };
@@ -162,8 +162,8 @@ function parseStreamRequest(hub: EventHub, raw: unknown): { params: StreamParams
   const projectId = params.arguments?.projectId;
   if (projectId && !hub.store.get(projectId)) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown project: ${projectId}` });
   const states = params.arguments?.states?.map(state => state.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
-  const unknownState = states?.find(state => !(SHORT_STATES as readonly string[]).includes(state));
-  if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${SHORT_STATES.join(', ')}.` });
+  const unknownState = states?.find(state => !(TASK_STATE_NAMES as readonly string[]).includes(state));
+  if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${TASK_STATE_NAMES.join(', ')}.` });
   return { params, projectId, filter: { eventName: params.name, labels: params.arguments?.labels, states, withMessage: params.arguments?.withMessage === true } };
 }
 
@@ -180,7 +180,7 @@ function matchesFilter(event: LoggedEvent, filter: StreamFilter): boolean {
   }
   // states and withMessage only narrow task.updated, and never hide a stalled flag.
   if (event.name !== 'task.updated' || event.data.stalled === true) return true;
-  const stateMatches = !states || states.includes(toShortState((event.data.status as { state: TaskState }).state));
+  const stateMatches = !states || states.includes(toTaskStateName((event.data.status as { state: TaskState }).state));
   return stateMatches && (!withMessage || Boolean(event.data.summary));
 }
 

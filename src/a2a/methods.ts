@@ -3,7 +3,7 @@ import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import type { Project, ProjectSession } from '../projects/types.js';
 import type TaskService from '../tasks/TaskService.js';
 import type { Caller, NudgeResult } from '../tasks/TaskService.js';
-import { PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toShortState } from './types.js';
+import { PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toTaskStateName } from './types.js';
 import type { RemoteGateway } from './contracts.js';
 import { sendJson } from './http.js';
 import { RPC_CODES, RpcError, RpcRequest, a2aError, invalidParams, rpcResult } from './jsonrpc.js';
@@ -173,7 +173,7 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
     }
     const args: Params = {};
     for (const key of ['contextId', 'statusTimestampAfter', 'pageToken', 'includeArtifacts']) if (params[key] !== undefined && params[key] !== null && params[key] !== '') args[key] = params[key];
-    if (typeof status === 'string' && isTaskState(status)) args.state = toShortState(status);
+    if (typeof status === 'string' && isTaskState(status)) args.state = toTaskStateName(status);
     if (params.pageSize !== undefined && params.pageSize !== null && params.pageSize !== 0) args.pageSize = params.pageSize;
     const historyLength = countParam(params, 'historyLength');
     if (historyLength !== undefined) args.historyLength = historyLength;
@@ -202,7 +202,7 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
     const id = textParam(ctx.params, 'id');
     const task = visibleTask(ctx, id);
     if (isTerminalState(task.status.state)) {
-      throw a2aError('UnsupportedOperationError', `Task ${id} is already ${toShortState(task.status.state)}; subscribe to a task that is still open`, { taskId: id });
+      throw a2aError('UnsupportedOperationError', `Task ${id} is already ${toTaskStateName(task.status.state)}; subscribe to a task that is still open`, { taskId: id });
     }
     openSse(ctx.res);
     await streamTask(streamDeps, ctx.res, ctx.request.id, ctx.project.id, id, ctx.signal);

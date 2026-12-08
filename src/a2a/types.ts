@@ -282,19 +282,19 @@ export interface ItermMessageMeta {
 }
 
 /** Friendly state names the MCP tools accept and show; the store only holds TaskState. */
-export type ShortState =
+export type TaskStateName =
   | 'submitted' | 'working' | 'input-required' | 'auth-required'
   | 'completed' | 'failed' | 'canceled' | 'rejected';
 
-export function toTaskState(short: ShortState): TaskState {
-  return `TASK_STATE_${short.toUpperCase().replace('-', '_')}` as TaskState;
+export function toTaskState(name: TaskStateName): TaskState {
+  return `TASK_STATE_${name.toUpperCase().replace('-', '_')}` as TaskState;
 }
 
-export function toShortState(state: TaskState): ShortState {
-  return state.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as ShortState;
+export function toTaskStateName(state: TaskState): TaskStateName {
+  return state.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as TaskStateName;
 }
 
-export const SHORT_STATES: readonly ShortState[] = TASK_STATES.map(toShortState);
+export const TASK_STATE_NAMES: readonly TaskStateName[] = TASK_STATES.map(toTaskStateName);
 
 export function itermMeta(task: Task): ItermTaskMeta {
   return task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta;

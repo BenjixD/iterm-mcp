@@ -6,7 +6,7 @@ import EventLog from '../events/EventLog.js';
 import type { TaskEventData } from '../events/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
-import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
+import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toTaskStateName } from '../a2a/types.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
 /**
@@ -293,7 +293,7 @@ export default class TaskStore {
       const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
       const hasContent = input.state !== undefined || input.message !== undefined || (input.artifacts?.length ?? 0) > 0;
       if (hasContent && isTerminalState(task.status.state)) {
-        throw new Error(`UnsupportedOperationError: task ${taskId} is ${toShortState(task.status.state)} and can't be changed`);
+        throw new Error(`UnsupportedOperationError: task ${taskId} is ${toTaskStateName(task.status.state)} and can't be changed`);
       }
       const flagsOnly = !hasContent && (input.stalled !== undefined || input.stallNudged !== undefined);
       const now = new Date();
@@ -334,7 +334,7 @@ export default class TaskStore {
       let label: string;
       if (flagsOnly) label = input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
       else if (input.state !== undefined) {
-        label = fromSender && message && input.state === 'TASK_STATE_WORKING' ? 'reply' : toShortState(input.state);
+        label = fromSender && message && input.state === 'TASK_STATE_WORKING' ? 'reply' : toTaskStateName(input.state);
       } else label = message && fromSender ? 'reply' : 'update';
 
       // The arrow marks a change addressed to the other side: a question, a reply, a cancel.
