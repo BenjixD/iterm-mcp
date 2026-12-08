@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { ownSessionId, withCaller } from '../../../src/terminal/caller.js';
-import { senderMarkFor } from '../../../src/tasks/Sender.js';
+import { senderMarkFor } from '../../../src/tasks/sender.js';
 import {
   CallerDeps, PaneInfo, checkClaimedPane, clearCallerCache, newOpencodeSessionId, opencodeExecutable, opencodeSessionIdOf, paneRunsAgent, resolveOpencodeCaller, titleFromPaneName,
 } from '../../../src/agents/OpencodeCaller.js';

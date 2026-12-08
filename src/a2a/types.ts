@@ -171,7 +171,7 @@ interface AgentProvider {
 /**
  * A2A 4.4.1. Required arrays (supportedInterfaces, defaultInputModes,
  * defaultOutputModes, skills) must have at least one entry. Security fields
- * are left out until a network binding exists (phase 2).
+ * are left out (the daemon adds them to the card it serves).
  */
 export interface AgentCard {
   name: string;
@@ -286,12 +286,12 @@ export type ShortState =
   | 'submitted' | 'working' | 'input-required' | 'auth-required'
   | 'completed' | 'failed' | 'canceled' | 'rejected';
 
-export function toTaskState(s: ShortState): TaskState {
-  return `TASK_STATE_${s.toUpperCase().replace('-', '_')}` as TaskState;
+export function toTaskState(short: ShortState): TaskState {
+  return `TASK_STATE_${short.toUpperCase().replace('-', '_')}` as TaskState;
 }
 
-export function toShortState(s: TaskState): ShortState {
-  return s.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as ShortState;
+export function toShortState(state: TaskState): ShortState {
+  return state.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as ShortState;
 }
 
 export const SHORT_STATES: readonly ShortState[] = TASK_STATES.map(toShortState);

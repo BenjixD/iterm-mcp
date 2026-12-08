@@ -1,9 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { issueRemoteToken } from '../../../src/auth/tokens.js';
+import { issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { join } from 'node:path';
 import { A2A_ERROR_CODES, TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import type { UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
+import { buildAgentCard } from '../../../src/projects/agentCard.js';
+import type { Project } from '../../../src/projects/ProjectStore.js';
+import { servedCard } from '../../../src/a2a/server.js';
 import { API, client, makeWorld, userMessage } from '../../helpers/a2a.js';
 
 /** JSON-RPC bodies and results: the shape is what each test checks. */
@@ -637,5 +640,31 @@ describe('open request limit', () => {
     world.store.update('team', 'T-1', { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'done' });
     expect((await held).status).toBe(200);
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
+  });
+});
+
+describe('the served card', () => {
+  const project: Project = { id: 'team', name: 'Team', createdAt: 't', sessions: [{ sessionId: 'A', label: 'api', kind: 'agent', addedAt: 't' }] };
+
+  test('lists only the JSON-RPC interface, at the daemon address', () => {
+    const stored = buildAgentCard(project, project.sessions[0]);
+    const served = servedCard(stored, 4242, 'team', 'api');
+    expect(served.supportedInterfaces).toEqual([{ url: 'http://127.0.0.1:4242/p/team/agents/api/', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }]);
+    expect(stored.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
+    expect(stored.capabilities.streaming).toBe(false);
+    expect(served.capabilities.streaming).toBe(true);
+    expect(served.skills).toEqual(stored.skills);
+  });
+
+  test('replaces an old JSON-RPC interface instead of listing it twice', () => {
+    const stored = servedCard(buildAgentCard(project, project.sessions[0]), 1111, 'team', 'api');
+    const served = servedCard(stored, 2222, 'team', 'api');
+    expect(served.supportedInterfaces.filter(i => i.protocolBinding === 'JSONRPC')).toHaveLength(1);
+    expect(served.supportedInterfaces[0].url).toContain(':2222/');
+  });
+
+  test('encodes labels in the URL', () => {
+    const served = servedCard(buildAgentCard(project, project.sessions[0]), 1, 'team', 'a b');
+    expect(served.supportedInterfaces[0].url).toBe('http://127.0.0.1:1/p/team/agents/a%20b/');
   });
 });

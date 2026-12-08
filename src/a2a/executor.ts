@@ -6,7 +6,7 @@ import type { ExecutorGetTaskParams, ExecutorListTasksParams, ExecutorMethod, Ex
 import { RPC_CODES, RpcError, invalidParams } from './jsonrpc.js';
 
 /**
- * The executor API (docs/a2a-binding.md): what an agent hosted by the daemon
+ * The executor API: what an agent hosted by the daemon
  * calls to read its tasks, update them and wait for news, as JSON-RPC methods
  * under /_agent/p/<projectId>/<label>/ (server.ts authenticates the member).
  * Each method runs the task rules of TaskService for the caller and returns

@@ -1,15 +1,17 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from '../projects/ProjectStore.js';
-import EventLog, { withProjectLock } from '../events/EventLog.js';
+import EventLog from '../events/EventLog.js';
+import type { TaskEventData } from '../events/types.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { withProjectLock } from '../shared/lock.js';
 import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
 /**
- * Tasks between members of a project (the "data plane" in
- * docs/a2a-design.md), stored as A2A v1.0 Task objects (src/A2ATypes.ts) so
- * an A2A protocol binding can serve them as they are.
+ * Tasks between members of a project, stored as A2A v1.0 Task objects
+ * (src/a2a/types.ts) so an A2A protocol binding can serve them as they are.
  *
  * The A2A daemon (src/a2a/daemon.ts) is the only writer; other iterm-mcp
  * processes may read. The files, under $ITERM_MCP_HOME/projects/<projectId>/:
@@ -21,7 +23,7 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * - a2a-log.md            the human-readable team log (one line per change),
  *                         for a `tail -f` pane
  * - events.jsonl          the existing EventLog: every change appends a
- *                         `task.updated` event (TaskEventData)
+ *                         `task.updated` event (TaskEventData, events/types.ts)
  *
  * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
  * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
@@ -29,9 +31,9 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * are UUIDs (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
  * lists TEAM_EXTENSION_URI in `extensions`.
  *
- * The store does not decide who may do what; TaskService does (docs/a2a-local.md).
+ * The store does not decide who may do what; TaskService does.
  * It does reject changes to a task in a terminal state, except the monitor's
- * stalled flags. TaskService, remote.ts (through follower.ts) and
+ * stalled flags. TaskService, remote.ts (through TaskMirror) and
  * WorkerMonitor write tasks through it.
  */
 
@@ -82,24 +84,6 @@ export interface TaskFilter {
   statusTimestampAfter?: string;
   /** The caller doesn't need the order: skip the stat of each file and return the tasks in directory order. */
   unordered?: boolean;
-}
-
-/** Data of the `task.updated` event written to the project's EventLog on every create and update. */
-export interface TaskEventData {
-  projectId: string;
-  taskId: string;
-  contextId: string;
-  /** The task's status after the change (A2A TaskStatusUpdateEvent.status). */
-  status: { state: TaskState; timestamp: string };
-  from: string;
-  to: string;
-  /** Who made this change. */
-  by: string;
-  /** First line of the message this change added, cut to ~120 chars. */
-  summary?: string;
-  /** artifactIds and names added by this change. */
-  artifacts?: Array<{ artifactId: string; name?: string }>;
-  stalled?: boolean;
 }
 
 /** The first line of `text`, cut to `max` characters with an ellipsis. */
@@ -167,12 +151,8 @@ export default class TaskStore {
     }
   }
 
-  /** Atomic: readers see the old file or the new one, never half of it. */
   private write(projectId: string, task: Task): void {
-    const file = this.taskFile(projectId, task.id);
-    const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(task, null, 2) + '\n');
-    renameSync(tmp, file);
+    writeFileAtomic(this.taskFile(projectId, task.id), JSON.stringify(task, null, 2) + '\n');
   }
 
   private nextId(projectId: string, prefix: 'T' | 'R'): string {

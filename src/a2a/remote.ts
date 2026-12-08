@@ -3,20 +3,22 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildContextMessage, refreshCard } from '../projects/agentCard.js';
 import EventLog from '../events/EventLog.js';
+import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/ProjectStore.js';
 import TaskStore from '../tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from './types.js';
 import type { ItermTaskMeta, Message, Part, Task } from './types.js';
-import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
-import type { SendMessageResult } from './client.js';
+import { A2AClient, A2AClientError, fetchAgentCard } from './A2AClient.js';
+import type { SendMessageResult } from './A2AClient.js';
 import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
-import { TaskFollower, TaskMirror, mapState, usableParts } from './follower.js';
+import { TaskFollower } from './TaskFollower.js';
+import { TaskMirror, mapState, usableParts } from './TaskMirror.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 
 /**
- * Remote A2A agents as assignees (docs/a2a-phase2.md, section 4): the
+ * Remote A2A agents as assignees: the
  * RemoteGateway the daemon hosts. A task sent to a remote member is posted
  * with SendMessage (returnImmediately), mirrored into the TaskStore as R-<n>,
  * and followed until it is terminal. Every change goes through
@@ -172,7 +174,8 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     try {
       store.update(projectId, task.id, { by: 'system', message: `Lost contact with ${label} after ${entry.failures} failed attempts: ${describe(error)}` });
       store.update(projectId, task.id, { by: 'system', stalled: true });
-      events.append(projectId, 'worker.attention', { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' });
+      const attention: WorkerEventData = { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' };
+      events.append(projectId, 'worker.attention', { ...attention });
     } catch {
       // The task changed under us; the next failure tries again.
     }

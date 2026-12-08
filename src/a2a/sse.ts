@@ -1,8 +1,8 @@
 import type { ServerResponse } from 'node:http';
-import { withProjectLock } from '../events/EventLog.js';
+import { withProjectLock } from '../shared/lock.js';
 import type EventLog from '../events/EventLog.js';
 import type TaskStore from '../tasks/TaskStore.js';
-import type { TaskEventData } from '../tasks/TaskStore.js';
+import type { TaskEventData } from '../events/types.js';
 import { StreamResponse, Task, isInterruptedState, isTerminalState } from './types.js';
 import { RpcId, rpcResult } from './jsonrpc.js';
 import { stripStreamResponse } from './visibility.js';
@@ -101,22 +101,22 @@ export async function streamTask(deps: StreamDeps, res: ServerResponse, rpcId: R
     if (!mine.length) continue;
     const current = deps.store.get(projectId, taskId);
     if (!current) return;
-    const added = (current.history ?? []).slice(historyCount);
+    const newMessages = (current.history ?? []).slice(historyCount);
     historyCount = current.history?.length ?? 0;
 
     let finished = false;
-    for (const e of mine) {
-      const d = e.data as unknown as TaskEventData;
-      for (const a of d.artifacts ?? []) {
-        const artifact = current.artifacts?.find(x => x.artifactId === a.artifactId);
+    for (const event of mine) {
+      const update = event.data as unknown as TaskEventData;
+      for (const addedArtifact of update.artifacts ?? []) {
+        const artifact = current.artifacts?.find(candidate => candidate.artifactId === addedArtifact.artifactId);
         if (artifact) write({ artifactUpdate: { taskId, contextId, artifact, append: false, lastChunk: true } });
       }
-      const message = d.summary !== undefined ? added.shift() : undefined;
-      if (d.status.timestamp !== lastStamp || message) {
-        write({ statusUpdate: { taskId, contextId, status: { state: d.status.state, ...(message ? { message } : {}), timestamp: d.status.timestamp } } });
-        lastStamp = d.status.timestamp;
+      const message = update.summary !== undefined ? newMessages.shift() : undefined;
+      if (update.status.timestamp !== lastStamp || message) {
+        write({ statusUpdate: { taskId, contextId, status: { state: update.status.state, ...(message ? { message } : {}), timestamp: update.status.timestamp } } });
+        lastStamp = update.status.timestamp;
       }
-      if (isTerminalState(d.status.state)) finished = true;
+      if (isTerminalState(update.status.state)) finished = true;
     }
     lastBeat = Date.now();
     if (finished) return;

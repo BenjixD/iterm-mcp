@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { TaskFollower, type FollowerOptions } from '../../../src/a2a/follower.js';
+import { TaskFollower, type FollowerOptions } from '../../../src/a2a/TaskFollower.js';
 
 describe('TaskFollower', () => {
   test('keeps following when reporting a failure itself throws, and done does not reject', async () => {

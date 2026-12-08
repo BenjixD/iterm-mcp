@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskTools, { MAX_WAIT_SECONDS, TASK_TOOL_NAMES, UPDATE_STATES, isTaskTool } from '../../../src/mcp/taskTools.js';
 import { memberToken } from '../../../src/auth/members.js';
-import { TokenStore } from '../../../src/auth/tokens.js';
+import { TokenStore } from '../../../src/auth/TokenStore.js';
 import type { TaskToolName } from '../../../src/mcp/taskTools.js';
 import { memberExecutorUrl, memberHttpUrl } from '../../../src/a2a/contracts.js';
 
