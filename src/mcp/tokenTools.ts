@@ -1,3 +1,4 @@
+// The a2a_issue_token, a2a_revoke_token and a2a_list_tokens MCP tools (orchestrator only), on top of the token store.
 import TaskTools from './TaskTools.js';
 import { memberHttpUrl } from '../a2a/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
@@ -5,7 +6,7 @@ import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../
 
 /**
  * The a2a_issue_token, a2a_revoke_token and a2a_list_tokens MCP tools, on top
- * of the TokenStore (tokens.ts). They run in the iterm-mcp process, as a
+ * of the TokenStore. They run in the iterm-mcp process, as a
  * client of the daemon, like the task tools.
  */
 

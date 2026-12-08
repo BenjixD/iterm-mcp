@@ -1,3 +1,4 @@
+// Optional tool-call trace (ITERM_MCP_TRACE), written as JSON lines for the eval grader; secrets are redacted.
 import { appendFileSync } from 'node:fs';
 import { ownSessionId } from '../terminal/ItermScript.js';
 import type { SpawnCounts } from '../shared/spawns.js';

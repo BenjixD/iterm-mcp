@@ -1,3 +1,4 @@
+// Which agent CLI (Claude Code or opencode) a command, process or the server's parent is, and how model names map onto each CLI.
 import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
 

@@ -1,3 +1,4 @@
+// Grades one run of the guessing-game eval from its trace, transcript and the players' secret files.
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';

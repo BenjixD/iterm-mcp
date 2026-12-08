@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// The MCP server entry point: serves the tools over stdio, one server per connection, and traces calls.
 
 import { Server, type CallToolRequest, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";

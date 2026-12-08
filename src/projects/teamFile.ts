@@ -1,3 +1,4 @@
+// Renders a project's TEAM.md (context, roster, task rules) from the project and its Agent Cards; pure, no file access.
 import { join, dirname } from 'node:path';
 import { AgentCard, messageText } from '../a2a/types.js';
 import { buildAgentCards, buildContextMessage } from './agentCard.js';
@@ -7,8 +8,7 @@ const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g
 
 /**
  * The shared team file every member of a project can read: the
- * orchestrator's general context, who is on the team, and the task rules
- * (docs/a2a-local.md).
+ * orchestrator's general context, who is on the team, and the task rules.
  */
 export function renderTeamFile(project: Project, path: string, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
   const context = messageText(buildContextMessage(project, cards));

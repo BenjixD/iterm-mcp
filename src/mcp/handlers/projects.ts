@@ -1,3 +1,4 @@
+// Handlers for creating, describing and deleting projects and for their members.
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../../terminal/ItermScript.js";

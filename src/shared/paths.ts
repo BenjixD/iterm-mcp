@@ -1,3 +1,4 @@
+// Where iterm-mcp keeps its files.
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 

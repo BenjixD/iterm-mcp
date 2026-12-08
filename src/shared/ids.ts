@@ -1,3 +1,4 @@
+// Names and ids shared by several layers: label slugs and the orchestrator's member label.
 /** The member label of a project's orchestrator. */
 export const ORCHESTRATOR_LABEL = 'orchestrator';
 

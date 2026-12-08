@@ -1,3 +1,4 @@
+// Handlers that create, list and close iTerm panes.
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
 import ProjectStore from "../../projects/ProjectStore.js";

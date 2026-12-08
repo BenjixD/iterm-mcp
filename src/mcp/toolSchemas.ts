@@ -1,3 +1,4 @@
+// The tool list (names, descriptions, input schemas) that clients see; the handlers are in handlers/.
 import type { ListToolsResult } from "@modelcontextprotocol/server";
 import { MAX_ROWS, MAX_COLUMNS } from "../terminal/SessionManager.js";
 import { MAX_WORKERS_PER_WINDOW } from "../terminal/Layout.js";

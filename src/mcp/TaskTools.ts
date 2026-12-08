@@ -1,3 +1,4 @@
+// The task_* MCP tools: thin clients of the A2A daemon, acting as the member whose pane makes the call.
 import { randomUUID } from 'node:crypto';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
@@ -12,7 +13,7 @@ import { ensureDaemon } from '../a2a/daemonClient.js';
 import { ensureMemberToken } from '../auth/members.js';
 
 /**
- * The task_* MCP tools, as thin clients of the A2A daemon (docs/a2a-local.md).
+ * The task_* MCP tools, as thin clients of the A2A daemon.
  * The caller is the member whose pane the call comes from (ownSessionId(),
  * which is right in Claude Code and, inside asCaller, in opencode); a label is
  * never taken from the arguments. The member's token (members.ts) tells the

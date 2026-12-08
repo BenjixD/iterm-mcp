@@ -1,3 +1,4 @@
+// set_agent_model: switches a running worker to another model, now or once its open tasks are done.
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './agentKind.js';

@@ -1,3 +1,4 @@
+// Shapes what tools return to the model: project views, pane rows and tidied pane text.
 import type { Project, ProjectSession } from '../projects/types.js';
 import TtyOutputReader from '../terminal/TtyOutputReader.js';
 import { tidyOutput } from '../terminal/PaneState.js';

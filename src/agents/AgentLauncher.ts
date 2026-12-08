@@ -1,3 +1,4 @@
+// Starts agent CLIs in existing panes (and restarts them): builds the command line, writes the brief, registers the agent in its project. Watching the start is BriefWatcher's job.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,7 +11,7 @@ import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './agentKind.js';
-import BriefWatcher, { type BriefWatchOptions, type LaunchProblem } from './BriefWatcher.js';
+import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 import { paneRunsAgent } from './opencodeCaller.js';
 import { contentLines, detectUi, hasAgentReply } from '../terminal/PaneState.js';
@@ -406,21 +407,77 @@ export default class AgentLauncher {
     return { briefPath, templated };
   }
 
-  /**
-   * Starts an agent (Claude Code by default) in an existing iTerm session, with
-   * an optional starting brief, and optionally registers it in a project.
-   */
-  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
+  /** Checks the launch request (pane, directory) and returns the resolved working directory. */
+  private checkTarget(options: LaunchAgentOptions): string {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
     if (options.sessionId === ownSessionId()) {
       throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
     }
-
     const workingDirectory = resolve(expandHome(options.workingDirectory));
     if (!existsSync(workingDirectory) || !statSync(workingDirectory).isDirectory()) {
       throw new Error(`workingDirectory does not exist or is not a directory: ${workingDirectory}`);
     }
+    return workingDirectory;
+  }
+
+  /**
+   * The model a new agent starts on, with a warning if it was replaced or
+   * could not be set. For opencode the model is created into the agent's
+   * session first, and a model its directory does not allow fails the launch
+   * before anything is started.
+   */
+  private async chooseModel(
+    options: LaunchAgentOptions, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'],
+  ): Promise<{ model?: string; warning?: string }> {
+    // Only known agent CLIs get a model, and not if extraArgs already sets one.
+    let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
+    if (!model || kind !== 'opencode') return { model };
+
+    let available: string[] = [];
+    try {
+      available = await listModels(workingDirectory);
+    } catch {
+      // Can't tell; let opencode decide.
+    }
+    let warning: string | undefined;
+    if (available.length) ({ model, warning } = allowedOpencodeModel(model, available, workingDirectory));
+    try {
+      await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
+    } catch (error) {
+      warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
+      return { warning };
+    }
+    return { model, warning };
+  }
+
+  /**
+   * opencode takes its brief on the command line and Claude has it typed in
+   * (`delivery`); watches the pane to see that the brief went in.
+   */
+  private async checkBriefWentIn(
+    sessionId: string, kind: AgentKind | undefined, briefPath: string | undefined, delivery: Promise<boolean> | undefined,
+  ): Promise<{ briefSubmitted?: boolean; problem?: LaunchProblem; note?: string }> {
+    let check: StartCheck;
+    let nextStep = '';
+    if (delivery) {
+      check = await this.watcher.checkClaudeStart(sessionId, delivery);
+    } else if (kind === 'opencode' && briefPath) {
+      check = await this.watcher.checkOpencodeStart(sessionId);
+      nextStep = ' Check the pane.';
+    } else {
+      return {};
+    }
+    if (check.submitted) return { briefSubmitted: true };
+    return { briefSubmitted: false, problem: check.problem, note: !check.problem && check.note ? check.note + nextStep : undefined };
+  }
+
+  /**
+   * Starts an agent (Claude Code by default) in an existing iTerm session, with
+   * an optional starting brief, and optionally registers it in a project.
+   */
+  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
+    const workingDirectory = this.checkTarget(options);
 
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
     const label = this.labelFor(options, workingDirectory);
@@ -440,25 +497,8 @@ export default class AgentLauncher {
     const deferBrief = Boolean(briefPath) && kind === 'claude';
     const agentSessionId = kind === 'opencode' ? newOpencodeSessionId() : undefined;
 
-    // Only known agent CLIs get a model, and not if extraArgs already sets one.
-    let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
-    let warning: string | undefined;
-    if (model && kind === 'opencode') {
-      // Fail before starting anything if the model can't be used here.
-      let available: string[] = [];
-      try {
-        available = await listModels(workingDirectory);
-      } catch {
-        // Can't tell; let opencode decide.
-      }
-      if (available.length) ({ model, warning } = allowedOpencodeModel(model, available, workingDirectory));
-      try {
-        await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
-      } catch (error) {
-        warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
-        model = undefined;
-      }
-    }
+    const chosen = await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels);
+    const model = chosen.model;
 
     const commandLine = this.buildCommandLine(
       workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneName,
@@ -495,25 +535,23 @@ export default class AgentLauncher {
       this.deliveries.set(options.sessionId, delivery);
     }
 
-    // opencode takes the brief on its command line, Claude has it typed in; check that it went in.
-    let briefSubmitted: boolean | undefined;
-    let problem: LaunchProblem | undefined;
-    if (delivery) {
-      const check = await this.watcher.checkClaudeStart(options.sessionId, delivery);
-      briefSubmitted = check.submitted;
-      if (!check.submitted) {
-        problem = check.problem;
-        if (!problem && check.note) warning = `${warning ? warning + ' ' : ''}${check.note}`;
-      }
-    } else if (kind === 'opencode' && briefPath) {
-      const check = await this.watcher.checkOpencodeStart(options.sessionId);
-      briefSubmitted = check.submitted;
-      if (!check.submitted) {
-        problem = check.problem;
-        if (!problem && check.note) warning = `${warning ? warning + ' ' : ''}${check.note} Check the pane.`;
-      }
-    }
+    const started = await this.checkBriefWentIn(options.sessionId, kind, briefPath, delivery);
+    const warning = [chosen.warning, started.note].filter(Boolean).join(' ');
 
-    return { sessionId: options.sessionId, label, workingDirectory, briefPath, ...(agentSessionId ? { agentSessionId } : {}), ...(model ? { model } : {}), ...(warning ? { warning } : {}), ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}), ...(briefSubmitted !== undefined ? { briefSubmitted } : {}), ...(problem ? { problem } : {}), ...(templated ? { templated } : {}), commandLine, projectSession };
+    return {
+      sessionId: options.sessionId,
+      label,
+      workingDirectory,
+      briefPath,
+      ...(agentSessionId ? { agentSessionId } : {}),
+      ...(model ? { model } : {}),
+      ...(warning ? { warning } : {}),
+      ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}),
+      ...(started.briefSubmitted !== undefined ? { briefSubmitted: started.briefSubmitted } : {}),
+      ...(started.problem ? { problem: started.problem } : {}),
+      ...(templated ? { templated } : {}),
+      commandLine,
+      projectSession,
+    };
   }
 }

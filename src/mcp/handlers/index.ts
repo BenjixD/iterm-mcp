@@ -1,3 +1,4 @@
+// Maps tool names to their handlers and runs a tool call.
 import type { CallToolResult } from "@modelcontextprotocol/server";
 import TaskTools, { isTaskTool } from "../TaskTools.js";
 import { isTokenTool, runTokenTool } from "../tokenTools.js";

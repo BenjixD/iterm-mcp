@@ -1,3 +1,4 @@
+// Handlers that read from, type into and wait on panes.
 import CommandExecutor from "../../terminal/CommandExecutor.js";
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import { writeToTerminalReply } from "../../terminal/WriteResult.js";

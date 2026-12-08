@@ -1,3 +1,4 @@
+// launch_agents' flow: open panes, launch every agent, then hand each healthy one its task. Talks to the outside only through the injected deps.
 import type { LaunchAgentOptions, LaunchOutcome } from "./AgentLauncher.js";
 import type { WaitResult } from "../terminal/SessionIO.js";
 

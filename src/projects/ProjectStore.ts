@@ -1,3 +1,4 @@
+// The project registry: reads and writes projects.json and keeps each project's team file and cards in step. Rendering lives in teamFile.ts and agentCard.ts.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -133,9 +134,9 @@ export default class ProjectStore {
   }
 
   /**
-   * Adds a remote A2A agent we call as an assignee (docs/a2a-phase2.md,
-   * section 4), or updates it if the label is already a remote member. Its
-   * fetched Agent Card becomes the member's agent-card.json.
+   * Adds a remote A2A agent we call as an assignee, or updates it if the label
+   * is already a remote member. Its fetched Agent Card becomes the member's
+   * agent-card.json.
    */
   addRemoteMember(
     projectId: string,

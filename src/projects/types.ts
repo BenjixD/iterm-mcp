@@ -1,7 +1,7 @@
 // The shapes of what projects.json stores.
 
 /**
- * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
+ * 'remote': an A2A agent outside iTerm. It has no pane:
  * its sessionId is a placeholder `remote:<label>` and is never typed into.
  */
 export type SessionKind = 'agent' | 'shell' | 'remote';

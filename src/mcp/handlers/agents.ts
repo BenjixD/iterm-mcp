@@ -1,3 +1,4 @@
+// Handlers for launching and relaunching agents, switching their model and adding remote agents.
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId } from "../../terminal/ItermScript.js";
 import AgentLauncher from "../../agents/AgentLauncher.js";
@@ -15,6 +16,10 @@ import { Handler, text } from "./shared.js";
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;
+const AGENT_START_POLL_MS = 500;
+
+/** launch_agents' health check of freshly launched agents: how long to wait for them to settle, and how much output to read. */
+const HEALTH_CHECK = { timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, maxApprovalWaitMs: 180_000 };
 
 /** The panes (of `ids`) whose agent has taken over the foreground, once all have or AGENT_START_WAIT_MS has passed. */
 async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
@@ -24,14 +29,14 @@ async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
   while (down.size > 0) {
     down = await panes.exitedMany([...down]);
     if (down.size === 0 || Date.now() >= deadline) break;
-    await new Promise(resolve => setTimeout(resolve, 500));
+    await new Promise(resolve => setTimeout(resolve, AGENT_START_POLL_MS));
   }
   return new Set(ids.filter(id => !down.has(id)));
 }
 
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
-    ? args.agents.map((a: any) => ({ ...toLaunchOptions(a), sessionId: normalizeSessionId(a?.sessionId), task: optionalString(a?.task) }))
+    ? args.agents.map((entry: any) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: optionalString(entry?.task) }))
     : [];
   const launcher = new AgentLauncher();
   const flow = await launchFanout(entries, {
@@ -39,9 +44,9 @@ export const launchAgents: Handler = async (args) => {
     addTo: normalizeSessionId(args.addTo),
     orchestratorSessionId: normalizeSessionId(args.orchestratorSessionId),
   }, {
-    openPanes: async (count, o) => {
-      const r = await new SessionManager().createWorkerPanes({ workers: count, layout: o.layout, sessionId: o.orchestratorSessionId, addTo: o.addTo });
-      return { sessionIds: r.workers.map(w => w.sessionId), description: `Opened ${r.workers.length} worker pane(s)${r.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
+    openPanes: async (count, placement) => {
+      const opened = await new SessionManager().createWorkerPanes({ workers: count, layout: placement.layout, sessionId: placement.orchestratorSessionId, addTo: placement.addTo });
+      return { sessionIds: opened.workers.map(worker => worker.sessionId), description: `Opened ${opened.workers.length} worker pane(s)${opened.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
     },
     launchMany: list => launcher.launchMany(list),
     closePanes: async ids => { await new SessionManager().closeSessions(ids); },
@@ -49,22 +54,22 @@ export const launchAgents: Handler = async (args) => {
     agentsUp: panesWithAgentUp,
     wait: async ids => {
       const results = await new SessionIO().wait({
-        sessionIds: ids, timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, returnOnApproval: true,
-        waitThroughApprovals: false, maxApprovalWaitMs: 180_000, returnWhen: "all", newOnly: true, agentPanes: agentPaneIds(),
+        sessionIds: ids, ...HEALTH_CHECK, returnOnApproval: true,
+        waitThroughApprovals: false, returnWhen: "all", newOnly: true, agentPanes: agentPaneIds(),
       });
       await markOtherTabs(results);
       return results;
     },
     sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
   });
-  return text(fanoutReply(flow, entries.some(a => a.projectId)));
+  return text(fanoutReply(flow, entries.some(entry => entry.projectId)));
 };
 
 /** launch_agents' reply: what started, what each agent needs next, and per-agent results as JSON. */
 function fanoutReply(flow: FanoutResult, registered: boolean): string {
   const results = flow.entries.map(e => e.launch);
   const ok = results.filter(r => r.ok).length;
-  const brief = flow.entries.map(e => {
+  const perAgent = flow.entries.map(e => {
     const r = e.launch;
     const base = r.ok
       ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
@@ -82,7 +87,7 @@ function fanoutReply(flow: FanoutResult, registered: boolean): string {
     : "";
   const followUp = tasked ? "" : " wait_for_sessions to check they came up (they may stop at a trust or permission prompt).";
   const taskNote = tasked ? ` ${flow.entries.filter(e => e.task && "taskId" in e.task && e.task.taskId).length} task(s) sent.` : "";
-  return `${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${registered ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(brief)}`;
+  return `${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${registered ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(perAgent)}`;
 }
 
 export const launchAgent: Handler = async (args) => {

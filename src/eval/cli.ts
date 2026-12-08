@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+// Command line for the eval grader: grades a run folder and writes its report files.
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { grade, loadRun, renderReport } from './grade.js';
