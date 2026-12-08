@@ -1,6 +1,7 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import * as fs from 'node:fs';
-import { compactOutput, contentLines, detectApprovalPrompt, detectUi, isBusy, linesAfter, looksScrolled, looksUnsent, readPane, settleKey, tailLines, tidyOutput } from '../../../src/terminal/paneState.js';
+import { compactOutput, tailLines, tidyOutput } from '../../../src/terminal/paneOutput.js';
+import { contentLines, detectApprovalPrompt, detectUi, isBusy, linesAfter, looksScrolled, looksUnsent, readPane, settleKey } from '../../../src/terminal/paneState.js';
 import SessionIO from '../../../src/terminal/SessionIO.js';
 import { resetWaitMemory } from '../../../src/terminal/PaneWaiter.js';
 import { paneRunner } from '../../helpers/paneRunner.js';
@@ -237,7 +238,7 @@ describe('wait output with few lines', () => {
 });
 
 import { readFileSync } from 'node:fs';
-import { cropOpencode, opencodeInputBox, opencodeSidebarColumn, opencodeUnavailableModel } from '../../../src/terminal/paneState.js';
+import { cropOpencode, opencodeInputBox, opencodeSidebarColumn, opencodeUnavailableModel } from '../../../src/terminal/opencodeScreen.js';
 
 const fixture = (name: string) => readFileSync(new URL(`../../fixtures/${name}`, import.meta.url), 'utf8');
 
@@ -318,7 +319,7 @@ describe('unsent and starting', () => {
   });
 });
 
-import { isReflowed, reflowWidth } from '../../../src/terminal/paneState.js';
+import { isReflowed, reflowWidth } from '../../../src/terminal/opencodeScreen.js';
 
 describe('reflowed opencode panes', () => {
   test('rows that iTerm joined are split back at the old width', () => {

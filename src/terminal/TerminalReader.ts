@@ -2,7 +2,9 @@
 
 import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 import { readPanes } from './paneReads.js';
-import { cropOpencode, detectUi, tailLines } from './paneState.js';
+import { cropOpencode } from './opencodeScreen.js';
+import { tailLines } from './paneOutput.js';
+import { detectUi } from './paneState.js';
 
 export default class TerminalReader {
   static async call(linesOfOutput?: number, sessionId?: string) {

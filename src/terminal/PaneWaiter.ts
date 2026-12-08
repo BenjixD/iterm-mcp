@@ -8,7 +8,8 @@
 import { RunAppleScript, conciseError, sleep, validateSessionId } from './applescript.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
-import { AgentUi, PaneReading, PaneStatus, compactOutput, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
+import { AgentUi, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
+import { compactOutput } from './paneOutput.js';
 import type AgentPanes from './AgentPanes.js';
 
 export interface WaitOptions {

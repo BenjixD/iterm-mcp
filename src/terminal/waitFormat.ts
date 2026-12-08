@@ -1,6 +1,6 @@
 /** Turns wait results into the compact text wait_for_sessions returns. Not responsible for producing them (PaneWaiter). */
 
-import { compactOutput } from "./paneState.js";
+import { compactOutput } from "./paneOutput.js";
 import type { WaitResult } from "./PaneWaiter.js";
 
 /**
