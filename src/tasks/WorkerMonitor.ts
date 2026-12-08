@@ -7,7 +7,7 @@ import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, Member } from '../projects/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/paneReads.js';
-import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
+import { detectApprovalPrompt, PaneReading, PaneStatus, readPane } from '../terminal/paneState.js';
 import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
 import type { Task } from '../a2a/types.js';
@@ -316,7 +316,7 @@ export default class WorkerMonitor {
   }
 
   /** A task we nudged about stays unchanged for stallMs: flag it stalled and report it. True when it did. */
-  private flagStalledAfterNudge(projectId: string, taskId: string, sig: string, pane: PaneMemory, now: number, state: string, emit: Emit): boolean {
+  private flagStalledAfterNudge(projectId: string, taskId: string, sig: string, pane: PaneMemory, now: number, state: PaneStatus, emit: Emit): boolean {
     // An update that cleared the flags would have removed stallNudged; a nudge we don't remember (restart) starts its timer now.
     if (pane.nudge?.taskId !== taskId || pane.nudge.sig !== sig) pane.nudge = { taskId, at: now, sig };
     if (now - pane.nudge.at < this.stallMs) return false;

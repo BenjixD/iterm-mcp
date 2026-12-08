@@ -1,4 +1,5 @@
 import type { TaskState } from '../a2a/types.js';
+import type { PaneStatus } from '../terminal/paneState.js';
 
 /**
  * What the two kinds of events in a project's event log carry (EventLog stores
@@ -16,8 +17,8 @@ export interface WorkerEventData {
   sessionId: string;
   /** What happened. */
   kind: AttentionKind;
-  /** The pane's state when it was seen. */
-  state: string;
+  /** The pane's status when it was seen; 'remote' for a remote agent, which has no pane. */
+  state: PaneStatus | 'remote';
   /** Why the pane is in this state, or the prompt it shows (for stalled: the task id). */
   reason?: string;
   /** Always "confirmed": seen on two polls in a row. */
