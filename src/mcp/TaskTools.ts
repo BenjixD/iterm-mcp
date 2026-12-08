@@ -53,8 +53,8 @@ function params(args: Args, rename: Record<string, string> = {}): Json {
   return out;
 }
 
-/** Recipients from `to`: a label, a list of labels, or either one JSON-encoded in a string ("\"p1\"" or "[\"p1\",\"p2\"]"). */
-function recipients(raw: unknown): string[] {
+/** The assignee labels in `to`: a label, a list of labels, or either one JSON-encoded in a string ("\"p1\"" or "[\"p1\",\"p2\"]"). */
+function assigneeLabels(raw: unknown): string[] {
   let value = raw;
   if (typeof value === 'string' && /^\s*(["[])/.test(value)) {
     try {
@@ -211,12 +211,12 @@ export default class TaskTools {
       args.messages.forEach((raw, i) => {
         const entry = raw as Args | null;
         if (!entry || typeof entry !== 'object') throw new Error(`messages[${i}] must be an object with to and message`);
-        const to = recipients(entry.to);
+        const to = assigneeLabels(entry.to);
         if (to.length === 0) throw new Error(`messages[${i}].to is required: a member label, or a list of them`);
         add(to, str(entry.message, `messages[${i}].message`, { required: true })!);
       });
     }
-    const single = recipients(args.to);
+    const single = assigneeLabels(args.to);
     if (single.length > 0) add(single, str(args.message, 'message', { required: true })!);
     if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
 

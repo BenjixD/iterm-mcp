@@ -30,7 +30,7 @@ export interface MethodContext {
   /** The caller is a local member (orchestrator, agent or shell), not a remote agent. */
   local: boolean;
   /** The member the URL names. */
-  target: string;
+  assignee: string;
   request: RpcRequest;
   params: Params;
   res: ServerResponse;
@@ -110,7 +110,7 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
   }
 
   async function sendMessage(ctx: MethodContext, streaming: boolean): Promise<unknown> {
-    const { params, caller, target, project, signal } = ctx;
+    const { params, caller, assignee, project, signal } = ctx;
     const message = params.message as Params | undefined;
     if (!message || typeof message !== 'object' || Array.isArray(message)) throw invalidParams('message is required');
     if (typeof message.messageId !== 'string' || message.messageId === '') throw invalidParams('message.messageId is required');
@@ -130,17 +130,17 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
       if (contextId && known.contextId && contextId !== known.contextId) throw invalidParams(`message.contextId ${contextId} does not match the task's context`);
       ({ task, nudge } = await service.replyTo(caller, message.taskId, parts));
     } else {
-      const to = findMember(project, target);
-      if (typeof to === 'object' && to.kind === 'remote') {
-        if (!to.remote?.cardUrl || !gateway) throw invalidParams(`${target} is a remote member that can't be given tasks`);
+      const member = findMember(project, assignee);
+      if (typeof member === 'object' && member.kind === 'remote') {
+        if (!member.remote?.cardUrl || !gateway) throw invalidParams(`${assignee} is a remote member that can't be given tasks`);
         const text = messageText({ parts });
         if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');
-        const sent = await gateway.send({ projectId: project.id, from: caller.label, to: target, message: text, ...(contextId ? { contextId } : {}) });
+        const sent = await gateway.send({ projectId: project.id, from: caller.label, to: assignee, message: text, ...(contextId ? { contextId } : {}) });
         const mirrored = service.store.get(project.id, sent.taskId);
         if (!mirrored) throw new RpcError(RPC_CODES.InternalError, 'Internal error');
         task = mirrored;
       } else {
-        const { task: created, ...sentNudge } = await service.sendOne(caller, target, parts, contextId);
+        const { task: created, ...sentNudge } = await service.sendOne(caller, assignee, parts, contextId);
         if (!created) throw invalidParams(sentNudge.error ?? 'The task could not be created');
         task = created;
         nudge = sentNudge;

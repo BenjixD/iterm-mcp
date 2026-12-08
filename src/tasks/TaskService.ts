@@ -80,12 +80,12 @@ export interface NudgeResult {
   /** Why nobody was nudged, when the pane shows a shell (exited is then true). The task is kept. */
   reason?: string;
   exited?: true;
-  /** "events": the task is stored and the recipient (the orchestrator) learns through task_wait and events; nobody is typed into. Not a failure. */
+  /** "events": the task is stored and the assignee (the orchestrator) learns through task_wait and events; nobody is typed into. Not a failure. */
   delivered?: 'events';
   note?: string;
 }
 
-/** What task_send says when the recipient is the orchestrator, whose pane is never typed into. */
+/** What task_send says when the assignee is the orchestrator, whose pane is never typed into. */
 const ORCHESTRATOR_DELIVERY = {
   delivered: 'events' as const,
   note: 'Stored as submitted. The orchestrator is never typed into: it learns through task_wait and task.updated events. Not a failure; don\'t resend.',
@@ -343,7 +343,7 @@ export default class TaskService {
   }
 
   /**
-   * task_send: one task per recipient (`to` is a label or a list of them),
+   * task_send: one task per assignee (`to` is a label or a list of them),
    * each answered with `{ taskId, to, nudged }` or `{ to, nudged, error }`.
    */
   async sendMany(caller: Caller, args: Args) {
@@ -351,34 +351,34 @@ export default class TaskService {
     const message = str(args.message, 'message', { required: true })!;
     const contextId = str(args.contextId, 'contextId') ?? project.contextId;
     const rawTo = args.to;
-    const recipients = [...new Set(Array.isArray(rawTo) ? rawTo.map(String) : rawTo === undefined ? [] : [String(rawTo)])];
-    if (recipients.length === 0) throw new Error('to is required: a member label, or a list of them');
+    const assignees = [...new Set(Array.isArray(rawTo) ? rawTo.map(String) : rawTo === undefined ? [] : [String(rawTo)])];
+    if (assignees.length === 0) throw new Error('to is required: a member label, or a list of them');
 
-    return Promise.all(recipients.map(async to => {
-      const problem = this.recipientProblem(caller, to);
-      if (problem) return { to, nudged: false, error: problem };
-      if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
-      const { task, ...nudge } = await this.sendOne(caller, to, message, contextId);
-      return task ? { taskId: task.id, to, ...nudge } : { to, ...nudge };
+    return Promise.all(assignees.map(async assignee => {
+      const problem = this.assigneeProblem(caller, assignee);
+      if (problem) return { to: assignee, nudged: false, error: problem };
+      if (this.isRemote(project, assignee)) return this.sendToRemote(caller, assignee, message, contextId);
+      const { task, ...nudge } = await this.sendOne(caller, assignee, message, contextId);
+      return task ? { taskId: task.id, to: assignee, ...nudge } : { to: assignee, ...nudge };
     }));
   }
 
   /**
-   * Creates one task from `caller` to member `to` and nudges its pane. The
+   * Creates one task from `caller` for member `assignee` and nudges its pane. The
    * core of task_send, also used by the A2A server for SendMessage. No `task`
    * in the result means it was not created, and `error` says why.
    */
-  async sendOne(caller: Caller, to: string, message: MessageContent, contextId?: string): Promise<{ task?: Task } & NudgeResult> {
+  async sendOne(caller: Caller, assignee: string, message: MessageContent, contextId?: string): Promise<{ task?: Task } & NudgeResult> {
     const { project } = caller;
-    const problem = this.recipientProblem(caller, to);
+    const problem = this.assigneeProblem(caller, assignee);
     if (problem) return { nudged: false, error: problem };
-    const toSessionId = this.paneOf(project, to);
+    const toSessionId = this.paneOf(project, assignee);
     const context = contextId ?? project.contextId;
     let task: Task;
     try {
       task = this.store.create(project.id, {
         from: caller.label,
-        to,
+        to: assignee,
         ...(toSessionId ? { toSessionId } : {}),
         message,
         ...(context ? { contextId: context } : {}),
@@ -386,19 +386,19 @@ export default class TaskService {
     } catch (error) {
       return { nudged: false, error: (error as Error).message };
     }
-    const n = await this.nudge(caller, to, `${task.id}: ${summarize(contentText(message) || '(no text)')} (task_get ${task.id})`);
-    return { task, ...n, ...(to === ORCHESTRATOR_LABEL ? ORCHESTRATOR_DELIVERY : {}) };
+    const nudge = await this.nudge(caller, assignee, `${task.id}: ${summarize(contentText(message) || '(no text)')} (task_get ${task.id})`);
+    return { task, ...nudge, ...(assignee === ORCHESTRATOR_LABEL ? ORCHESTRATOR_DELIVERY : {}) };
   }
 
-  /** Why `caller` can't send a task to `to`, if it can't. */
-  recipientProblem(caller: Caller, to: string): string | undefined {
-    if (to === caller.label) return `You can't send a task to yourself (${to}).`;
-    if (to === ORCHESTRATOR_LABEL) return undefined;
-    const member = caller.project.sessions.find(s => s.label === to);
-    if (!member) return `${to} is not a member of project ${caller.project.id}.`;
+  /** Why `caller` can't give a task to `assignee`, if it can't. */
+  assigneeProblem(caller: Caller, assignee: string): string | undefined {
+    if (assignee === caller.label) return `You can't send a task to yourself (${assignee}).`;
+    if (assignee === ORCHESTRATOR_LABEL) return undefined;
+    const member = caller.project.sessions.find(s => s.label === assignee);
+    if (!member) return `${assignee} is not a member of project ${caller.project.id}.`;
     if (member.kind === 'remote') return this.remoteProblem(member);
-    if (member.kind !== 'agent') return `${to} is a shell pane, not an agent; tasks go to agents.`;
-    if (member.sessionId === this.paneOfCaller(caller)) return `You can't send a task to yourself (${to}).`;
+    if (member.kind !== 'agent') return `${assignee} is a shell pane, not an agent; tasks go to agents.`;
+    if (member.sessionId === this.paneOfCaller(caller)) return `You can't send a task to yourself (${assignee}).`;
     return undefined;
   }
 
