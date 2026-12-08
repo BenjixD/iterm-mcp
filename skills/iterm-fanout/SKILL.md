@@ -162,8 +162,11 @@ your pane, or which new window); a table of pane position (row, column), label,
 repo, task (`T-n`) and session id; deferred items and which worker they wait on.
 
 Then, unless the user said they'll drive alone, watch as "Watching a project" in
-`iterm-project-status` says, and never wait more than ~60 s in a call. Don't
-stop after the hand-over to ask whether to keep going.
+`iterm-project-status` says. In opencode, set up its `task.updated` and
+`worker.attention` automations and end your turn: workers' tasks to you are
+never typed into your pane, they arrive as events. In Claude Code, `task_wait`
+in rounds, never more than ~60 s in a call. Don't stop after the hand-over to
+ask whether to keep going.
 
 Answer a worker in `input-required` with `task_reply`; follow up on finished
 work with a new `task_send`. Read panes only for health ("Reading agent panes"
