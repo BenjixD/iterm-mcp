@@ -18,6 +18,21 @@ export const optionalString = (value: unknown): string | undefined =>
 
 export const text = (value: string): CallToolResult => ({ content: [{ type: "text", text: value }] });
 
+/** The pane a tool names in `sessionId`; throws when it is missing. */
+export function requireSessionId(args: Args): string {
+  const sessionId = normalizeSessionId(args.sessionId);
+  if (!sessionId) throw new Error("sessionId is required");
+  return sessionId;
+}
+
+type PaneLayout = "auto" | "side" | "bottom" | "window";
+
+export function parseLayout(value: unknown): PaneLayout | undefined {
+  const layout = optionalString(value);
+  if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
+  return layout as PaneLayout | undefined;
+}
+
 export const clamp = (v: unknown, def: number, min: number, max: number) =>
   Math.max(min, Math.min(max, Number(v) || def));
 
@@ -73,8 +88,10 @@ export const toLaunchOptions = (a: any) => ({
   command: optionalString(a?.command),
 });
 
-/** Drops the tokens of the agent members whose panes were closed. */
-export function dropTokensOfPanes(store: ProjectStore, paneIds: string[]): void {
+/** Forgets the agent records and the A2A tokens of panes that were closed. */
+export function forgetClosedPanes(paneIds: string[]): void {
+  const store = new ProjectStore();
+  store.forgetAgentPanes(paneIds);
   const gone = new Set(paneIds);
   for (const project of store.list()) {
     for (const s of project.sessions) if (s.kind === "agent" && gone.has(s.sessionId)) dropMemberToken(project.id, s.label, store.home);

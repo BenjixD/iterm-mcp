@@ -7,7 +7,7 @@ const RECORD_SEP = '\u001e';
 const singleId = (script: string) => script.match(/\) is "([^"]+)" then/)?.[1];
 
 /** The pane ids a batched read (readPanesScript) looks for. */
-export const batchIds = (script: string): string[] | undefined => {
+const batchIds = (script: string): string[] | undefined => {
   const list = script.match(/set wanted to \{([^}]*)\}/)?.[1];
   return list === undefined ? undefined : [...list.matchAll(/"([^"]+)"/g)].map(m => m[1]);
 };

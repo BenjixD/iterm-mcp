@@ -10,10 +10,9 @@ import AgentPanes, { exitedError } from "../AgentPanes.js";
 import SessionIO from "../SessionIO.js";
 import { readPaneText } from "../Replies.js";
 import { formatWaitResults } from "../WaitFormat.js";
-import { Handler, agentPaneIds, clamp, markOtherTabs, optionalString, text } from "./shared.js";
+import { Handler, agentPaneIds, clamp, markOtherTabs, optionalString, requireSessionId, text } from "./shared.js";
 
 export const writeToTerminal: Handler = async (args) => {
-  let executor = new CommandExecutor();
   const sessionId = normalizeSessionId(args.sessionId);
   // Text for an agent in a project gets the same sender marker as send_to_sessions.
   const command = markMessage(
@@ -21,48 +20,26 @@ export const writeToTerminal: Handler = async (args) => {
     sessionId ? senderMarkFor(sessionId) : null
   );
   if (sessionId) {
-    const agent = new ProjectStore().list().flatMap(p => p.sessions).find(s => s.sessionId === sessionId && s.kind === "agent");
-    if (agent && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
+    const agent = new ProjectStore().findSession(sessionId)?.session;
+    if (agent?.kind === "agent" && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
   }
   const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
-  const afterCommandBuffer = await executor.executeCommand(command, sessionId);
-
-  return {
-    content: [{
-      type: "text",
-      text: writeToTerminalReply(beforeCommandBuffer, afterCommandBuffer)
-    }]
-  };
+  const afterCommandBuffer = await new CommandExecutor().executeCommand(command, sessionId);
+  return text(writeToTerminalReply(beforeCommandBuffer, afterCommandBuffer));
 };
 
 export const readTerminalOutput: Handler = async (args) => {
-  const linesOfOutput = Number(args.linesOfOutput) || 25
-  const sessionId = normalizeSessionId(args.sessionId);
-  const { text: tidy, scrolled } = await readPaneText(linesOfOutput, sessionId)
-  const output = scrolled
+  const linesOfOutput = Number(args.linesOfOutput) || 25;
+  const { text: tidy, scrolled } = await readPaneText(linesOfOutput, normalizeSessionId(args.sessionId));
+  return text(scrolled
     ? `${tidy}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
-    : tidy
-
-  return {
-    content: [{
-      type: "text",
-      text: output
-    }]
-  };
+    : tidy);
 };
 
 export const sendControlCharacter: Handler = async (args) => {
-  const ttyControl = new SendControlCharacter();
   const letter = String(args.letter);
-  const sessionId = normalizeSessionId(args.sessionId);
-  await ttyControl.send(letter, sessionId);
-  
-  return {
-    content: [{
-      type: "text",
-      text: `Sent Control-${letter.toUpperCase()}.`
-    }]
-  };
+  await new SendControlCharacter().send(letter, normalizeSessionId(args.sessionId));
+  return text(`Sent Control-${letter.toUpperCase()}.`);
 };
 
 export const sendToSessions: Handler = async (args) => {
@@ -90,8 +67,7 @@ export const sendToSessions: Handler = async (args) => {
 };
 
 export const sendKeys: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const keys = Array.isArray(args.keys) ? args.keys.map(String) : [];
   await new SessionIO().sendKeys(sessionId, keys);
   return text(`Pressed ${keys.join(", ")}.`);

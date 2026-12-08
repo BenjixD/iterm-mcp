@@ -1,4 +1,4 @@
-import type { LaunchAgentOptions, LaunchAgentResult } from "./AgentLauncher.js";
+import type { LaunchAgentOptions, LaunchOutcome } from "./AgentLauncher.js";
 import type { WaitResult } from "./SessionIO.js";
 
 export interface FanoutEntry extends Omit<LaunchAgentOptions, "sessionId"> {
@@ -14,10 +14,6 @@ export interface FanoutOptions {
   addTo?: string;
   orchestratorSessionId?: string;
 }
-
-type LaunchOutcome =
-  | { ok: true; result: LaunchAgentResult }
-  | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
 export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true; delivered?: 'events'; note?: string }
 
@@ -38,7 +34,7 @@ export interface FanoutDeps {
   sendTasks(projectId: string, messages: Array<{ to: string; message: string }>): Promise<TaskSendOutcome[]>;
 }
 
-export interface FanoutEntryResult {
+interface FanoutEntryResult {
   /** The launch outcome, as launch_agents reports it. */
   launch: LaunchOutcome;
   /** The pane opened for this entry was closed again because the launch failed. */
@@ -78,16 +74,17 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
   const launchList = withPanes.map(({ task: _task, ...rest }) => rest as LaunchAgentOptions);
   const launches = await deps.launchMany(launchList);
   const out: FanoutEntryResult[] = launches.map(launch => ({ launch }));
+  const finish = (): FanoutResult => ({ ...(opened ? { opened } : {}), entries: out });
 
   // A pane opened for an agent that never started is an empty shell: don't leave it behind.
-  const orphans = missing.filter(i => !launches[i].ok && !(launches[i] as { launched?: true }).launched);
+  const orphans = missing.filter(i => { const l = launches[i]; return !l.ok && !l.launched; });
   if (orphans.length) {
     await deps.closePanes(orphans.map(i => withPanes[i].sessionId!)).catch(() => {});
     for (const i of orphans) out[i].paneClosed = true;
   }
 
   const wanted = withPanes.flatMap((e, i) => (e.task?.trim() ? [i] : []));
-  if (wanted.length === 0) return { ...(opened ? { opened } : {}), entries: out };
+  if (wanted.length === 0) return finish();
 
   for (const i of wanted) {
     const launch = launches[i];
@@ -95,7 +92,7 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
     else if (!withPanes[i].projectId) out[i].task = { sent: false, reason: "A task needs projectId: tasks belong to a project." };
   }
   const up = wanted.filter(i => !out[i].task);
-  if (up.length === 0) return { ...(opened ? { opened } : {}), entries: out };
+  if (up.length === 0) return finish();
 
   if (deps.agentsUp) {
     const running = await deps.agentsUp(up.map(i => withPanes[i].sessionId!));
@@ -104,7 +101,7 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
     }
   }
   const checked = up.filter(i => !out[i].task);
-  if (checked.length === 0) return { ...(opened ? { opened } : {}), entries: out };
+  if (checked.length === 0) return finish();
 
   const ids = checked.map(i => withPanes[i].sessionId!);
   const health = new Map((await deps.wait(ids)).map(r => [r.sessionId, r]));
@@ -142,5 +139,5 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
     }
   }));
 
-  return { ...(opened ? { opened } : {}), entries: out };
+  return finish();
 }

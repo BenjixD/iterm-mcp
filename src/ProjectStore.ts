@@ -17,10 +17,10 @@ import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifac
  * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
  * its sessionId is a placeholder `remote:<label>` and is never typed into.
  */
-export type SessionKind = 'agent' | 'shell' | 'remote';
+type SessionKind = 'agent' | 'shell' | 'remote';
 
 /** What iterm-mcp knows about a remote member. */
-export interface RemoteMember {
+interface RemoteMember {
   /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
   cardUrl?: string;
   /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
@@ -77,7 +77,7 @@ export interface Project {
  * An agent this server launched with a session id it chose (opencode), so a
  * call carrying that id can be traced to its pane, in a project or not.
  */
-export interface AgentRecord {
+interface AgentRecord {
   agentSessionId: string;
   /** The iTerm pane it runs in. */
   sessionId: string;
@@ -132,6 +132,15 @@ export default class ProjectStore {
     return this.read().projects.find(p => p.id === projectId);
   }
 
+  /** The project and member a pane is registered as, if it is in one. */
+  findSession(sessionId: string): { project: Project; session: ProjectSession } | undefined {
+    for (const project of this.list()) {
+      const session = project.sessions.find(s => s.sessionId === sessionId);
+      if (session) return { project, session };
+    }
+    return undefined;
+  }
+
   requireProject(projectId: string): Project {
     const project = this.get(projectId);
     if (!project) {
@@ -177,8 +186,7 @@ export default class ProjectStore {
     if (!session.label?.trim()) throw new Error('label is required');
 
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       touch(project.id);
 
       // A pane belongs to at most one project. A remote member has no pane: the same remote:<label> may be in several.
@@ -221,8 +229,7 @@ export default class ProjectStore {
     if (!label) throw new Error('label is required');
     if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       const sessionId = `remote:${label}`;
       const clash = project.sessions.find(s => s.label === label && s.sessionId !== sessionId);
       if (clash) throw new Error(`${label} is already a member of project ${projectId} (${clash.kind}); pick another label.`);
@@ -266,8 +273,7 @@ export default class ProjectStore {
   /** Replaces the project's general context, shown at the top of the team file. */
   setContext(projectId: string, context: string): Project {
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       project.context = context.trim() || undefined;
       touch(project.id);
       return project;
@@ -281,8 +287,7 @@ export default class ProjectStore {
 
   removeSession(projectId: string, sessionId: string): boolean {
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       const before = project.sessions.length;
       project.sessions = project.sessions.filter(s => s.sessionId !== sessionId);
       const removed = project.sessions.length !== before;
@@ -339,6 +344,11 @@ export default class ProjectStore {
 
   agents(): AgentRecord[] {
     return this.read().agents ?? [];
+  }
+
+  /** The opencode session id of the agent in a pane: from its project entry, else from the launch record. */
+  agentSessionIdOf(sessionId: string): string | undefined {
+    return this.findSession(sessionId)?.session.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
   }
 
   findAgent(agentSessionId: string): AgentRecord | undefined {
@@ -410,6 +420,12 @@ export default class ProjectStore {
       }
     }
   }
+}
+
+function projectIn(data: StoreFile, projectId: string): Project {
+  const project = data.projects.find(p => p.id === projectId);
+  if (!project) throw new Error(`Unknown project: ${projectId}`);
+  return project;
 }
 
 function stripUndefined<T extends object>(obj: T): Partial<T> {
