@@ -1,4 +1,4 @@
-import type { TaskState } from '../a2a/types.js';
+import type { TaskState } from '../protocol/types.js';
 import type { PaneStatus } from '../terminal/paneState.js';
 
 /**

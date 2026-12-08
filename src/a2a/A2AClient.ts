@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
   A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, JSONRPC_BINDING,
-} from './types.js';
+} from '../protocol/types.js';
 import type {
   A2AErrorName, AgentCard, AgentInterface, Message, SecurityRequirement, SecurityScheme, SendMessageRequest, StreamResponse, Task,
-} from './types.js';
+} from '../protocol/types.js';
 import { RPC_CODES } from './jsonrpc.js';
 
 /**

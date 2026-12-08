@@ -3,7 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { AgentCard } from '../a2a/types.js';
+import type { AgentCard } from '../protocol/types.js';
 import { defaultHome } from '../shared/paths.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared/ids.js';

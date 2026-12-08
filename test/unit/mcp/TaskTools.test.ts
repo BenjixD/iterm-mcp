@@ -9,7 +9,7 @@ import TaskTools, { MAX_WAIT_SECONDS, TASK_TOOL_NAMES, UPDATE_STATES, isTaskTool
 import { memberToken } from '../../../src/auth/memberTokens.js';
 import { TokenStore } from '../../../src/auth/TokenStore.js';
 import type { TaskToolName } from '../../../src/mcp/TaskTools.js';
-import { memberExecutorUrl, memberHttpUrl } from '../../../src/a2a/contracts.js';
+import { memberExecutorUrl, memberHttpUrl } from '../../../src/protocol/contracts.js';
 
 /**
  * The task_* tools are thin clients: these tests run them against a fake

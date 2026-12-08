@@ -1,6 +1,6 @@
-import type { Message, Part, Task } from '../a2a/types.js';
-import { messageText, toTaskStateName } from '../a2a/types.js';
-import { TEAM_EXTENSION_URI, ItermMessageMeta, itermMeta } from '../a2a/itermMeta.js';
+import type { Message, Part, Task } from '../protocol/types.js';
+import { messageText, toTaskStateName } from '../protocol/types.js';
+import { TEAM_EXTENSION_URI, ItermMessageMeta, itermMeta } from '../protocol/itermMeta.js';
 
 /**
  * The shapes of a task that the task_* tools return: `compactTask` for

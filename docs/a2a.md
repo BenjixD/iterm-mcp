@@ -47,7 +47,7 @@ The Agent Card is public at `.well-known/agent-card.json` under that URL: one JS
 
 ## The executor API
 
-A2A has no calls for the assignee side of a task, so the daemon adds a small JSON-RPC API at `/_agent/p/<projectId>/<label>/`, with the token of `<label>`: `agent/getTask`, `agent/listTasks`, `agent/updateTask` and `agent/wait` return what `task_get`, `task_list`, `task_update` and `task_wait` show. Code: `a2a/executor.ts`; param types in `a2a/contracts.ts`.
+A2A has no calls for the assignee side of a task, so the daemon adds a small JSON-RPC API at `/_agent/p/<projectId>/<label>/`, with the token of `<label>`: `agent/getTask`, `agent/listTasks`, `agent/updateTask` and `agent/wait` return what `task_get`, `task_list`, `task_update` and `task_wait` show. Code: `a2a/executor.ts`; param types in `protocol/contracts.ts`.
 
 `agent/wait` polls the event log about once a second and returns a `cursor`; pass it to the next call and no change is missed or repeated. Failures are JSON-RPC errors: A2A names (`TaskNotFoundError`, `UnsupportedOperationError`, ...) where they exist, else `-32602` with the reason.
 

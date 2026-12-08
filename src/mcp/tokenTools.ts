@@ -1,6 +1,6 @@
 // The a2a_issue_token, a2a_revoke_token and a2a_list_tokens MCP tools (orchestrator only), on top of the token store.
 import TaskTools from './TaskTools.js';
-import { memberHttpUrl } from '../a2a/contracts.js';
+import { memberHttpUrl } from '../protocol/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { membersOf } from '../projects/members.js';
 import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/TokenStore.js';

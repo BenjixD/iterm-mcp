@@ -4,11 +4,11 @@ import { findMemberBySessionId } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { callerSessionId } from '../terminal/caller.js';
-import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, TaskStateName, Task, toTaskStateName } from '../a2a/types.js';
+import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, TaskStateName, Task, toTaskStateName } from '../protocol/types.js';
 import { Args, str } from '../shared/args.js';
 import { errorNameFor } from '../a2a/A2AClient.js';
-import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../a2a/contracts.js';
-import type { ExecutorMethod } from '../a2a/contracts.js';
+import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../protocol/contracts.js';
+import type { ExecutorMethod } from '../protocol/contracts.js';
 import type { NudgeResult } from '../tasks/TaskService.js';
 import type { Caller } from '../tasks/types.js';
 import { listView, updateView } from '../tasks/views.js';
@@ -30,7 +30,7 @@ export function isTaskTool(name: string): name is TaskToolName {
 }
 
 /** For the tool schemas (toolSchemas.ts); the daemon enforces them. */
-export { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
+export { MAX_WAIT_SECONDS, UPDATE_STATES } from '../protocol/contracts.js';
 
 interface TaskToolsDeps {
   projects?: ProjectStore;

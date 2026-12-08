@@ -1,6 +1,6 @@
 // Renders a project's TEAM.md (context, roster, task rules) from the project and its Agent Cards; pure, no file access.
 import { join, dirname } from 'node:path';
-import { AgentCard, messageText } from '../a2a/types.js';
+import { AgentCard, messageText } from '../protocol/types.js';
 import { buildAgentCards, buildContextMessage } from './agentCard.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import { membersOf } from './members.js';

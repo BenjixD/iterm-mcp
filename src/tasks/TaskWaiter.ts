@@ -1,9 +1,9 @@
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../events/EventLog.js';
 import type { TaskEventData } from '../events/types.js';
-import { MAX_WAIT_SECONDS } from '../a2a/contracts.js';
-import { isInterruptedState, isTerminalState } from '../a2a/types.js';
-import type { Task } from '../a2a/types.js';
-import { itermMeta } from '../a2a/itermMeta.js';
+import { MAX_WAIT_SECONDS } from '../protocol/contracts.js';
+import { isInterruptedState, isTerminalState } from '../protocol/types.js';
+import type { Task } from '../protocol/types.js';
+import { itermMeta } from '../protocol/itermMeta.js';
 import type { Args } from '../shared/args.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import type TaskStore from './TaskStore.js';

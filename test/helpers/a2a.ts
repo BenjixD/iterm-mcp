@@ -7,8 +7,8 @@ import TaskStore from '../../src/tasks/TaskStore.js';
 import TaskService from '../../src/tasks/TaskService.js';
 import { TokenStore, issueRemoteToken } from '../../src/auth/TokenStore.js';
 import { createA2AServer } from '../../src/a2a/server.js';
-import type { RemoteGateway } from '../../src/a2a/contracts.js';
-import type { Message } from '../../src/a2a/types.js';
+import type { RemoteGateway } from '../../src/protocol/contracts.js';
+import type { Message } from '../../src/protocol/types.js';
 import type { OutgoingMessage } from '../../src/terminal/SessionIO.js';
 
 const ORCH = 'ORCH-PANE';

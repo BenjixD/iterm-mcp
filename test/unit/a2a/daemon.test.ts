@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { EventEmitter } from 'node:events';
-import type { RemoteGateway } from '../../../src/a2a/contracts.js';
+import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import { AlreadyRunningError, guardAgainstCrashes, startDaemon } from '../../../src/a2a/daemon.js';
 import { daemonInfoPath, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
 

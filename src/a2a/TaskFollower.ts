@@ -1,5 +1,5 @@
-import { isTerminalState } from './types.js';
-import type { StreamResponse } from './types.js';
+import { isTerminalState } from '../protocol/types.js';
+import type { StreamResponse } from '../protocol/types.js';
 import type { A2AClient } from './A2AClient.js';
 import { A2AClientError } from './A2AClient.js';
 import { TaskMirror, mapState } from './TaskMirror.js';

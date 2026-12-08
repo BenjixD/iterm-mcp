@@ -10,8 +10,8 @@ import { PaneRead } from '../terminal/paneReads.js';
 import { detectApprovalPrompt, PaneReading, PaneStatus, readPane } from '../terminal/paneState.js';
 import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
-import type { Task } from '../a2a/types.js';
-import { itermMeta } from '../a2a/itermMeta.js';
+import type { Task } from '../protocol/types.js';
+import { itermMeta } from '../protocol/itermMeta.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**

@@ -1,4 +1,4 @@
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';

@@ -10,11 +10,11 @@ import AgentPanes from '../terminal/AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore.js';
 import { Args, str } from '../shared/args.js';
-import { UPDATE_STATES } from '../a2a/contracts.js';
-import type { RemoteGateway } from '../a2a/contracts.js';
+import { UPDATE_STATES } from '../protocol/contracts.js';
+import type { RemoteGateway } from '../protocol/contracts.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../a2a/types.js';
-import { itermMeta } from '../a2a/itermMeta.js';
+import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../protocol/types.js';
+import { itermMeta } from '../protocol/itermMeta.js';
 
 /**
  * The task rules, in the daemon: who may do what to a task, the nudge typed

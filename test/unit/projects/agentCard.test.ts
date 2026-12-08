@@ -10,8 +10,8 @@ import {
 import { findMemberByLabel, membersOf } from '../../../src/projects/members.js';
 import { ORCHESTRATOR_LABEL } from '../../../src/shared/ids.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
-import { JSONRPC_BINDING, memberInterfaceUrl } from '../../../src/a2a/types.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
+import { JSONRPC_BINDING, memberInterfaceUrl } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 

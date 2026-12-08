@@ -3,7 +3,7 @@ import { readRemoteCard } from '../projects/agentCard.js';
 import { findMemberByLabel } from '../projects/members.js';
 import type ProjectStore from '../projects/ProjectStore.js';
 import type { Member } from '../projects/types.js';
-import type { AgentCard } from './types.js';
+import type { AgentCard } from '../protocol/types.js';
 import { fetchAgentCard } from './A2AClient.js';
 
 const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;

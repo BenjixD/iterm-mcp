@@ -5,13 +5,13 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import EventLog from '../../../src/events/EventLog.js';
-import { A2A_ERROR_CODES } from '../../../src/a2a/types.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
-import { memberExecutorUrl } from '../../../src/a2a/contracts.js';
+import { A2A_ERROR_CODES } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
+import { memberExecutorUrl } from '../../../src/protocol/contracts.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 import { TokenStore, issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { userMessage } from '../../helpers/a2a.js';
-import type { RemoteGateway } from '../../../src/a2a/contracts.js';
+import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
 
 const ORCH = 'ORCH-PANE';

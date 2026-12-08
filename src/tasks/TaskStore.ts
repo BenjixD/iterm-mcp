@@ -6,9 +6,9 @@ import EventLog from '../events/EventLog.js';
 import type { TaskEventData } from '../events/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
-import { PART_FIELDS, isTerminalState, messageText, toTaskStateName } from '../a2a/types.js';
-import { TEAM_EXTENSION_URI, type ItermMessageMeta, type ItermTaskMeta } from '../a2a/itermMeta.js';
-import type { Artifact, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
+import { PART_FIELDS, isTerminalState, messageText, toTaskStateName } from '../protocol/types.js';
+import { TEAM_EXTENSION_URI, type ItermMessageMeta, type ItermTaskMeta } from '../protocol/itermMeta.js';
+import type { Artifact, Message, Part, Role, Task, TaskState } from '../protocol/types.js';
 
 /**
  * Tasks between members of a project, stored as A2A Task objects, plus the

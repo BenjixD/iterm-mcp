@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { defaultHome } from '../shared/paths.js';
-import { DaemonInfo } from './contracts.js';
+import { DaemonInfo } from '../protocol/contracts.js';
 
 /**
  * How an iterm-mcp process reaches the A2A daemon: find it through

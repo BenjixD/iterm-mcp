@@ -6,10 +6,10 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../../src/events/EventLog.js';
 import TaskStore, { summarize } from '../../../src/tasks/TaskStore.js';
 import TaskService, { toArtifactInput } from '../../../src/tasks/TaskService.js';
-import type { RemoteGateway } from '../../../src/a2a/contracts.js';
+import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
-import { toTaskStateName } from '../../../src/a2a/types.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
+import { toTaskStateName } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 
 /** A tool result: JSON of whatever shape the tool returns. */
 type Result = any;

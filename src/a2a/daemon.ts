@@ -16,7 +16,7 @@ import { defaultRunner } from '../terminal/applescript.js';
 import { PaneRead, readPanes } from '../terminal/paneReads.js';
 import SessionManager from '../terminal/SessionManager.js';
 import WorkerMonitor from '../tasks/WorkerMonitor.js';
-import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
+import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/contracts.js';
 import { createRemoteGateway } from './remote.js';
 import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
 import { createA2AServer } from './server.js';

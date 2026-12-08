@@ -4,10 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // A folder may import only from itself and the folders before it in this list.
-const LAYERS = ['shared', 'terminal', 'projects', 'events', 'auth', 'tasks', 'agents', 'a2a', 'mcp', 'eval'];
-
-// Pure type/constant leaves that any layer may import.
-const LEAVES = new Set(['a2a/types.ts', 'a2a/itermMeta.ts', 'a2a/contracts.ts']);
+const LAYERS = ['shared', 'protocol', 'terminal', 'projects', 'events', 'auth', 'tasks', 'agents', 'a2a', 'mcp', 'eval'];
 
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
@@ -71,7 +68,6 @@ describe('source layers', () => {
       const layer = layerOf(from);
       if (layer < 0) continue; // src/index.ts is the entry point and may import anything
       for (const to of deps) {
-        if (LEAVES.has(to)) continue;
         if (layerOf(to) < 0) violations.push(`${from} -> ${to} (imports the entry point)`);
         else if (layerOf(to) > layer) violations.push(`${from} -> ${to}`);
       }

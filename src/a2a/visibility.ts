@@ -1,5 +1,5 @@
-import { Artifact, Message, StreamResponse, Task, TaskStatus } from './types.js';
-import { TEAM_EXTENSION_URI } from './itermMeta.js';
+import { Artifact, Message, StreamResponse, Task, TaskStatus } from '../protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../protocol/itermMeta.js';
 
 /**
  * What a remote A2A caller may see: Tasks and

@@ -1,7 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import { stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
-import type { Message, Task } from '../../../src/a2a/types.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
+import type { Message, Task } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 
 const message = (from: string, extra: Partial<Message> = {}): Message => ({ messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }], extensions: ['x'], metadata: { [TEAM_EXTENSION_URI]: { from, secret: 1 }, other: 1 }, ...extra });
 /** The iterm-mcp metadata of a task or message. */
