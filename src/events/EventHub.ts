@@ -24,6 +24,10 @@ const SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId';
 
 const NOT_FOUND = -32023;
 const INVALID_PARAMS = -32602;
+const INTERNAL_ERROR = -32603;
+const MIN_HEARTBEAT_MS = 5_000;
+const DEFAULT_HEARTBEAT_MS = 30_000;
+const MAX_HEARTBEAT_MS = 60_000;
 
 const workerPayloadSchema = {
   type: 'object',
@@ -195,25 +199,39 @@ function startingPositions(hub: EventHub, projectIds: string[], cursor: string |
   return { positions: start, truncated };
 }
 
+/**
+ * The ids of the projects a stream covers: its one project, else all of them.
+ * The project list is read from projects.json, so it is looked at again only every projectsMs.
+ */
+function projectLister(hub: EventHub, projectId: string | undefined): () => string[] {
+  let known: string[] = [];
+  let knownAt = -Infinity;
+  return () => {
+    if (projectId) return [projectId];
+    if (Date.now() - knownAt >= hub.projectsMs) {
+      known = hub.store.list().map(project => project.id);
+      knownAt = Date.now();
+    }
+    return known;
+  };
+}
+
+function sleepUntilAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 /** Serves one events/stream request until it is cancelled. */
 export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContext): Promise<Record<string, unknown>> {
   const { params, projectId, filter } = parseStreamRequest(hub, raw);
 
   const meta = { [SUBSCRIPTION_ID_KEY]: ctx.id };
-  // The project list is read from projects.json, so a stream without a projectId looks again only every projectsMs.
-  let known: string[] = [];
-  let knownAt = -Infinity;
-  const projectIds = () => {
-    if (projectId) return [projectId];
-    if (Date.now() - knownAt >= hub.projectsMs) {
-      known = hub.store.list().map(p => p.id);
-      knownAt = Date.now();
-    }
-    return known;
-  };
+  const projectIds = projectLister(hub, projectId);
   const { positions, truncated } = startingPositions(hub, projectIds(), params.cursor, params.maxAgeMs);
   // The heartbeat is the liveness signal; keep it under common idle timeouts.
-  const heartbeatMs = Math.min(60_000, Math.max(5_000, params.heartbeatMs ?? 30_000));
+  const heartbeatMs = Math.min(MAX_HEARTBEAT_MS, Math.max(MIN_HEARTBEAT_MS, params.heartbeatMs ?? DEFAULT_HEARTBEAT_MS));
 
   let lastSentAt = Date.now();
   const send = async (method: string, body: Record<string, unknown>) => {
@@ -247,12 +265,9 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
         await drain();
       } catch (error) {
         if (ctx.signal.aborted) break;
-        await ctx.notify({ method: 'notifications/events/error', params: { error: { code: -32603, message: 'InternalError', data: { reason: (error as Error).message } }, _meta: meta } }).catch(() => undefined);
+        await ctx.notify({ method: 'notifications/events/error', params: { error: { code: INTERNAL_ERROR, message: 'InternalError', data: { reason: (error as Error).message } }, _meta: meta } }).catch(() => undefined);
       }
-      await new Promise<void>(resolve => {
-        const t = setTimeout(resolve, hub.tailMs);
-        ctx.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-      });
+      await sleepUntilAborted(hub.tailMs, ctx.signal);
     }
   } finally {
     hub.closed();
