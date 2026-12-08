@@ -1732,7 +1732,6 @@ __metadata:
     "@types/jest": "npm:^29.5.14"
     "@types/node": "npm:^20.11.24"
     jest: "npm:^29.7.0"
-    jest-environment-node: "npm:^29.7.0"
     ts-jest: "npm:^29.3.2"
     typescript: "npm:^5.3.3"
     zod: "npm:^4.2.0"
