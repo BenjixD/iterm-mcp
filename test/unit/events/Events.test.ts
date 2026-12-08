@@ -6,28 +6,11 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../../src/events/EventLog.js';
 import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
-import type { PaneRead } from '../../../src/terminal/paneReads.js';
 import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { EventHub, eventTypeList, serveStream } from '../../../src/events/Events.js';
+import { approvalScreen, box, screenReads } from '../../helpers/opencodeScreens.js';
+import { until } from '../../helpers/until.js';
 
-const box = (body: string[], opts: { busy?: boolean } = {}) => [
-  ...body.map(l => `     ${l}`),
-  '',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  opts.busy ? '   ⬝■■■⬝ esc interrupt   ctrl+p commands' : '  …/repo  ctrl+p commands',
-].join('\n');
-const approvalScreen = [
-  '     Running the build',
-  '  △ Permission required',
-  '    $ git push origin feature',
-  '    Allow once   Always allow   Reject',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  '  …/repo  ctrl+p commands',
-].join('\n');
 
 /** Event and JSON-RPC payloads: the shape is what each test checks. */
 type Json = Record<string, any>;
@@ -36,7 +19,7 @@ let home: string;
 let store: ProjectStore;
 let log: EventLog;
 let screens: Record<string, string>;
-const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
+const fakeReads = screenReads(() => screens);
 const monitor = (opts: MonitorOptions & Partial<MonitorDeps> = {}) => new WorkerMonitor({
   store, log,
   readScreens: fakeReads,
@@ -314,7 +297,6 @@ describe('events/stream', () => {
     const done = serveStream(hub, params, { id: 7, signal: ac.signal, notify: async (n: Json) => { got.push(n); } });
     return { got, stop: () => { ac.abort(); return done; } };
   };
-  const until = async (f: () => unknown, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); };
 
   test('lists push-only event types', () => {
     expect(eventTypeList().map(t => [t.name, t.delivery])).toEqual([['worker.attention', ['push']], ['task.updated', ['push']]]);

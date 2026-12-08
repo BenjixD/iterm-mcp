@@ -8,30 +8,12 @@ import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../../src
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, type Task, type TaskState } from '../../../src/a2a/types.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
-import type { PaneRead } from '../../../src/terminal/paneReads.js';
+import { approvalScreen, box, screenReads } from '../../helpers/opencodeScreens.js';
 
 /** The iterm-mcp metadata of a task. */
 type Meta = { to: string; stalled?: boolean; stallNudged?: boolean; [key: string]: unknown };
 const metaOf = (task: Task | undefined) => task!.metadata![TEAM_EXTENSION_URI] as Meta;
 
-const box = (body: string[], opts: { busy?: boolean } = {}) => [
-  ...body.map(l => `     ${l}`),
-  '',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  opts.busy ? '   ⬝■■■⬝ esc interrupt   ctrl+p commands' : '  …/repo  ctrl+p commands',
-].join('\n');
-const approvalScreen = [
-  '     Running the build',
-  '  △ Permission required',
-  '    $ git push origin feature',
-  '    Allow once   Always allow   Reject',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  '  …/repo  ctrl+p commands',
-].join('\n');
 
 /** A fake of TaskStore with the semantics the monitor relies on: any update clears the flags unless it sets them. */
 class FakeTasks {
@@ -74,7 +56,7 @@ let taskStore: Pick<TaskStore, 'list' | 'update'>;
 let sent: Array<{ sessionId: string; text: string }>;
 let t: number;
 let sendOk: boolean;
-const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
+const fakeReads = screenReads(() => screens);
 const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   store, log,
   readScreens: fakeReads,

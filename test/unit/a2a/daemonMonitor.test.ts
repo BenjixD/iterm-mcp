@@ -8,25 +8,9 @@ import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { stallNudgeText } from '../../../src/tasks/WorkerMonitor.js';
 import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
+import { approvalScreen, box } from '../../helpers/opencodeScreens.js';
+import { until } from '../../helpers/until.js';
 
-const box = (body: string[], opts: { busy?: boolean } = {}) => [
-  ...body.map(l => `     ${l}`),
-  '',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  opts.busy ? '   ⬝■■■⬝ esc interrupt   ctrl+p commands' : '  …/repo  ctrl+p commands',
-].join('\n');
-const approvalScreen = [
-  '     Running the build',
-  '  △ Permission required',
-  '    $ git push origin feature',
-  '    Allow once   Always allow   Reject',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  '  …/repo  ctrl+p commands',
-].join('\n');
 
 const noGateway = () => ({
   send: async () => { throw new Error('fake'); }, reply: async () => {}, cancel: async () => {},
@@ -45,7 +29,6 @@ const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) =
   daemons.push(d);
   return d;
 };
-const until = async (f: () => unknown, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); return f(); };
 const attention = () => log.entries('team').filter(e => e.name === 'worker.attention').map(e => e.data);
 
 beforeEach(() => {
