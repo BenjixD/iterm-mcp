@@ -10,7 +10,7 @@ import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
-import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from '../terminal/PaneState.js';
+import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from '../terminal/paneState.js';
 
 export interface LaunchAgentOptions {
   sessionId: string;

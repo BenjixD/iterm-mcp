@@ -8,7 +8,7 @@ import { markMessage, senderMarkFor } from "../../tasks/Sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";
-import { formatWaitResults } from "../../terminal/WaitFormat.js";
+import { formatWaitResults } from "../../terminal/waitFormat.js";
 import { Handler, agentPaneIds, clamp, markOtherTabs, optionalString, requireSessionId, text } from "./shared.js";
 
 export const writeToTerminal: Handler = async (args) => {

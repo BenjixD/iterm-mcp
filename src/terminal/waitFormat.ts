@@ -1,4 +1,4 @@
-import { compactOutput } from "./PaneState.js";
+import { compactOutput } from "./paneState.js";
 import type { WaitResult } from "./SessionIO.js";
 
 /**

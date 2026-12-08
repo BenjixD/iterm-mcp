@@ -1,7 +1,7 @@
 import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 import { readPanes } from './paneReads.js';
 import { tailLines } from './SessionIO.js';
-import { cropOpencode, detectUi } from './PaneState.js';
+import { cropOpencode, detectUi } from './paneState.js';
 
 export default class TtyOutputReader {
   static async call(linesOfOutput?: number, sessionId?: string) {

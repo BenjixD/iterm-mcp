@@ -1,7 +1,7 @@
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
 import { callerAgentSessionId, ownSessionId } from './caller.js';
 import { PaneRead, PaneReadBatcher, readPanes } from './paneReads.js';
-import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
+import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './paneState.js';
 import AgentPanes, { exitedError } from './AgentPanes.js';
 
 export interface OutgoingMessage {

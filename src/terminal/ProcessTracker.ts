@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { basename } from 'node:path';
 import { recordSpawn } from '../shared/spawns.js';
@@ -13,10 +13,46 @@ const onlyShells = (commands: string[]) => commands.length > 0 && commands.every
 /** A `ps` comm value as a program name: a login shell shows as "-zsh", a path as its last part. */
 const programName = (comm: string) => basename(comm.replace(/^-/, ''));
 
+export interface ProcessEntry {
+  pid: number;
+  ppid: number;
+  /** Path of the executable. May contain spaces ("Application Support"). */
+  comm: string;
+  /** Full command line. */
+  args: string;
+}
+
+/** This process's parent, grandparent and so on, nearest first. */
+export function processAncestors(): ProcessEntry[] {
+  // Two listings, as comm and args may both contain spaces and must each be
+  // the last column to be read whole.
+  const ps = (field: string) => execFileSync('/bin/ps', ['-A', '-o', `pid=,ppid=,${field}=`], { encoding: 'utf8', timeout: 5_000 });
+  const rows = (out: string) => out.split('\n')
+    .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
+    .filter((m): m is RegExpMatchArray => m !== null);
+  const args = new Map(rows(ps('args')).map(m => [Number(m[1]), m[3]]));
+  const byPid = new Map<number, ProcessEntry>();
+  for (const m of rows(ps('comm'))) {
+    const pid = Number(m[1]);
+    byPid.set(pid, { pid, ppid: Number(m[2]), comm: m[3], args: args.get(pid) ?? m[3] });
+  }
+  const chain: ProcessEntry[] = [];
+  const seen = new Set<number>();
+  let pid = process.ppid;
+  while (pid > 1 && !seen.has(pid)) {
+    seen.add(pid);
+    const entry = byPid.get(pid);
+    if (!entry) break;
+    chain.push(entry);
+    pid = entry.ppid;
+  }
+  return chain;
+}
+
 type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string }>;
 
 /**
- * Reads what runs in a terminal's foreground and how busy it is.
+ * Reads what runs on a terminal (`ps`) and how busy it is.
  *
  * `CommandExecutor` uses it to tell whether a command is still working or the
  * pane has gone quiet; `AgentPanes` uses it to tell whether an agent has quit.
@@ -51,6 +87,16 @@ class ProcessTracker {
     } catch {
       return null;
     }
+  }
+
+  /**
+   * The `comm` (executable) or `args` (full command line) of every process
+   * on a tty, background ones too, one entry per process. Rejects if `ps`
+   * fails (for example when the tty no longer exists).
+   */
+  async commandsOnTty(ttyPath: string, field: 'comm' | 'args'): Promise<string[]> {
+    const { stdout } = await this.run('ps', ['-t', basename(ttyPath), '-o', `${field}=`]);
+    return stdout.split('\n').map(line => line.trim()).filter(Boolean);
   }
 
   /**

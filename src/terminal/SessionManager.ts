@@ -1,7 +1,7 @@
 import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
 import { ownSessionId } from './caller.js';
 
-import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
+import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './layout.js';
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;

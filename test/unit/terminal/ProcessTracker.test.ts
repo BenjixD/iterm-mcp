@@ -1,5 +1,5 @@
 import { jest, describe, expect, test } from '@jest/globals';
-import ProcessTracker from '../../../src/terminal/ProcessTracker.js';
+import ProcessTracker, { processAncestors } from '../../../src/terminal/ProcessTracker.js';
 
 const tracker = (stdout: string | Error) => {
   const run = jest.fn(async (_file: string, _args: string[]) => {
@@ -106,5 +106,28 @@ describe('ProcessTracker', () => {
       expect(await tracker('').tracker.isShellInForeground('/dev/ttys003')).toBe(false);
       expect(await tracker(new Error('no such tty')).tracker.isShellInForeground('/dev/ttys999')).toBe(false);
     });
+  });
+});
+
+describe('ProcessTracker.commandsOnTty', () => {
+  test('lists one entry per process on the tty, background ones included', async () => {
+    const { run, tracker: t } = tracker('-zsh\n  /usr/local/bin/opencode  \n\nsleep\n');
+    expect(await t.commandsOnTty('/dev/ttys003', 'comm')).toEqual(['-zsh', '/usr/local/bin/opencode', 'sleep']);
+    expect(run).toHaveBeenCalledWith('ps', ['-t', 'ttys003', '-o', 'comm=']);
+    await t.commandsOnTty('/dev/ttys003', 'args');
+    expect(run).toHaveBeenLastCalledWith('ps', ['-t', 'ttys003', '-o', 'args=']);
+  });
+
+  test('rejects when ps fails', async () => {
+    await expect(tracker(new Error('ps failed')).tracker.commandsOnTty('/dev/ttys999', 'comm')).rejects.toThrow('ps failed');
+  });
+});
+
+describe('processAncestors', () => {
+  test("finds this process's parents, nearest first", () => {
+    const chain = processAncestors();
+    expect(chain.length).toBeGreaterThan(0);
+    expect(chain[0].pid).toBe(process.ppid);
+    expect(chain[0].comm).not.toBe('');
   });
 });

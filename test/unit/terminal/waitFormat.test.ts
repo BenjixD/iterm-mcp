@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { formatWaitResults } from '../../../src/terminal/WaitFormat.js';
+import { formatWaitResults } from '../../../src/terminal/waitFormat.js';
 
 const base = { settled: true, waitedMs: 5 };
 
