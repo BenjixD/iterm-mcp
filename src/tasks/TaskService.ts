@@ -1,14 +1,15 @@
-import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../events/EventLog.js';
+import EventLog from '../events/EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { markMessage } from './sender.js';
-import { compactTask, taskView } from './views.js';
+import { TaskWaiter } from './TaskWaiter.js';
+import type { Caller } from './types.js';
+import { taskView } from './views.js';
 import AgentPanes from '../terminal/AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
-import type { TaskEventData } from '../events/types.js';
 import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore.js';
 import { Args, str } from '../shared/args.js';
-import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
+import { UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../a2a/types.js';
@@ -30,7 +31,6 @@ const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-requir
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
-const DEFAULT_WAIT_SECONDS = 50;
 
 interface TaskServiceDeps {
   store?: TaskStore;
@@ -52,12 +52,6 @@ interface TaskServiceDeps {
   gateway?: RemoteGateway;
 }
 
-/** The member making a call, in `project`: ORCHESTRATOR_LABEL or a member label. */
-export interface Caller {
-  project: Project;
-  label: string;
-}
-
 export interface NudgeResult {
   nudged: boolean;
   error?: string;
@@ -77,8 +71,6 @@ const ORCHESTRATOR_DELIVERY = {
 };
 
 const isOpen = (state: TaskState) => !isTerminalState(state);
-/** Done, or waiting on someone else: nothing more happens without them. */
-const settled = (state: TaskState) => isTerminalState(state) || isInterruptedState(state);
 
 /** The text of a task_send message or an A2A message's parts. */
 function contentText(content: MessageContent): string {
@@ -129,9 +121,7 @@ export default class TaskService {
   private gateway?: RemoteGateway;
   private send: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
   private agentExited?: (sessionId: string) => Promise<boolean>;
-  private now: () => number;
-  private sleep: (ms: number) => Promise<void>;
-  private pollMs: number;
+  private waiter: TaskWaiter;
 
   constructor(deps: TaskServiceDeps = {}) {
     this.store = deps.store ?? new TaskStore();
@@ -141,9 +131,14 @@ export default class TaskService {
     this.send = deps.send ?? (messages => new SessionIO().send(messages));
     const panes = deps.send ? undefined : new AgentPanes();
     this.agentExited = deps.agentExited ?? (panes ? id => panes.exited(id) : undefined);
-    this.now = deps.now ?? Date.now;
-    this.sleep = deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)));
-    this.pollMs = deps.pollMs ?? 1000;
+    this.waiter = new TaskWaiter({
+      store: this.store,
+      events: this.events,
+      readTask: (caller, taskId) => this.readTask(caller, taskId),
+      now: deps.now ?? Date.now,
+      sleep: deps.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms))),
+      pollMs: deps.pollMs ?? 1000,
+    });
   }
 
   /** The caller `label` in a project. Throws if the project or the member doesn't exist. */
@@ -451,140 +446,8 @@ export default class TaskService {
     return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`) };
   }
 
-  /** task_wait: waits for changes to the tasks the caller sent or was assigned (the orchestrator: all), or to `taskIds`. A cancelled `signal` ends the wait. */
-  async wait(caller: Caller, args: Args, signal?: AbortSignal) {
-    const { project, label } = caller;
-    const isOrchestrator = label === ORCHESTRATOR_LABEL;
-
-    const returnWhen = args.returnWhen === undefined ? 'any' : args.returnWhen;
-    if (returnWhen !== 'any' && returnWhen !== 'all') throw new Error('returnWhen must be "any" or "all"');
-    const seconds = args.timeoutSeconds === undefined || args.timeoutSeconds === null ? DEFAULT_WAIT_SECONDS : Number(args.timeoutSeconds);
-    if (!Number.isFinite(seconds)) throw new Error('timeoutSeconds must be a number');
-    const deadline = this.now() + Math.min(MAX_WAIT_SECONDS, Math.max(0, seconds)) * 1000;
-
-    let explicit: Set<string> | undefined;
-    if (args.taskIds !== undefined && args.taskIds !== null) {
-      if (!Array.isArray(args.taskIds)) throw new Error('taskIds must be an array of task ids');
-      if (args.taskIds.length) {
-        explicit = new Set(args.taskIds.map(String));
-        for (const id of explicit) this.readTask(caller, id);
-      }
-    }
-
-    const watchesByDefault = (from: string, to: string) => isOrchestrator || from === label || to === label;
-    /** Open tasks to watch right now: the explicit ones, or by default what the caller sent or was assigned (orchestrator: all). */
-    const watchedTasks = (ordered = true): Task[] => explicit
-      ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t))
-      : this.store.list(project.id, ordered ? {} : { unordered: true }).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
-    const relevant = (update: TaskEventData) => explicit ? explicit.has(update.taskId) : watchesByDefault(update.from, update.to);
-
-    let allSet: Task[] | undefined;
-    if (returnWhen === 'all') {
-      allSet = watchedTasks().filter(t => explicit || isOpen(t.status.state));
-      if (allSet.length === 0) return { changed: [], message: 'No open tasks to wait for.', cursor: encodeCursor({ ...this.positions(args.cursor), [project.id]: this.events.lastSeq(project.id) }) };
-    }
-
-    const given = args.cursor !== undefined && args.cursor !== null && args.cursor !== '' ? this.positions(args.cursor) : undefined;
-    const positions: Positions = { ...(given ?? {}) };
-    if (positions[project.id] === undefined) positions[project.id] = this.baseline(project.id, label);
-    const { start, truncated } = this.events.resume([project.id], positions);
-    let seen = start[project.id];
-    const base = { ...positions };
-
-    const snapshot = !given && explicit
-      ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t) && settled(t!.status.state))
-      : [];
-
-    const changedIds: string[] = snapshot.map(t => t.id);
-    let current: Task[] | undefined;
-    for (;;) {
-      const fresh = this.events.after(project.id, seen);
-      const cursor = () => encodeCursor({ ...base, [project.id]: fresh.length ? fresh[fresh.length - 1].seq : seen });
-      const extra = truncated ? { truncated: true } : {};
-
-      for (const id of this.changedIds(fresh, relevant, label)) {
-        const at = changedIds.indexOf(id);
-        if (at >= 0) changedIds.splice(at, 1);
-        changedIds.push(id);
-      }
-      const attention = this.attention(fresh, () => watchedTasks(false), label);
-
-      let ready = false;
-      if (returnWhen === 'all') {
-        // Every task change appends a task.updated event, so the files are read again only when one arrived.
-        if (!current || fresh.some(e => e.name === 'task.updated')) current = allSet!.map(t => this.store.get(project.id, t.id) ?? t);
-        ready = current.every(t => settled(t.status.state));
-        if (ready) return { changed: current.map(compactTask), ...(attention.length ? { attention } : {}), cursor: cursor(), ...extra };
-      }
-      if (returnWhen === 'any' ? changedIds.length > 0 || attention.length > 0 : attention.length > 0) {
-        const tasks = changedIds.map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t));
-        return { changed: tasks.map(compactTask), ...(attention.length ? { attention } : {}), ...this.pending(project.id, returnWhen, explicit, allSet, tasks), cursor: cursor(), ...extra };
-      }
-      if (this.now() >= deadline) {
-        const tasks = changedIds.map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t));
-        return { changed: tasks.map(compactTask), timedOut: true, ...this.pending(project.id, returnWhen, explicit, allSet, tasks), cursor: cursor(), ...extra };
-      }
-      if (fresh.length) seen = fresh[fresh.length - 1].seq;
-      if (signal?.aborted) throw new Error('The wait was cancelled.');
-      await this.sleep(Math.min(this.pollMs, Math.max(0, deadline - this.now())));
-    }
-  }
-
-  /** Ids of watched tasks with a change by someone else in `events`, oldest change first. */
-  private changedIds(events: LoggedEvent[], relevant: (update: TaskEventData) => boolean, label: string): string[] {
-    const ids: string[] = [];
-    for (const event of events) {
-      if (event.name !== 'task.updated') continue;
-      const update = event.data as unknown as TaskEventData;
-      if (update.by === label || !relevant(update)) continue;
-      const at = ids.indexOf(update.taskId);
-      if (at >= 0) ids.splice(at, 1);
-      ids.push(update.taskId);
-    }
-    return ids;
-  }
-
-  /** worker.attention events for assignees of watched open tasks. */
-  private attention(events: LoggedEvent[], watchedTasks: () => Task[], label: string) {
-    const raised = events.filter(e => e.name === 'worker.attention');
-    if (raised.length === 0) return [];
-    const open = watchedTasks().filter(t => isOpen(t.status.state) && itermMeta(t).to !== label);
-    const out = new Map<string, { label: string; kind: unknown; reason?: unknown; tasks: string[] }>();
-    for (const e of raised) {
-      const who = String(e.data.label);
-      const tasks = open.filter(t => itermMeta(t).to === who).map(t => t.id);
-      if (tasks.length === 0) continue;
-      out.set(`${who}/${e.data.kind}`, { label: who, kind: e.data.kind, ...(e.data.reason ? { reason: e.data.reason } : {}), tasks });
-    }
-    return [...out.values()];
-  }
-
-  /** Open watched tasks that did not change, so the caller knows what is still running. */
-  private pending(projectId: string, returnWhen: string, explicit: Set<string> | undefined, allSet: Task[] | undefined, changed: Task[]) {
-    if (!explicit && returnWhen !== 'all') return {};
-    const done = new Set(changed.map(t => t.id));
-    const ids = (allSet ? allSet.map(t => t.id) : [...explicit!])
-      .filter(id => !done.has(id))
-      .filter(id => {
-        const t = this.store.get(projectId, id);
-        return t && isOpen(t.status.state);
-      });
-    return ids.length ? { pending: ids } : {};
-  }
-
-  private positions(cursor: unknown): Positions {
-    if (cursor === undefined || cursor === null || cursor === '') return {};
-    const decoded = typeof cursor === 'string' ? decodeCursor(cursor) : undefined;
-    if (!decoded) throw new Error('Invalid cursor: pass the cursor a previous task_wait returned.');
-    return decoded;
-  }
-
-  /** Without a cursor, a wait starts after the caller's own latest change (or from now), so news that came in since is not missed. */
-  private baseline(projectId: string, label: string): number {
-    const all = this.events.entries(projectId);
-    for (let i = all.length - 1; i >= 0; i--) {
-      if (all[i].name === 'task.updated' && all[i].data.by === label) return all[i].seq;
-    }
-    return all.length ? all[all.length - 1].seq : 0;
+  /** task_wait: news on the tasks the caller sent or was assigned (the orchestrator: all), or on `taskIds`. */
+  wait(caller: Caller, args: Args, signal?: AbortSignal) {
+    return this.waiter.wait(caller, args, signal);
   }
 }
