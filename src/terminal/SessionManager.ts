@@ -4,7 +4,8 @@
  * into or reading panes.
  */
 
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, validateSessionId, withSession } from './applescript.js';
+import { sleep } from '../shared/sleep.js';
 import { callerSessionId } from './caller.js';
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './layout.js';
 import {

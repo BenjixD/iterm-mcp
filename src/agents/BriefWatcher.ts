@@ -1,5 +1,5 @@
 // Watchers for a freshly launched agent: types Claude's brief once its input box is ready, and checks that opencode took its brief.
-import { sleep } from '../terminal/applescript.js';
+import { sleep } from '../shared/sleep.js';
 import { CLAUDE_UI_PATTERN, readPane } from '../terminal/paneState.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { detectApprovalPrompt } from '../terminal/paneState.js';

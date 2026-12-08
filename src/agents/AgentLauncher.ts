@@ -2,7 +2,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { sleep } from '../shared/sleep.js';
 import { callerSessionId } from '../terminal/caller.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js';

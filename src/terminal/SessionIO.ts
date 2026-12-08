@@ -4,7 +4,8 @@
  * screen means is paneState's.
  */
 
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
+import { sleep } from '../shared/sleep.js';
 import { callerSessionId } from './caller.js';
 import { PaneReadBatcher } from './paneReads.js';
 import { detectUi, looksUnsent } from './paneState.js';

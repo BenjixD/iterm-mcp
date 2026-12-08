@@ -5,7 +5,8 @@
  * (SessionIO) or for formatting results (waitFormat).
  */
 
-import { RunAppleScript, conciseError, sleep, validateSessionId } from './applescript.js';
+import { RunAppleScript, conciseError, validateSessionId } from './applescript.js';
+import { sleep } from '../shared/sleep.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
 import { AgentUi, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
@@ -16,88 +17,60 @@ export interface WaitOptions {
   sessionIds: string[];
   /** Give up after this long. */
   timeoutMs?: number;
-  /** A pane counts as settled once its contents stop changing for this long. */
+  /** A pane is settled once its contents stop changing for this long. */
   settleMs?: number;
-  /** How often to look at each pane. */
   pollMs?: number;
   /** Lines of output to return per pane. */
   outputLines?: number;
-  /**
-   * Stop watching every pane as soon as any pane is waiting on an approval
-   * (permission or trust prompt), so the caller can tell the user. Default true.
-   */
+  /** Stop watching all panes as soon as one waits on an approval prompt, so the caller can tell the user. Default true. */
   returnOnApproval?: boolean;
-  /**
-   * Keep watching panes that show an approval prompt until the user has
-   * answered it and the pane settles again (or the timeout). Default false.
-   */
+  /** Keep watching a pane that shows an approval prompt until the user answers it. Default false. */
   waitThroughApprovals?: boolean;
-  /**
-   * With waitThroughApprovals: a prompt still unanswered after this long ends
-   * the wait anyway (needsApproval, approvalPendingMs), so the user can be
-   * reminded instead of the caller waiting silently. Default 180000.
-   */
+  /** With waitThroughApprovals: end the wait if a prompt stays unanswered this long, so the user gets reminded. */
   maxApprovalWaitMs?: number;
-  /** Ids of panes that are registered agents: they are checked for a quit agent (state "exited"). */
+  /** Registered agent panes: checked for a quit agent (state "exited"). */
   agentPanes?: string[];
   /**
-   * "all" (default): return once every pane has settled. "any": return as
-   * soon as one pane settles with something new or needs approval; the rest
-   * come back with `interrupted: true` and their current state. Panes that
-   * are quiet with nothing new since the last wait don't end an "any" wait.
+   * "all" (default): return once every pane has settled. "any": return as soon
+   * as one pane settles with something new or needs approval; the others come
+   * back `interrupted` with their current state.
    */
   returnWhen?: 'all' | 'any';
-  /**
-   * Agent panes (Claude Code, opencode) count as settled once they have not
-   * been working for this long, instead of waiting for settleMs of no
-   * change. Default 1000.
-   */
+  /** An agent pane that has not been working for this long is settled, without waiting for settleMs. */
   idleMs?: number;
-  /**
-   * An agent pane with no reply on screen yet (state "starting") counts as
-   * settled only after this long, so a worker that is still starting up
-   * isn't reported as idle. Default 15000.
-   */
+  /** A "starting" agent pane (no reply yet) is settled only after this long, so a slow start isn't reported as idle. */
   startingMs?: number;
-  /**
-   * Return only the lines added since the last wait returned this pane to
-   * the same caller (default true). Falls back to the last lines if the
-   * earlier output can't be found on screen.
-   */
+  /** Return only the lines added since the last wait returned this pane to the same caller (default true). */
   newOnly?: boolean;
 }
 
 export interface WaitResult {
   sessionId: string;
   settled: boolean;
-  /** The pane is waiting on a permission or trust prompt only a person should answer. */
+  /** The pane waits on a permission or trust prompt only a person should answer. */
   needsApproval?: boolean;
-  /** The lines of that prompt. */
   approvalPrompt?: string;
-  /** With waitThroughApprovals: how long the prompt had been waiting when maxApprovalWaitMs ended the wait. */
+  /** With waitThroughApprovals: how long the prompt had waited when maxApprovalWaitMs ended the wait. */
   approvalPendingMs?: number;
-  /** With waitThroughApprovals: an approval prompt appeared and was answered while waiting. */
+  /** With waitThroughApprovals: a prompt appeared and was answered during the wait. */
   approvalAnswered?: boolean;
   /** Watching stopped early because another pane needs attention. */
   interrupted?: boolean;
   /** Which agent CLI the pane shows, if recognised. */
   ui?: AgentUi;
-  /** For agent panes: see PaneStatus (working, idle, approval, starting, model-unavailable, unsent or exited). */
+  /** For agent panes: what the agent is doing. */
   state?: PaneStatus;
-  /** Why the pane is in its state, for exited, model-unavailable, unsent and starting. */
+  /** Why the pane is in a state that needs action (exited, model-unavailable, unsent, starting). */
   reason?: string;
-  /** "low" when the state is a guess from the screen that may be wrong (see PaneReading). */
+  /** "low" when the state is a guess from the screen (see PaneReading). */
   confidence?: 'low';
   /** opencode: the pane shows another session (tab) than the one its agent was launched on. */
   otherTab?: { showing: string; launched: string; running?: boolean };
-  /** `output` holds only lines added since this pane was last returned to you. */
+  /** `output` holds only lines added since this pane was last returned to this caller. */
   outputIsNew?: boolean;
-  /** Nothing was added since this pane was last returned to you. */
+  /** Nothing was added since this pane was last returned to this caller. */
   unchanged?: boolean;
-  /**
-   * The pane shows Claude Code's "Jump to bottom" hint, so its view is
-   * scrolled up and the output may be old. Only detects that hint.
-   */
+  /** The pane shows Claude Code's "Jump to bottom" hint: its view is scrolled up and the output may be old. */
   looksScrolled?: boolean;
   waitedMs: number;
   output?: string;

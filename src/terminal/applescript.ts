@@ -1,36 +1,33 @@
 /**
- * Building and running AppleScript for iTerm2: the osascript runner, scripts
- * that target a session by id (see findSessionLines for why the walk over
- * windows is careful), text to type, and retrying errors caused by windows
- * moving mid-script. Without a session id, scripts act on the current
- * session of the current window.
+ * Running AppleScript for iTerm2 and building its common parts: finding a pane
+ * by id, text to type, retrying when windows move mid-script. Without a
+ * session id, scripts act on the current pane.
  */
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { recordSpawn } from '../shared/spawns.js';
+import { sleep } from '../shared/sleep.js';
 
 const execFilePromise = promisify(execFile);
 
 /** Runs an AppleScript and returns what it printed. Replaceable in tests. */
 export type RunAppleScript = (script: string) => Promise<string>;
 
+/** Runs the script with osascript. */
 export const defaultRunner: RunAppleScript = async (script: string) => {
   recordSpawn('osascript');
   const { stdout } = await execFilePromise('/usr/bin/osascript', ['-e', script]);
   return stdout;
 };
 
-export const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-
 const SESSION_ID_PATTERN = /^[A-Za-z0-9:\-]+$/;
 
 export const isValidSessionId = (sessionId: string): boolean => SESSION_ID_PATTERN.test(sessionId);
 
+/** Throws unless the id is safe to put in a script; ids are interpolated into AppleScript, so this is an injection guard. */
 export function validateSessionId(sessionId: string): string {
-  if (!isValidSessionId(sessionId)) {
-    throw new Error(`Invalid session id: ${sessionId}`);
-  }
+  if (!isValidSessionId(sessionId)) throw new Error(`Invalid session id: ${sessionId}`);
   return sessionId;
 }
 
@@ -119,12 +116,14 @@ tell application "iTerm2"
 end tell`;
 }
 
+/** Default pause between typing text and pressing Return (override with ITERM_MCP_SUBMIT_DELAY_MS). */
+const DEFAULT_SUBMIT_DELAY_MS = 300;
+
 /**
- * AppleScript that types `textExpr` and then presses Return as a separate
- * keystroke. Claude Code treats text that arrives in one burst as a paste, and
- * a newline inside a paste is inserted rather than submitted — so sending the
- * text and its newline together (iTerm's default) sometimes leaves the
- * message sitting unsent in a Claude prompt. Pausing before Return avoids it.
+ * AppleScript that types `textExpr`, pauses, then presses Return. Claude Code
+ * treats text that arrives in one burst as a paste, and a newline inside a
+ * paste is inserted rather than submitted, so typing the text and its newline
+ * together would leave the message unsent in the prompt.
  */
 export function typeAndSubmitBody(textExpr: string | undefined): string {
   const enter = 'write text (ASCII character 13) newline NO';
@@ -136,51 +135,44 @@ export function typeAndSubmitBody(textExpr: string | undefined): string {
 
 function submitDelayMs(): number {
   const value = Number(process.env.ITERM_MCP_SUBMIT_DELAY_MS);
-  return Number.isFinite(value) && value >= 0 ? value : 300;
+  return Number.isFinite(value) && value >= 0 ? value : DEFAULT_SUBMIT_DELAY_MS;
 }
 
 /**
- * Errors that come from the window list shifting mid-script, worth a retry. A
- * pane that is not found is not: if panes only moved, the lookup errors
- * attached to the message include one of these codes.
+ * Errors from the window list shifting mid-script are worth a retry. "Pane not
+ * found" is not, unless the attached lookup errors include one of these codes.
  */
 export function isTransientItermError(error: unknown): boolean {
   const message = String((error as Error)?.message ?? error);
   return /-1719|-1728|Invalid index/i.test(message);
 }
 
-/**
- * An osascript failure's message holds the whole script. Keep only the part
- * after "execution error:", which is all the caller (and the model) needs.
- */
+const MAX_ERROR_LENGTH = 400;
+
+/** An osascript failure's message holds the whole script; keep only what follows "execution error:". */
 export function conciseError(error: unknown): string {
   const message = String((error as Error)?.message ?? error);
   const match = message.match(/execution error: ([\s\S]*?)(?:\s*\(-?\d+\))?\s*$/);
-  return match ? match[1].trim() : message.length > 400 ? `${message.slice(0, 400)}…` : message;
+  if (match) return match[1].trim();
+  return message.length > MAX_ERROR_LENGTH ? `${message.slice(0, MAX_ERROR_LENGTH)}…` : message;
 }
 
 /**
- * Runs an AppleScript call, retrying a couple of times on errors caused by
- * windows or panes moving while it ran. The lookup happens before any typing,
- * so a retried call does not type twice.
+ * Runs `fn`, retrying on errors caused by windows or panes moving while it
+ * ran. Safe for typing: the pane lookup fails before anything is typed.
  */
 export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3, delayMs = 200): Promise<T> {
-  let lastError: unknown;
-  for (let i = 0; i < attempts; i++) {
+  for (let attempt = 1; ; attempt++) {
     try {
       return await fn();
     } catch (error) {
-      lastError = error;
-      if (!isTransientItermError(error) || i === attempts - 1) throw error;
-      await sleep(delayMs * (i + 1));
+      if (!isTransientItermError(error) || attempt === attempts) throw error;
+      await sleep(delayMs * attempt);
     }
   }
-  throw lastError;
 }
 
-/**
- * Escapes a value for use inside an AppleScript double-quoted string literal.
- */
+/** Escapes a value for use inside an AppleScript double-quoted string literal. */
 export function escapeAppleScriptLiteral(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
 }
