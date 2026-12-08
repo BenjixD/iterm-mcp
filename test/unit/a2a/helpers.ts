@@ -11,7 +11,7 @@ import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import type { Message } from '../../../src/A2ATypes.js';
 import type { OutgoingMessage } from '../../../src/SessionIO.js';
 
-export const ORCH = 'ORCH-PANE';
+const ORCH = 'ORCH-PANE';
 export const API = 'API-PANE';
 const WEB = 'WEB-PANE';
 
