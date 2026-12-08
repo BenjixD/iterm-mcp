@@ -1,12 +1,10 @@
 /**
- * Where worker panes go, chosen from the orchestrator pane's real size so that
- * every worker stays readable and the orchestrator keeps at least half the
- * window, with the workers grouped together on one side.
+ * Where worker panes go: chosen from the orchestrator pane's size so every
+ * worker stays readable and the orchestrator keeps at least half the window.
  *
- * iTerm shares space equally between sibling panes, so a strip of n panes
- * gives each 1/n. Splitting the orchestrator once makes a region for the
- * workers; the region is cut into strips (rows for "side" and "window",
- * columns for "bottom"), then each strip into cells.
+ * iTerm shares space equally between sibling panes. Splitting the orchestrator
+ * once makes a region for the workers; the region is cut into strips (rows for
+ * "side" and "window", columns for "bottom"), then each strip into cells.
  */
 
 export type WorkerLayout = 'side' | 'bottom' | 'window';

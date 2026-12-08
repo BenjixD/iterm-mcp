@@ -112,7 +112,7 @@ Entry points: `src/index.ts`, `a2a/daemon.ts`, `eval/cli.ts`.
 | Folder | Purpose | Public interface |
 | --- | --- | --- |
 | `shared/` | Utilities that know nothing of iTerm or projects. | every file |
-| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `caller.ts`, `paneState.ts`, `layout.ts` |
+| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, `ProcessTracker`, `caller.ts`, `paneState.ts`, `layout.ts`, `waitFormat.ts` |
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, types, `members.ts`, `agentCard.ts` |
 | `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, `memberTokens.ts` |

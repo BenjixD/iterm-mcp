@@ -1,7 +1,6 @@
 /**
- * Creates, lists, names and closes iTerm windows, tabs and panes, including
- * the grids of worker panes (sized by layout.ts). Not responsible for typing
- * into or reading panes.
+ * Creates, lists, renames and closes iTerm windows, tabs and panes, including
+ * grids of worker panes (sized by layout.ts). Runs the scripts of sessionScripts.ts.
  */
 
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, validateSessionId, withSession } from './applescript.js';
@@ -80,6 +79,17 @@ export interface SessionInfo {
   isCurrent: boolean;
 }
 
+/** Which pane a "current" grid split, from the script's note ("fallback:<lookup errors>" when it split the focused pane instead). */
+function splitTargetOf(note: string, requestedId: string | undefined): Pick<CreateSessionResult, 'splitTarget' | 'fallbackReason'> {
+  if (!note.startsWith('fallback')) return { splitTarget: requestedId ? 'requested' : 'own' };
+  const lookupErrors = note.slice('fallback:'.length);
+  const ownId = callerSessionId();
+  const fallbackReason = requestedId === undefined && !ownId
+    ? 'This server is not running inside an iTerm pane (no ITERM_SESSION_ID), so the focused pane was split.'
+    : `This server's own pane (${ownId}) was not found, so the focused pane was split instead.${lookupErrors ? ` Lookup errors: ${lookupErrors}` : ''}`;
+  return { splitTarget: 'focused', fallbackReason };
+}
+
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
     throw new Error(`${name} must be an integer between 1 and ${max} (got ${value})`);
@@ -87,9 +97,6 @@ function validateDimension(name: string, value: number, max: number): number {
   return value;
 }
 
-/**
- * Creates, lists and closes iTerm2 sessions (windows, tabs and split panes).
- */
 export default class SessionManager {
   private run: RunAppleScript;
   /** Errors from panes that couldn't be read by the last listSessions call. */
@@ -137,17 +144,7 @@ export default class SessionManager {
     }));
 
     const result: CreateSessionResult = { windowId, location, rows, columns, sessions };
-    if (location === 'current') {
-      if (note.startsWith('fallback')) {
-        result.splitTarget = 'focused';
-        result.fallbackReason = explicitId === undefined && !callerSessionId()
-          ? 'This server is not running inside an iTerm pane (no ITERM_SESSION_ID), so the focused pane was split.'
-          : `This server's own pane (${callerSessionId()}) was not found, so the focused pane was split instead.${note.slice('fallback:'.length) ? ` Lookup errors: ${note.slice('fallback:'.length)}` : ''}`;
-      } else {
-        result.splitTarget = explicitId ? 'requested' : 'own';
-      }
-    }
-    return result;
+    return location === 'current' ? { ...result, ...splitTargetOf(note, explicitId) } : result;
   }
 
   /** A pane's size in characters: the given one, else this server's own, else the focused one. */
