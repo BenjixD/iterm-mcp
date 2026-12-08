@@ -112,13 +112,13 @@ describe('TerminalWriter', () => {
       expect(mockCpu).not.toHaveBeenCalled();
     });
 
-    test('isWaitingForUserInput returns real values', async () => {
+    test('waitUntilQuiet returns real values', async () => {
       withPs(busyPs);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 400))).toBe(false);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000', Date.now() + 400))).toBe(false);
       withPs(quietPs);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 10_000))).toBe(true);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000', Date.now() + 10_000))).toBe(true);
       withPs(null);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000'))).toBe(true);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000'))).toBe(true);
       expect(mockCpu).toHaveBeenLastCalledWith('/dev/ttys000');
     });
   });
