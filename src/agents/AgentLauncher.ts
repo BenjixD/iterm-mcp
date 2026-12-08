@@ -10,9 +10,16 @@ import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
+import BriefWatcher, { type BriefWatchOptions, type LaunchProblem } from './BriefWatcher.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 import { paneRunsAgent } from './opencodeCaller.js';
-import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from '../terminal/PaneState.js';
+import { contentLines, detectUi, hasAgentReply } from '../terminal/PaneState.js';
+
+/** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
+export type LaunchTiming = BriefWatchOptions & {
+  /** relaunch: how long each Ctrl-C gets to quit the old agent (default 2.5 s). */
+  quitWaitMs?: number;
+};
 
 export interface LaunchAgentOptions {
   sessionId: string;
@@ -84,7 +91,7 @@ export interface LaunchAgentResult {
    * directory, or its brief is sitting unsent. launch_agents reports it as
    * not ok, with this reason.
    */
-  problem?: { state: 'model-unavailable' | 'unsent'; reason: string };
+  problem?: LaunchProblem;
   commandLine: string;
   projectSession?: ProjectSession;
 }
@@ -150,43 +157,6 @@ function expandHome(path: string): string {
  */
 const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
 
-/**
- * Is the pane at Claude Code's empty input box, ready to take a message? False
- * while a trust or permission dialog is up, or before Claude has started.
- */
-export function claudeReadyForInput(screen: string): boolean {
-  return !detectApprovalPrompt(screen) && CLAUDE_UI_PATTERN.test(screen.split('\n').slice(-12).join('\n'));
-}
-
-/**
- * Lines read from the bottom of a pane while a new agent starts: enough for
- * opencode's screen, or for Claude's input box and the dialogs above it, not
- * the whole scrollback.
- */
-const START_TAIL_LINES = 200;
-const READY_TAIL_LINES = 100;
-
-/** Message typed into a new agent to hand it its brief. */
-export function briefMessage(briefPath: string): string {
-  return `Your starting brief is in ${briefPath}. Read it now and follow it.`;
-}
-
-interface BriefDeliveryOptions {
-  /** Give up after this long (a person may take a while to answer a trust prompt). */
-  timeoutMs?: number;
-  pollMs?: number;
-  /** The input box must look ready for this long before typing, so late dialogs are caught. */
-  stableMs?: number;
-  /** Claude: how long launch watches for the brief to go in before reporting it unsent (default 20 s, or timeoutMs if smaller). */
-  claudeStartMs?: number;
-  /** opencode: how long to watch for the brief to be taken (default 45 s, or timeoutMs if smaller). */
-  submitTimeoutMs?: number;
-  /** opencode: a brief left in the input box this long is reported as unsent (default 8 s). */
-  unsentMs?: number;
-  /** relaunch: how long each Ctrl-C gets to quit the old agent (default 2.5 s). */
-  quitWaitMs?: number;
-}
-
 /** What the launcher asks of opencode's service and the OS; replaceable in tests. */
 interface OpencodeOps {
   createSession: typeof createOpencodeSession;
@@ -201,15 +171,12 @@ export type LaunchOutcome =
   | { ok: true; result: LaunchAgentResult }
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
-type StartCheck =
-  | { submitted: true }
-  | { submitted: false; problem?: LaunchAgentResult['problem']; note?: string };
-
 export default class AgentLauncher {
   private run: RunAppleScript;
   private store: ProjectStore;
   private io: SessionIO;
-  private delivery: BriefDeliveryOptions;
+  private timing: LaunchTiming;
+  private watcher: BriefWatcher;
   private opencode: OpencodeOps;
   /** Brief deliveries of the Claude agents started by this launcher, by pane (kept once done); callers and tests can wait for them. */
   readonly deliveries = new Map<string, Promise<boolean>>();
@@ -222,112 +189,15 @@ export default class AgentLauncher {
   constructor(
     store: ProjectStore = new ProjectStore(),
     runner?: RunAppleScript,
-    delivery: BriefDeliveryOptions = {},
+    timing: LaunchTiming = {},
     opencode: Partial<OpencodeOps> = {},
   ) {
     this.store = store;
     this.run = runner || defaultRunner;
     this.io = new SessionIO(runner);
-    this.delivery = delivery;
+    this.timing = timing;
+    this.watcher = new BriefWatcher(this.io, timing);
     this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
-  }
-
-  /**
-   * Watches a freshly started opencode agent until it takes its brief. Spots
-   * a model opencode shows as unavailable, and a brief left sitting in the
-   * input box, so neither is reported as a good launch.
-   */
-  async checkOpencodeStart(sessionId: string): Promise<StartCheck> {
-    const timeoutMs = Math.min(this.delivery.submitTimeoutMs ?? 45_000, this.delivery.timeoutMs ?? Infinity);
-    const pollMs = this.delivery.pollMs ?? 500;
-    const unsentMs = this.delivery.unsentMs ?? 8_000;
-    const start = Date.now();
-    let unsentSince: number | undefined;
-    let last: ReturnType<typeof readPane> | undefined;
-    while (Date.now() - start < timeoutMs) {
-      await sleep(pollMs);
-      let screen: string;
-      try {
-        screen = await this.io.readContents(sessionId, START_TAIL_LINES);
-      } catch {
-        return { submitted: false, note: 'The pane could not be read.' };
-      }
-      const reading = readPane(screen, detectApprovalPrompt(screen) !== null);
-      last = reading;
-      if (reading.ui !== 'opencode') continue;
-      if (reading.state === 'model-unavailable') return { submitted: false, problem: { state: 'model-unavailable', reason: reading.reason! } };
-      if (reading.state === 'unsent') {
-        unsentSince ??= Date.now();
-        if (Date.now() - unsentSince >= unsentMs) return { submitted: false, problem: { state: 'unsent', reason: reading.reason! } };
-        continue;
-      }
-      unsentSince = undefined;
-      // Working, waiting on a permission, or showing the brief as sent.
-      if (reading.state !== 'starting' || reading.content.some(l => /^\s*┃/.test(l))) return { submitted: true };
-    }
-    if (last?.state === 'unsent') return { submitted: false, problem: { state: 'unsent', reason: last.reason! } };
-    return { submitted: false, note: last?.ui ? 'opencode started, but it was not seen taking its brief yet.' : 'opencode was not seen starting.' };
-  }
-
-  /**
-   * Watches a freshly started Claude for a short while after launch, so a brief
-   * that is not going in is not reported as a good launch. The brief itself is
-   * typed by deliverBrief, which keeps waiting after this returns. A trust or
-   * permission prompt is a note (the brief follows once someone answers it); a
-   * pane that shows neither the input box nor a prompt we know is `unsent`.
-   */
-  private async checkClaudeStart(sessionId: string, delivered: Promise<boolean>): Promise<StartCheck> {
-    const timeoutMs = Math.min(this.delivery.claudeStartMs ?? 20_000, this.delivery.timeoutMs ?? Infinity);
-    const pollMs = this.delivery.pollMs ?? 1_000;
-    let result: boolean | undefined;
-    void delivered.then(r => { result = r; });
-    const start = Date.now();
-    let screen = '';
-    while (Date.now() - start < timeoutMs) {
-      await sleep(pollMs);
-      if (result !== undefined) return result ? { submitted: true } : { submitted: false, problem: { state: 'unsent', reason: 'The brief could not be typed: the pane is gone or the agent never reached its input box.' } };
-      try {
-        screen = await this.io.readContents(sessionId, READY_TAIL_LINES);
-      } catch {
-        return { submitted: false, note: 'The pane could not be read.' };
-      }
-      const prompt = detectApprovalPrompt(screen);
-      if (prompt) {
-        const lines = prompt.split('\n').filter(l => l.trim());
-        const first = lines.find(l => /\?|trust|permission|proceed/i.test(l)) ?? lines[0] ?? 'a prompt';
-        return { submitted: false, note: `Claude is waiting on a prompt in the pane ("${first.trim().slice(0, 80)}"). The user has to answer it there; the brief is typed once the input box is ready.` };
-      }
-    }
-    if (result === true) return { submitted: true };
-    return { submitted: false, problem: { state: 'unsent', reason: `Claude showed neither its input box nor a prompt it knows within ${Math.round(timeoutMs / 1000)} s, so its brief has not been typed. Read the pane: an unrecognised dialog may be waiting for an answer (the brief is typed automatically once the input box shows).` } };
-  }
-
-  /**
-   * Types the brief into a freshly started Claude once its input box is ready.
-   * Passing the brief on the command line fired it before Claude had cleared
-   * its trust / permission dialogs, and it was lost. Resolves true if sent.
-   */
-  private async deliverBrief(sessionId: string, briefPath: string): Promise<boolean> {
-    const timeoutMs = this.delivery.timeoutMs ?? 15 * 60_000;
-    const pollMs = this.delivery.pollMs ?? 1_000;
-    const stableMs = this.delivery.stableMs ?? 2_000;
-    const start = Date.now();
-    let readySince: number | undefined;
-    while (Date.now() - start < timeoutMs) {
-      await sleep(pollMs);
-      let screen: string;
-      try {
-        screen = await this.io.readContents(sessionId, READY_TAIL_LINES);
-      } catch {
-        return false; // pane gone
-      }
-      if (!claudeReadyForInput(screen)) { readySince = undefined; continue; }
-      readySince ??= Date.now();
-      if (Date.now() - readySince < stableMs) continue;
-      const [result] = await this.io.send([{ sessionId, text: briefMessage(briefPath) }], { verify: false });
-      return result.ok;
-    }
-    return false;
   }
 
   buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string, model?: string): string {
@@ -453,7 +323,7 @@ export default class AgentLauncher {
     const neverReplied = ui ? !hasAgentReply(contentLines(before, ui), ui) : false;
     const running = await this.opencode.agentRunning(options.sessionId).catch(() => undefined);
     if (running ?? Boolean(ui || detectApprovalPrompt(before))) {
-      if (!(await this.quitAgent(options.sessionId, { waitMs: this.delivery.quitWaitMs, pollMs: this.delivery.pollMs }))) {
+      if (!(await this.quitAgent(options.sessionId, { waitMs: this.timing.quitWaitMs, pollMs: this.timing.pollMs }))) {
         throw new Error(`Could not quit the agent in ${options.sessionId}: it still shows its UI after several Ctrl-C. Read the pane.`);
       }
     }
@@ -564,7 +434,7 @@ export default class AgentLauncher {
     const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
 
     const paneName = project ? `${project.name} · ${label}` : label;
-    // For claude the brief is typed once the session is ready (see deliverBrief);
+    // For claude the brief is typed once the session is ready (see BriefWatcher.deliverBrief);
     // other commands, opencode included, get it on the command line.
     const kind = agentKindOf(command);
     const deferBrief = Boolean(briefPath) && kind === 'claude';
@@ -621,22 +491,22 @@ export default class AgentLauncher {
 
     let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
-      delivery = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
+      delivery = this.watcher.deliverBrief(options.sessionId, briefPath!).catch(() => false);
       this.deliveries.set(options.sessionId, delivery);
     }
 
     // opencode takes the brief on its command line, Claude has it typed in; check that it went in.
     let briefSubmitted: boolean | undefined;
-    let problem: LaunchAgentResult['problem'];
+    let problem: LaunchProblem | undefined;
     if (delivery) {
-      const check = await this.checkClaudeStart(options.sessionId, delivery);
+      const check = await this.watcher.checkClaudeStart(options.sessionId, delivery);
       briefSubmitted = check.submitted;
       if (!check.submitted) {
         problem = check.problem;
         if (!problem && check.note) warning = `${warning ? warning + ' ' : ''}${check.note}`;
       }
     } else if (kind === 'opencode' && briefPath) {
-      const check = await this.checkOpencodeStart(options.sessionId);
+      const check = await this.watcher.checkOpencodeStart(options.sessionId);
       briefSubmitted = check.submitted;
       if (!check.submitted) {
         problem = check.problem;

@@ -1,4 +1,4 @@
-import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
+import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,7 +8,6 @@ import ModelSwitcher, { type ModelSwitchDeps, cancelScheduledSwitch, cancelSched
 
 const done = readFileSync(new URL('../../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
 const claude = (body: string[], busy = false) => [...body, '─'.repeat(74), '❯ ', '─'.repeat(74), busy ? '  esc to interrupt' : '  ? for shortcuts'].join('\n');
-const working = done.replace('ctrl+p commands', 'esc interrupt  ctrl+p commands').replace('  …/iterm-mcp', '   ⬝■■■⬝ esc interrupt');
 
 let home: string;
 let store: ProjectStore;
