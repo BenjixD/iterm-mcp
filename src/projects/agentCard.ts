@@ -2,12 +2,11 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, Message, TEAM_EXTENSION_URI, memberInterfaceUrl,
-} from '../a2a/types.js';
+import { A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, Message, memberInterfaceUrl } from '../a2a/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { ORCHESTRATOR_LABEL, slugify } from '../shared/ids.js';
 import type { Project, ProjectSession, ProjectSkill } from './types.js';
+import { TEAM_EXTENSION_URI } from '../a2a/itermMeta.js';
 
 /**
  * The team in A2A form: an Agent

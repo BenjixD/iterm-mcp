@@ -4,19 +4,14 @@ import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import { ATTENTION_KINDS } from './types.js';
-import { SHORT_STATES, TASK_STATES, toShortState, type TaskState } from '../a2a/types.js';
+import { TASK_STATE_NAMES, TASK_STATES, toTaskStateName, type TaskState } from '../a2a/types.js';
 
 /**
- * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
- * news, with push delivery: the client opens one events/stream request per
- * subscription and gets notifications/events/* on it. opencode uses these as
- * automation triggers, so an orchestrator can end its turn and be woken when
- * a worker needs it, instead of blocking in a watch loop.
- *
- * Events come from the per-project event logs: the daemon's WorkerMonitor
- * writes the worker.* events, and TaskStore writes task.updated. So every
- * event has a durable cursor and a client that resubscribes with its cursor
- * after a restart gets what it missed. This process only tails the logs.
+ * MCP Events (SEP-3415, extension io.modelcontextprotocol/events): pushes
+ * `task.updated` and `worker.attention` events to MCP clients, one
+ * events/stream request per subscription, so an orchestrator can end its turn
+ * and be woken. It only tails the per-project event logs, so a client that
+ * resubscribes with its cursor gets what it missed.
  */
 
 const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
@@ -24,6 +19,10 @@ const SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId';
 
 const NOT_FOUND = -32023;
 const INVALID_PARAMS = -32602;
+const INTERNAL_ERROR = -32603;
+const MIN_HEARTBEAT_MS = 5_000;
+const DEFAULT_HEARTBEAT_MS = 30_000;
+const MAX_HEARTBEAT_MS = 60_000;
 
 const workerPayloadSchema = {
   type: 'object',
@@ -82,7 +81,7 @@ const taskInputSchema = {
   properties: {
     projectId: { type: 'string', description: 'Only this project\'s tasks. Omit for every project.' },
     labels: { type: 'array', items: { type: 'string' }, description: 'Only tasks sent by or assigned to these members (by label).' },
-    states: { type: 'array', items: { type: 'string', enum: [...SHORT_STATES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
+    states: { type: 'array', items: { type: 'string', enum: [...TASK_STATE_NAMES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
     withMessage: { type: 'boolean', description: 'Only changes that came with a message (a summary). Omit or false for all. Updates flagged stalled are always delivered.' },
   },
 };
@@ -162,8 +161,8 @@ function parseStreamRequest(hub: EventHub, raw: unknown): { params: StreamParams
   const projectId = params.arguments?.projectId;
   if (projectId && !hub.store.get(projectId)) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown project: ${projectId}` });
   const states = params.arguments?.states?.map(state => state.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
-  const unknownState = states?.find(state => !(SHORT_STATES as readonly string[]).includes(state));
-  if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${SHORT_STATES.join(', ')}.` });
+  const unknownState = states?.find(state => !(TASK_STATE_NAMES as readonly string[]).includes(state));
+  if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${TASK_STATE_NAMES.join(', ')}.` });
   return { params, projectId, filter: { eventName: params.name, labels: params.arguments?.labels, states, withMessage: params.arguments?.withMessage === true } };
 }
 
@@ -180,7 +179,7 @@ function matchesFilter(event: LoggedEvent, filter: StreamFilter): boolean {
   }
   // states and withMessage only narrow task.updated, and never hide a stalled flag.
   if (event.name !== 'task.updated' || event.data.stalled === true) return true;
-  const stateMatches = !states || states.includes(toShortState((event.data.status as { state: TaskState }).state));
+  const stateMatches = !states || states.includes(toTaskStateName((event.data.status as { state: TaskState }).state));
   return stateMatches && (!withMessage || Boolean(event.data.summary));
 }
 
@@ -195,25 +194,39 @@ function startingPositions(hub: EventHub, projectIds: string[], cursor: string |
   return { positions: start, truncated };
 }
 
+/**
+ * The ids of the projects a stream covers: its one project, else all of them.
+ * The project list is read from projects.json, so it is looked at again only every projectsMs.
+ */
+function projectLister(hub: EventHub, projectId: string | undefined): () => string[] {
+  let known: string[] = [];
+  let knownAt = -Infinity;
+  return () => {
+    if (projectId) return [projectId];
+    if (Date.now() - knownAt >= hub.projectsMs) {
+      known = hub.store.list().map(project => project.id);
+      knownAt = Date.now();
+    }
+    return known;
+  };
+}
+
+function sleepUntilAborted(ms: number, signal: AbortSignal): Promise<void> {
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 /** Serves one events/stream request until it is cancelled. */
 export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContext): Promise<Record<string, unknown>> {
   const { params, projectId, filter } = parseStreamRequest(hub, raw);
 
   const meta = { [SUBSCRIPTION_ID_KEY]: ctx.id };
-  // The project list is read from projects.json, so a stream without a projectId looks again only every projectsMs.
-  let known: string[] = [];
-  let knownAt = -Infinity;
-  const projectIds = () => {
-    if (projectId) return [projectId];
-    if (Date.now() - knownAt >= hub.projectsMs) {
-      known = hub.store.list().map(p => p.id);
-      knownAt = Date.now();
-    }
-    return known;
-  };
+  const projectIds = projectLister(hub, projectId);
   const { positions, truncated } = startingPositions(hub, projectIds(), params.cursor, params.maxAgeMs);
   // The heartbeat is the liveness signal; keep it under common idle timeouts.
-  const heartbeatMs = Math.min(60_000, Math.max(5_000, params.heartbeatMs ?? 30_000));
+  const heartbeatMs = Math.min(MAX_HEARTBEAT_MS, Math.max(MIN_HEARTBEAT_MS, params.heartbeatMs ?? DEFAULT_HEARTBEAT_MS));
 
   let lastSentAt = Date.now();
   const send = async (method: string, body: Record<string, unknown>) => {
@@ -247,12 +260,9 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
         await drain();
       } catch (error) {
         if (ctx.signal.aborted) break;
-        await ctx.notify({ method: 'notifications/events/error', params: { error: { code: -32603, message: 'InternalError', data: { reason: (error as Error).message } }, _meta: meta } }).catch(() => undefined);
+        await ctx.notify({ method: 'notifications/events/error', params: { error: { code: INTERNAL_ERROR, message: 'InternalError', data: { reason: (error as Error).message } }, _meta: meta } }).catch(() => undefined);
       }
-      await new Promise<void>(resolve => {
-        const t = setTimeout(resolve, hub.tailMs);
-        ctx.signal.addEventListener('abort', () => { clearTimeout(t); resolve(); }, { once: true });
-      });
+      await sleepUntilAborted(hub.tailMs, ctx.signal);
     }
   } finally {
     hub.closed();

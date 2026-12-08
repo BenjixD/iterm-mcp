@@ -3,7 +3,7 @@
 
 import { Server, type CallToolRequest, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { EventHub, registerEvents } from "./events/Events.js";
+import { EventHub, registerEvents } from "./events/EventHub.js";
 import { withCaller } from "./terminal/caller.js";
 import { opencodeSessionIdOf, resolveOpencodeCaller } from "./agents/opencodeCaller.js";
 import { packageVersion } from "./projects/agentCard.js";

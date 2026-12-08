@@ -1,3 +1,4 @@
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
 import * as fs from 'node:fs';
 import { describe, expect, test, beforeEach, afterEach, jest } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -6,8 +7,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../../src/events/EventLog.js';
 import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
-import { EventHub, eventTypeList, serveStream } from '../../../src/events/Events.js';
+import { EventHub, eventTypeList, serveStream } from '../../../src/events/EventHub.js';
 import { approvalScreen, box, screenReads } from '../../helpers/opencodeScreens.js';
 import { until } from '../../helpers/until.js';
 

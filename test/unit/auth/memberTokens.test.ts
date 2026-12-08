@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globa
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '../../../src/auth/members.js';
+import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '../../../src/auth/memberTokens.js';
 import { TokenStore, hashToken, issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';

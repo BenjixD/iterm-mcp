@@ -9,7 +9,8 @@ import {
 } from '../../../src/projects/agentCard.js';
 import { ORCHESTRATOR_LABEL } from '../../../src/shared/ids.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
-import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../../src/a2a/types.js';
+import { JSONRPC_BINDING, memberInterfaceUrl } from '../../../src/a2a/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
 

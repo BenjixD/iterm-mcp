@@ -7,7 +7,7 @@ import ProjectStore from "../../projects/ProjectStore.js";
 import type { Project } from "../../projects/types.js";
 import { scheduledSwitches } from "../../agents/ModelSwitcher.js";
 import { projectView, tidyPaneText } from "../replies.js";
-import { dropMemberToken, ensureMemberToken } from "../../auth/members.js";
+import { dropMemberToken, ensureMemberToken } from "../../auth/memberTokens.js";
 import { optionalString, requireSessionId } from "./args.js";
 import { Handler, text, toolError } from "./shared.js";
 import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";

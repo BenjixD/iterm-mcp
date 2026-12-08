@@ -3,21 +3,23 @@ import { randomUUID } from 'node:crypto';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { callerSessionId } from '../terminal/caller.js';
-import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, ShortState, Task, toShortState } from '../a2a/types.js';
+import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, TaskStateName, Task, toTaskStateName } from '../a2a/types.js';
 import { Args, str } from '../shared/args.js';
 import { errorNameFor } from '../a2a/A2AClient.js';
 import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../a2a/contracts.js';
 import type { ExecutorMethod } from '../a2a/contracts.js';
 import type { NudgeResult } from '../tasks/TaskService.js';
+import type { Caller } from '../tasks/types.js';
+import { listView, updateView } from '../tasks/views.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
-import { ensureMemberToken } from '../auth/members.js';
+import { ensureMemberToken } from '../auth/memberTokens.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The task_* MCP tools, as thin clients of the A2A daemon.
  * The caller is the member whose pane the call comes from (callerSessionId(),
  * which is right in Claude Code and, inside asCaller, in opencode); a label is
- * never taken from the arguments. The member's token (members.ts) tells the
+ * never taken from the arguments. The member's token (auth/memberTokens.ts) tells the
  * daemon who is calling. Sending, replying and cancelling are A2A JSON-RPC
  * calls to the assignee's member URL; reading, listing, updating and waiting
  * use the executor API. The daemon holds every rule and writes every task.
@@ -42,13 +44,6 @@ interface TaskToolsDeps {
   fetch?: typeof fetch;
 }
 
-export interface Caller {
-  project: Project;
-  /** 'orchestrator' or a member label. */
-  label: string;
-  pane: string;
-}
-
 type Json = Record<string, any>;
 
 /** Without the arguments that are not the daemon's: projectId, and unset values. */
@@ -61,8 +56,8 @@ function params(args: Args, rename: Record<string, string> = {}): Json {
   return out;
 }
 
-/** Recipients from `to`: a label, a list of labels, or either one JSON-encoded in a string ("\"p1\"" or "[\"p1\",\"p2\"]"). */
-function recipients(raw: unknown): string[] {
+/** The assignee labels in `to`: a label, a list of labels, or either one JSON-encoded in a string ("\"p1\"" or "[\"p1\",\"p2\"]"). */
+function assigneeLabels(raw: unknown): string[] {
   let value = raw;
   if (typeof value === 'string' && /^\s*(["[])/.test(value)) {
     try {
@@ -122,11 +117,11 @@ export default class TaskTools {
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
       if (project.orchestratorSessionId === pane) {
-        memberships.push({ project, label: ORCHESTRATOR_LABEL, pane });
+        memberships.push({ project, label: ORCHESTRATOR_LABEL });
         continue;
       }
       const member = project.sessions.find(s => s.sessionId === pane);
-      if (member) memberships.push({ project, label: member.label, pane });
+      if (member) memberships.push({ project, label: member.label });
     }
     if (projectId !== undefined) {
       this.projects.requireProject(projectId);
@@ -219,12 +214,12 @@ export default class TaskTools {
       args.messages.forEach((raw, i) => {
         const entry = raw as Args | null;
         if (!entry || typeof entry !== 'object') throw new Error(`messages[${i}] must be an object with to and message`);
-        const to = recipients(entry.to);
+        const to = assigneeLabels(entry.to);
         if (to.length === 0) throw new Error(`messages[${i}].to is required: a member label, or a list of them`);
         add(to, str(entry.message, `messages[${i}].message`, { required: true })!);
       });
     }
-    const single = recipients(args.to);
+    const single = assigneeLabels(args.to);
     if (single.length > 0) add(single, str(args.message, 'message', { required: true })!);
     if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
 
@@ -261,26 +256,6 @@ export default class TaskTools {
   }
 }
 
-/**
- * task_list as the model sees it: each task with its last message unless
- * historyLength says otherwise (task_get has the whole conversation), no
- * createdAt, no pageSize, and nextPageToken only when there is another page.
- */
-function listView(page: Json): Json {
-  const { pageSize, nextPageToken, tasks, ...rest } = page;
-  return {
-    ...(Array.isArray(tasks) ? { tasks: tasks.map(({ createdAt, ...task }: Json) => task) } : {}),
-    ...rest,
-    ...(nextPageToken ? { nextPageToken } : {}),
-  };
-}
-
-/** task_update: `nudged` only when the sender was told. */
-function updateView(result: Json): Json {
-  const { nudged, ...rest } = result;
-  return nudged === false ? rest : result;
-}
-
 /** The nudge outcome the daemon reports next to a task. */
 function nudgeOf(result: Json): NudgeResult {
   const nudge = (result.nudge ?? {}) as Json;
@@ -294,8 +269,8 @@ function nudgeOf(result: Json): NudgeResult {
   };
 }
 
-function stateOf(task: Json | undefined, taskId: string): ShortState {
+function stateOf(task: Json | undefined, taskId: string): TaskStateName {
   const state = task?.status?.state;
   if (typeof state !== 'string') throw new Error(`The A2A daemon did not return the state of ${taskId}.`);
-  return toShortState(state as Task['status']['state']);
+  return toTaskStateName(state as Task['status']['state']);
 }

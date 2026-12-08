@@ -16,19 +16,16 @@ import { OpenRequest, OpenRequests } from './OpenRequests.js';
 import { StreamDeps } from './sse.js';
 
 /**
- * The HTTP server of the A2A daemon, on node:http: routing, bearer-token
- * authentication and the JSON-RPC envelope. One server serves every member of
- * every project:
+ * The daemon's HTTP server (node:http): routing, bearer-token authentication and the
+ * JSON-RPC envelope, for every member of every project:
  *
  *   GET  /p/<projectId>/agents/<label>/.well-known/agent-card.json   public
- *   POST /p/<projectId>/agents/<label>/                              A2A JSON-RPC, bearer token of any member
- *   POST /_agent/p/<projectId>/<label>/                              executor API, bearer token of <label>
- *   POST /_admin/ping                                                daemon admin token
+ *   POST /p/<projectId>/agents/<label>/                              A2A JSON-RPC, token of any member
+ *   POST /_agent/p/<projectId>/<label>/                              executor API, token of <label>
+ *   POST /_admin/ping                                                admin token
  *
- * The token decides the sender (auth/TokenStore.ts); on the A2A endpoint the URL's
- * label is the recipient. The methods themselves are in methods.ts and
- * executor.ts; the rules of TaskService decide who may do what, so every
- * caller, a remote agent or a pane, is held to the same rules.
+ * The token names the sender; on the A2A endpoint the URL's label is the
+ * assignee. The methods are in methods.ts and executor.ts, the rules in TaskService.
  */
 
 interface A2AServerDeps {
@@ -164,8 +161,8 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     sendJson(res, 200, servedCard(stored, port, project.id, label), { 'Cache-Control': 'no-cache' });
   }
 
-  /** The A2A endpoint of member `target`: the token of any member of the project says who the sender is. */
-  async function rpc(req: IncomingMessage, res: ServerResponse, projectId: string, target: string): Promise<void> {
+  /** The A2A endpoint of member `assignee`: the token of any member of the project says who the sender is. */
+  async function rpc(req: IncomingMessage, res: ServerResponse, projectId: string, assignee: string): Promise<void> {
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST with a JSON-RPC 2.0 request' }, { Allow: 'POST' });
 
     const token = bearerToken(req);
@@ -175,11 +172,11 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     const sender = check?.status === 'valid' ? check.label : undefined;
     const senderMember = sender && project ? findMember(project, sender) : undefined;
     if (!project || !sender || !senderMember) return sendUnauthorized(res, token);
-    if (!findMember(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
+    if (!findMember(project, assignee)) return sendJson(res, 404, { error: `No agent ${assignee} in project ${projectId}` });
     const local = typeof senderMember === 'string' || senderMember.kind !== 'remote';
 
     return serveRpc(req, res, { projectId: project.id, token: token! }, async (request, signal) => {
-      const context: MethodContext = { project, caller: { project, label: sender }, local, target, request, params: request.params ?? {}, res, signal };
+      const context: MethodContext = { project, caller: { project, label: sender }, local, assignee, request, params: request.params ?? {}, res, signal };
       await dispatch(context);
     });
   }

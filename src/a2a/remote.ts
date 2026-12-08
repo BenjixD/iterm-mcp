@@ -7,8 +7,9 @@ import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/types.js';
 import TaskStore from '../tasks/TaskStore.js';
-import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from './types.js';
-import type { ItermTaskMeta, Message, Part, Task } from './types.js';
+import { isInterruptedState, isTerminalState, messageText } from './types.js';
+import { TEAM_EXTENSION_URI, itermMeta, type ItermTaskMeta } from './itermMeta.js';
+import type { Message, Part, SendMessageRequest, Task } from './types.js';
 import { A2AClient, A2AClientError, fetchAgentCard } from './A2AClient.js';
 import type { SendMessageResult } from './A2AClient.js';
 import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
@@ -237,23 +238,40 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     else entry.mirror.applyMessage(result.message);
   }
 
+  /** The SendMessage request for a new task: the brief, plus the project context the first time this agent hears of the conversation. */
+  function briefRequest(input: RemoteSendInput, contextId: string): SendMessageRequest {
+    const earlier = store.list(input.projectId, { to: input.to, contextId, unordered: true }).some(task => itermMeta(task).remote);
+    return {
+      message: {
+        messageId: randomUUID(),
+        contextId,
+        role: 'ROLE_USER',
+        parts: [{ text: input.message }, ...(earlier ? [] : contextParts(input.projectId))],
+        metadata: { [TEAM_EXTENSION_URI]: { from: input.from, projectId: input.projectId } },
+      },
+      configuration: { returnImmediately: true },
+    };
+  }
+
+  /** Starts mirroring what the remote agent answered to the first message: a task to follow, or a plain Message that ends the work in one turn. */
+  function mirrorFirstAnswer(input: RemoteSendInput, local: Task, result: SendMessageResult): void {
+    if ('task' in result) {
+      entryFor(input.projectId, local, input.to).mirror.applyTask(result.task);
+      if (!isTerminalState(mapState(result.task.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
+      return;
+    }
+    const answer = result.message;
+    const parts = usableParts(answer.parts);
+    store.update(input.projectId, local.id, { by: input.to, state: 'TASK_STATE_COMPLETED', message: parts.length ? parts : [{ text: messageText(answer) || '(no content)' }] });
+  }
+
   const gateway: RemoteGateway = {
     async send(input: RemoteSendInput): Promise<RemoteSendResult> {
       const project = projects.requireProject(input.projectId);
       const member = remoteMember(input.projectId, input.to);
       const contextId = input.contextId ?? project.contextId ?? randomUUID();
       const client = await clientFor(input.projectId, input.to);
-
-      const earlier = store.list(input.projectId, { to: input.to, contextId, unordered: true }).some(t => itermMeta(t).remote);
-      const parts: Part[] = [{ text: input.message }, ...(earlier ? [] : contextParts(input.projectId))];
-      const message: Message = {
-        messageId: randomUUID(),
-        contextId,
-        role: 'ROLE_USER',
-        parts,
-        metadata: { [TEAM_EXTENSION_URI]: { from: input.from, projectId: input.projectId } },
-      };
-      const result = await client.sendMessage({ message, configuration: { returnImmediately: true } });
+      const result = await client.sendMessage(briefRequest(input, contextId));
 
       const remoteTask = 'task' in result ? result.task : undefined;
       const remoteMessage = 'message' in result ? result.message : undefined;
@@ -272,16 +290,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
           cardUrl: member.remote.cardUrl,
         },
       });
-      const entry = entryFor(input.projectId, local, input.to);
-      if (remoteTask) {
-        entry.mirror.applyTask(remoteTask);
-        if (!isTerminalState(mapState(remoteTask.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
-      } else {
-        // A plain Message answer: the remote agent did the work in one turn.
-        const answer = remoteMessage!;
-        const valid = usableParts(answer.parts);
-        store.update(input.projectId, local.id, { by: input.to, state: 'TASK_STATE_COMPLETED', message: valid.length ? valid : [{ text: messageText(answer) || '(no content)' }] });
-      }
+      mirrorFirstAnswer(input, local, result);
       return { taskId: local.id, remoteTaskId };
     },
 
