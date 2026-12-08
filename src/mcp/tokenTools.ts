@@ -1,4 +1,4 @@
-import TaskTools from './taskTools.js';
+import TaskTools from './TaskTools.js';
 import { memberHttpUrl } from '../a2a/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/tokens.js';

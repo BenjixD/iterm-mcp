@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync }
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
-import TaskTools from '../../../src/mcp/taskTools.js';
+import TaskTools from '../../../src/mcp/TaskTools.js';
 import { ensureMemberToken } from '../../../src/auth/members.js';
 import { type RemoteTokenOptions, TokenStore, hashToken, issueRemoteToken, revokeRemoteToken } from '../../../src/auth/tokens.js';
 import { isTokenTool, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/mcp/tokenTools.js';

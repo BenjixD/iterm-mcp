@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from '@jest/globals';
 import { handlers, runTool } from '../../../src/mcp/handlers/index.js';
 import { listTools } from '../../../src/mcp/toolSchemas.js';
-import { isTaskTool } from '../../../src/mcp/taskTools.js';
+import { isTaskTool } from '../../../src/mcp/TaskTools.js';
 import { isTokenTool } from '../../../src/mcp/tokenTools.js';
 import { toolError } from '../../../src/mcp/handlers/shared.js';
 

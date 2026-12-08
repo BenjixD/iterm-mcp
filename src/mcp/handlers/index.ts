@@ -1,5 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import TaskTools, { isTaskTool } from "../taskTools.js";
+import TaskTools, { isTaskTool } from "../TaskTools.js";
 import { isTokenTool, runTokenTool } from "../tokenTools.js";
 import { addRemoteAgentTool, launchAgent, launchAgents, relaunchAgent, setAgentModel } from "./agents.js";
 import { readTerminalOutput, sendControlCharacter, sendKeys, sendToSessions, waitForSessions, watchProject, writeToTerminal } from "./io.js";

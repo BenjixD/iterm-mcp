@@ -6,9 +6,9 @@ import ModelSwitcher, { cancelScheduledSwitch } from "../../agents/ModelSwitcher
 import SessionIO from "../../terminal/SessionIO.js";
 import AgentPanes from "../../terminal/AgentPanes.js";
 import ProjectStore from "../../projects/ProjectStore.js";
-import TaskTools from "../taskTools.js";
+import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from "../../a2a/remote.js";
-import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../../agents/Fanout.js";
+import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../../agents/fanout.js";
 import { optionalString, parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
 import { agentPaneIds, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";

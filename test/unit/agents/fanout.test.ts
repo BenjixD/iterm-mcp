@@ -1,5 +1,5 @@
 import { describe, expect, jest, test } from '@jest/globals';
-import { launchFanout, type FanoutDeps } from '../../../src/agents/Fanout.js';
+import { launchFanout, type FanoutDeps } from '../../../src/agents/fanout.js';
 
 const okLaunch = (sessionId: string, label: string) => ({ ok: true as const, result: { sessionId, label, workingDirectory: '/r', commandLine: '' } });
 

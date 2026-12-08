@@ -9,7 +9,7 @@ import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
 import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
-} from './AgentKind.js';
+} from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem } from './BriefWatcher.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 import { paneRunsAgent } from './opencodeCaller.js';

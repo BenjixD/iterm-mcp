@@ -1,7 +1,7 @@
 import type { ListToolsResult } from "@modelcontextprotocol/server";
 import { MAX_ROWS, MAX_COLUMNS } from "../terminal/SessionManager.js";
 import { MAX_WORKERS_PER_WINDOW } from "../terminal/Layout.js";
-import { MAX_WAIT_SECONDS, UPDATE_STATES } from "./taskTools.js";
+import { MAX_WAIT_SECONDS, UPDATE_STATES } from "./TaskTools.js";
 
 /**
  * The tools/list payload. Every client pays for it on every turn: keep

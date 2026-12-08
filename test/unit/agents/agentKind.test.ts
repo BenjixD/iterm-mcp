@@ -1,7 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import {
   agentKindOf, agentKindOfProcess, checkOpencodeModel, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, processAncestors, resolveWorkerModel,
-} from '../../../src/agents/AgentKind.js';
+} from '../../../src/agents/agentKind.js';
 
 describe('worker models', () => {
   test('resolveWorkerModel: explicit, then env, then Sonnet 5.5; "default" means none', () => {
