@@ -4,7 +4,7 @@
 
 **Run a team of AI coding agents in iTerm panes you can watch, steer and resume.**
 
-iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients. One agent, the orchestrator, opens panes, starts worker agents (Claude Code or opencode) in them with a brief, and hands them work as [A2A](https://a2a-protocol.org/v1.0.0/specification) tasks. You see every worker's screen and can type into any of them. The same server also lets a single agent run commands, read output and lay out windows, tabs and panes.
+iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients. One agent, the orchestrator (the one you talk to), opens panes, starts worker agents (Claude Code or opencode) in them with a brief (their starting instructions), and hands them work as tasks in the [Agent2Agent (A2A)](https://a2a-protocol.org/v1.0.0/specification) protocol. You see every worker's screen and can type into any of them. The same server also lets a single agent run commands, read output and lay out windows, tabs and panes.
 
 Why not built-in subagents? They are invisible, can't be steered, and end with their reply. Workers in panes can run for a long time, ask you questions, be corrected mid-task, and talk to each other.
 
@@ -12,27 +12,28 @@ Why not built-in subagents? They are invisible, can't be steered, and end with t
 
 ## Requirements
 
-macOS with iTerm2, and Node 20 or newer.
+macOS with iTerm2, Node 20 or newer, Yarn (`corepack enable`), and Claude Code or opencode already installed.
 
 ## Install
 
 ```sh
 git clone https://github.com/BenjixD/iterm-mcp.git
 cd iterm-mcp
+corepack enable
 yarn install && yarn build
-yarn install-skills   # links the skills into ~/.claude/skills; Claude Code and opencode both read them
+yarn install-skills   # optional but recommended: skills that teach agents the workflow (Claude Code and opencode both read them)
 ```
 
-Register the server under the name `iterm-mcp`, with the absolute path to `build/index.js`:
+Still in the repo folder, register the server under the name `iterm-mcp`:
 
 ```sh
-claude mcp add iterm-mcp --scope user -- node /absolute/path/to/iterm-mcp/build/index.js   # Claude Code
-opencode mcp add iterm-mcp --global -- node /absolute/path/to/iterm-mcp/build/index.js     # opencode
+claude mcp add iterm-mcp --scope user -- node "$(pwd)/build/index.js"   # Claude Code
+opencode mcp add iterm-mcp --global -- node "$(pwd)/build/index.js"     # opencode
 ```
 
-Check with `claude mcp list` (or `opencode mcp list`). The first time it drives iTerm, macOS asks whether your terminal may control iTerm: allow it. Claude Desktop, permissions and opencode details are in [docs/clients.md](docs/clients.md).
+Check with `claude mcp list` (or `opencode mcp list`), then start a new session in an iTerm pane: running sessions don't see the new server. The first time it drives iTerm, macOS asks whether your terminal may control iTerm: allow it. Claude Desktop, permissions and opencode details are in [docs/clients.md](docs/clients.md).
 
-To uninstall: `claude mcp remove iterm-mcp --scope user`, `rm ~/.claude/skills/iterm-*`, `rm -rf ~/.iterm-mcp` (delete projects first), and remove the entry from `~/.config/opencode/opencode.json` for opencode.
+To uninstall: `claude mcp remove iterm-mcp --scope user`, `rm ~/.claude/skills/iterm-*`, `rm -rf ~/.iterm-mcp` (use `delete_project` on live projects first), and remove the entry from `~/.config/opencode/opencode.json` for opencode.
 
 ## First example
 
@@ -42,7 +43,7 @@ In an iTerm pane running Claude Code or opencode, ask in plain language:
 
 The agent splits your pane, starts a worker with a brief and tells you what it did. Other things to ask:
 
-* "Read `~/designs/billing-v2.md` and fan the action items out to workers." The orchestrator shows its plan first.
+* "Read `~/designs/billing-v2.md` and give each action item to its own worker." The orchestrator shows its plan first.
 * "How are the billing-v2 workers doing?"
 * "Open a 2x2 grid: dev server, tests, logs."
 
@@ -55,7 +56,7 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 * **Pane** (the tools call it a *session*): one iTerm split, identified by its `sessionId`.
 * **Project**: a named team with a shared team file, `TEAM.md`, holding the goal, roster and working rules.
 * **Orchestrator and workers**: the orchestrator is the agent that created the project; workers are the agents it launches in other panes. Each has a **label** and starts from a **brief**.
-* **Task**: how work moves between members. Every assignment, question and result is a task with state and history, not text typed into a pane. A local daemon stores tasks; remote A2A agents can join.
+* **Task**: how work moves between members. Every assignment, question and result is a task with state and history, not text typed into a pane. A small background process (the daemon) stores tasks and types a short `[from orchestrator] T-7: ...` line into the worker's pane; remote A2A agents can join.
 * **Skills**: `iterm-fanout`, `iterm-spawn`, `iterm-project-status` and `iterm-project-teardown` walk an agent through using all this.
 
 ## Configuration
@@ -75,11 +76,11 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 
 ## Security
 
-iterm-mcp doesn't judge the safety of commands: workers run with your permissions and your agent CLI's normal permission prompts, and are never started in a mode that skips them unless you ask. Watch the panes and start small. The A2A daemon listens on loopback only, every member has its own rotating bearer token, and remote agents need a token you issue ([details](docs/a2a.md#the-a2a-binding)).
+iterm-mcp doesn't judge the safety of commands: workers run with your permissions and your agent CLI's normal permission prompts, and are never started in a mode that skips them unless you ask. Watch the panes and start small. The A2A daemon listens on loopback only, every member has its own token that changes on each launch, and remote agents need a token you issue ([details](docs/a2a.md#the-a2a-binding)).
 
 ## Contributing
 
-Issues and pull requests are welcome. CI runs `yarn build && yarn test && yarn typecheck`. See [Development](docs/development.md).
+Issues and pull requests are welcome. CI runs `yarn build`, `yarn typecheck` and `yarn test`. See [Development](docs/development.md).
 
 ## License
 
