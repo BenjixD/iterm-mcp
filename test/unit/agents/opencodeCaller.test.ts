@@ -140,8 +140,8 @@ describe('checkClaimedPane', () => {
 
 describe('withCaller', () => {
   test('callerSessionId follows the caller, ignoring the environment', () => {
-    expect(withCaller({ pane: 'P1' }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBe('P1');
-    expect(withCaller({ pane: undefined }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBeUndefined();
+    expect(withCaller({ sessionId: 'P1' }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBe('P1');
+    expect(withCaller({ sessionId: undefined }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBeUndefined();
     expect(callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' })).toBe('ENV');
   });
 
@@ -149,8 +149,8 @@ describe('withCaller', () => {
     store.create({ name: 'p', orchestratorSessionId: 'ORCH' });
     store.addSession('p', { sessionId: 'A', label: 'alpha', kind: 'agent' });
     store.addSession('p', { sessionId: 'B', label: 'beta', kind: 'agent' });
-    expect(withCaller({ pane: 'ORCH' }, () => senderMarkFor('A', store))?.sender).toBe('orchestrator');
-    expect(withCaller({ pane: 'A' }, () => senderMarkFor('B', store))?.sender).toBe('alpha');
+    expect(withCaller({ sessionId: 'ORCH' }, () => senderMarkFor('A', store))?.sender).toBe('orchestrator');
+    expect(withCaller({ sessionId: 'A' }, () => senderMarkFor('B', store))?.sender).toBe('alpha');
   });
 });
 

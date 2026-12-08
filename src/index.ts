@@ -18,8 +18,8 @@ import { text, toolError } from "./mcp/handlers/shared.js";
 async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => Promise<T>): Promise<T> {
   const agentSessionId = opencodeSessionIdOf(request.params._meta);
   if (!agentSessionId) return fn();
-  const { pane, source } = await resolveOpencodeCaller(agentSessionId);
-  return withCaller({ pane, agentSessionId, source }, fn);
+  const { pane: sessionId, source } = await resolveOpencodeCaller(agentSessionId);
+  return withCaller({ sessionId, agentSessionId, source }, fn);
 }
 
 const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
