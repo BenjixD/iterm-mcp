@@ -2,7 +2,9 @@ import { createHash, randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withProjectLock } from '../events/EventLog.js';
-import ProjectStore, { ProjectSession, defaultHome } from '../projects/ProjectStore.js';
+import ProjectStore from '../projects/ProjectStore.js';
+import type { ProjectSession } from '../projects/types.js';
+import { defaultHome } from '../shared/paths.js';
 
 /**
  * Bearer tokens for A2A callers (docs/a2a-phase2.md, section 3; docs/a2a-local.md,

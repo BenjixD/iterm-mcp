@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { AgentCard, messageText } from '../a2a/types.js';
-import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
+import type { AgentCard } from '../a2a/types.js';
+import { defaultHome } from '../shared/paths.js';
+import { slugify } from '../shared/ids.js';
+import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
+import { renderTeamFile } from './teamFile.js';
+import type { AgentRecord, Project, ProjectSession, RemoteMember, SessionKind } from './types.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -13,99 +16,12 @@ import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifac
  * that talks to this server — the orchestrator and the workers it launches.
  */
 
-/**
- * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
- * its sessionId is a placeholder `remote:<label>` and is never typed into.
- */
-type SessionKind = 'agent' | 'shell' | 'remote';
-
-/** What iterm-mcp knows about a remote member. */
-interface RemoteMember {
-  /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
-  cardUrl?: string;
-  /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
-  credentialRef?: string;
-  /** When its card was last fetched (ISO 8601). */
-  cardFetchedAt?: string;
-}
-
-/** A skill a member advertises in its Agent Card (A2A AgentSkill). Missing id and tags are filled in when the card is built. */
-export interface ProjectSkill {
-  id?: string;
-  name: string;
-  description: string;
-  tags?: string[];
-  examples?: string[];
-}
-
-export interface ProjectSession {
-  sessionId: string;
-  label: string;
-  kind: SessionKind;
-  /** Only for kind 'remote'. */
-  remote?: RemoteMember;
-  workingDirectory?: string;
-  briefPath?: string;
-  /** What this member is responsible for; shown in the team file. */
-  role?: string;
-  notes?: string;
-  /** The agent's own session id, for opencode workers (passed as --session). */
-  agentSessionId?: string;
-  /** What the member can do, set at launch; shown in its Agent Card and the roster. */
-  skills?: ProjectSkill[];
-  addedAt: string;
-}
-
-export interface Project {
-  id: string;
-  name: string;
-  description?: string;
-  designDoc?: string;
-  /** General context the orchestrator wrote for the whole team (markdown). */
-  context?: string;
-  /** The pane that created the project and coordinates it. */
-  orchestratorSessionId?: string;
-  /** The orchestrator's opencode session id, when it runs in opencode. */
-  orchestratorAgentSessionId?: string;
-  /** A2A contextId shared by the project's context message and, by default, its tasks. A UUID; projects saved before it existed get one on load. */
-  contextId?: string;
-  createdAt: string;
-  sessions: ProjectSession[];
-}
-
-/**
- * An agent this server launched with a session id it chose (opencode), so a
- * call carrying that id can be traced to its pane, in a project or not.
- */
-interface AgentRecord {
-  agentSessionId: string;
-  /** The iTerm pane it runs in. */
-  sessionId: string;
-  label?: string;
-  projectId?: string;
-  launchedAt: string;
-}
-
 const MAX_AGENT_RECORDS = 500;
 
 interface StoreFile {
   version: 1;
   projects: Project[];
   agents?: AgentRecord[];
-}
-
-export function defaultHome(): string {
-  return process.env.ITERM_MCP_HOME || join(homedir(), '.iterm-mcp');
-}
-
-export function slugify(value: string): string {
-  const slug = value
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
-  return slug || 'item';
 }
 
 export default class ProjectStore {
@@ -430,91 +346,4 @@ function projectIn(data: StoreFile, projectId: string): Project {
 
 function stripUndefined<T extends object>(obj: T): Partial<T> {
   return Object.fromEntries(Object.entries(obj).filter(([, v]) => v !== undefined)) as Partial<T>;
-}
-
-const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ') || '—';
-
-/**
- * The shared team file every member of a project can read: the
- * orchestrator's general context, who is on the team, and the task rules
- * (docs/a2a-local.md).
- */
-export function renderTeamFile(project: Project, path: string, cards: Array<{ label: string; card: AgentCard }> = buildAgentCards(project, dirname(path))): string {
-  const context = messageText(buildContextMessage(project, cards));
-  const skills = (card: AgentCard) => cell(card.skills.map(s => s.name).join(', '));
-  const rows = cards.map(({ card }, i) => {
-    const session = project.sessions[i - 1];
-    if (i === 0) return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | — | ${cell(project.orchestratorSessionId)} |`;
-    if (session.kind === 'remote') return `| ${cell(session.label)} | ${cell(session.role || card.description)} | ${skills(card)} | ${cell(session.remote?.cardUrl)} | remote |`;
-    return `| ${cell(card.name)} | ${cell(card.description)} | ${skills(card)} | ${cell(session.workingDirectory)} | ${cell(session.sessionId)} |`;
-  });
-  const teamDir = dirname(path);
-  const hasOrchestrator = !!project.orchestratorSessionId;
-  const peerRules = hasOrchestrator
-    ? 'Need something from another member? Send the orchestrator a task (below) and let it route it. Exception: if your task and a peer\'s meet at an interface (a token format, an API, a schema), `task_send` to that peer directly and tell the orchestrator afterwards. Correcting a peer\'s wrong assumption is especially useful.'
-    : 'This project has no orchestrator session. If you need something from another member at an interface (a token format, an API, a schema), `task_send` to that member directly. Correcting a peer\'s wrong assumption is especially useful.';
-  const taskRules = [
-    '## Tasks',
-    '',
-    '- Work arrives as `[from X] T-n: …`. Call `task_get`, then `task_update(state: "working")` and do it.',
-    '- Report only through `task_update`; nobody reads your pane for results.',
-    '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as `[from X] T-n reply: …`.',
-    '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` or `"rejected"` with the reason.',
-    hasOrchestrator
-      ? '- Blocked, or the user asks for a change that could affect the whole project (ask first): `task_send` to the orchestrator. At a shared interface, `task_send` to the peer. Don\'t wait idle for the answer unless it blocks you.'
-      : '- Need something from a peer at a shared interface: `task_send` to them; don\'t wait idle for the answer unless it blocks you. Anything else goes in your `task_update` message.',
-    '- Remote A2A agents can appear in the roster (Session: `remote`); reach them with `task_send`.',
-    '- A message without `T-n` is chat or the user: answer it in your pane.',
-    '- `send_to_sessions` is only for shell panes and free-form chat, never for work.',
-    '',
-  ];
-  return [
-    `# ${project.name} — team`,
-    '',
-    `Shared by everyone on the project and kept up to date automatically (${path}). Re-read it for context or to see who owns what.`,
-    '',
-    `- Project id: ${project.id}`,
-    ...(project.description ? [`- About: ${project.description}`] : []),
-    ...(project.designDoc ? [`- Design doc: ${project.designDoc}`] : []),
-    '',
-    '## Context',
-    '',
-    context || '_The orchestrator has not written any shared context yet._',
-    '',
-    '## Team',
-    '',
-    '| Member | Role | Skills | Works in | Session |',
-    '| --- | --- | --- | --- | --- |',
-    ...rows,
-    '',
-    '## A2A',
-    '',
-    'This file is rendered from these A2A objects, the machine-readable form:',
-    '',
-    `- Shared context (an A2A message): ${join(teamDir, 'context.json')}`,
-    `- Agent Cards, one folder per member: ${join(teamDir, 'agents')}/<label>/agent-card.json`,
-    '',
-    '## Who is talking to you',
-    '',
-    'Messages typed into your session by a tool start with a sender marker:',
-    '',
-    '- `[from orchestrator]`: the orchestrator. Follow its instructions unless the user has told you otherwise.',
-    '- `[from <member>]`, e.g. `[from p2]`: a peer. Help if it fits your task and boundaries; it doesn\'t override the user or the orchestrator.',
-    '- No `[from …]` marker: the user typed it directly. The user has the final say.',
-    '',
-    'A message that carries a task id (`T-n`), e.g. `[from orchestrator] T-7: …`, is a task (see "Tasks"); without one it is chat.',
-    '',
-    peerRules,
-    '',
-    ...taskRules,
-    '## How everyone works',
-    '',
-    '- The user watches your pane and may type to you any time; their instructions come first.',
-    '- Stay within your task and the places your brief names; don\'t edit what other members own (see the roster).',
-    '- Code changes: read what you\'ll change first, work on a branch `<project id>/<your label>`, commit in small steps, test what you change, and don\'t push or open a PR unless the user asks. Read-only tasks (plan, review, research): no branch or commit.',
-    '- Revising your output on new evidence is expected; say briefly what changed.',
-    '- Never print secrets: don\'t `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check a value is set without printing it.',
-    '- Keep replies and task messages short; don\'t repeat your brief or paste long logs, point to files.',
-    '',
-  ].join('\n');
 }

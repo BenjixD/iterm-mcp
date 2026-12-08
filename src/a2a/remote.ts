@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildContextMessage, refreshCard } from '../projects/agentCard.js';
+import { buildContextMessage } from '../projects/agentCard.js';
 import EventLog from '../events/EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { ProjectSession } from '../projects/ProjectStore.js';
+import type { ProjectSession } from '../projects/types.js';
 import TaskStore from '../tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from './types.js';
 import type { ItermTaskMeta, Message, Part, Task } from './types.js';
@@ -12,6 +12,7 @@ import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
 import type { SendMessageResult } from './client.js';
 import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
 import { TaskFollower, TaskMirror, mapState, usableParts } from './follower.js';
+import { refreshCard } from './remoteCards.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 

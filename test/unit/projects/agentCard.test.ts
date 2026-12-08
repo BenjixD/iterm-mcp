@@ -5,8 +5,9 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import {
-  ORCHESTRATOR_LABEL, buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
+  buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../../src/projects/agentCard.js';
+import { ORCHESTRATOR_LABEL } from '../../../src/shared/ids.js';
 import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../../src/a2a/types.js';
 

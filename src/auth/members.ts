@@ -1,7 +1,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { withProjectLock } from '../events/EventLog.js';
-import { defaultHome } from '../projects/ProjectStore.js';
+import { defaultHome } from '../shared/paths.js';
 import { TokenStore } from './tokens.js';
 
 /**

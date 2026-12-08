@@ -1,7 +1,7 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { defaultHome } from '../projects/ProjectStore.js';
+import { defaultHome } from '../shared/paths.js';
 
 /**
  * Append-only, per-project log of worker events (written by WorkerMonitor) and

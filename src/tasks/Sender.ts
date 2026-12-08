@@ -1,4 +1,5 @@
-import ProjectStore, { Project } from '../projects/ProjectStore.js';
+import ProjectStore from '../projects/ProjectStore.js';
+import type { Project } from '../projects/types.js';
 import { ownSessionId } from '../terminal/ItermScript.js';
 
 /**

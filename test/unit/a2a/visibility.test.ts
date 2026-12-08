@@ -4,7 +4,7 @@ import { stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
 import { servedCard } from '../../../src/a2a/servedCard.js';
 import { buildAgentCard } from '../../../src/projects/agentCard.js';
 import type { Message, Task } from '../../../src/a2a/types.js';
-import type { Project } from '../../../src/projects/ProjectStore.js';
+import type { Project } from '../../../src/projects/types.js';
 
 const message = (from: string, extra: Partial<Message> = {}): Message => ({ messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'hi' }], extensions: ['x'], metadata: { [TEAM_EXTENSION_URI]: { from, secret: 1 }, other: 1 }, ...extra });
 /** The iterm-mcp metadata of a task or message. */

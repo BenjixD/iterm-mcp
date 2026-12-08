@@ -1,7 +1,7 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { defaultHome } from '../projects/ProjectStore.js';
+import { defaultHome } from '../shared/paths.js';
 import EventLog, { withProjectLock } from '../events/EventLog.js';
 import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';

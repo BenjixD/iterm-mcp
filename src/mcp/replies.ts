@@ -1,4 +1,4 @@
-import type { Project, ProjectSession } from '../projects/ProjectStore.js';
+import type { Project, ProjectSession } from '../projects/types.js';
 import TtyOutputReader from '../terminal/TtyOutputReader.js';
 import { tidyOutput } from '../terminal/PaneState.js';
 import { detectApprovalPrompt, looksScrolled } from '../terminal/SessionIO.js';
