@@ -75,7 +75,7 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 
 ## Security
 
-iterm-mcp doesn't judge the safety of commands: workers run with your permissions and your agent CLI's normal permission prompts, and are never started in a mode that skips them unless you ask. Watch the panes and start small. The A2A daemon listens on loopback only, every member has its own rotating bearer token, and remote agents need a token you issue ([details](docs/a2a-local.md#tokens)).
+iterm-mcp doesn't judge the safety of commands: workers run with your permissions and your agent CLI's normal permission prompts, and are never started in a mode that skips them unless you ask. Watch the panes and start small. The A2A daemon listens on loopback only, every member has its own rotating bearer token, and remote agents need a token you issue ([details](docs/a2a.md#the-a2a-binding)).
 
 ## Contributing
 
