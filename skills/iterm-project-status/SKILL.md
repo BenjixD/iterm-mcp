@@ -85,7 +85,7 @@ you is never typed into your pane (the result says `nudged: false, delivered:
    ```js
    await tools.automation.create({ name: "<project>: task updated", trigger: { type: "event", server: "iterm-mcp", event: "task.updated", args: { projectId: "<id>" } }, action: { type: "code", code: `const d = input.event.data;
    if (d.by === "orchestrator") return;
-   const state = d.status.state.replace("TASK_STATE_", "").toLowerCase().replace("_", "-");
+   const state = d.status.state.replace("TASK_STATE_", "").toLowerCase().replace(/_/g, "-");
    const act = ["input-required", "auth-required", "completed", "failed", "canceled", "rejected"];
    if (d.to !== "orchestrator" && !act.includes(state) && !d.stalled) return;
    return { send: { prompt: "[iterm-mcp task] " + d.taskId + " " + d.from + " → " + d.to + ": " + state + (d.stalled ? " (stalled)" : "") + (d.summary ? "\\n" + d.summary : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` } });
