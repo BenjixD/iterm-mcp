@@ -9,19 +9,6 @@ const LAYERS = ['shared', 'terminal', 'projects', 'events', 'auth', 'tasks', 'ag
 // Pure type/constant leaves that any layer may import.
 const LEAVES = new Set(['a2a/types.ts', 'a2a/contracts.ts']);
 
-// Current violations, each to be fixed in round 3 by the owner named in the TODO.
-// The orchestrator empties these lists at merge.
-const ALLOWED_UPWARD = new Set<string>([
-  // TODO(agents-mcp): ModelSwitcher takes the task sender as a dependency instead of importing taskTools.
-  'agents/ModelSwitcher.ts -> mcp/taskTools.ts',
-  // TODO(agents-mcp): agentCard should not import the A2A client.
-  'projects/agentCard.ts -> a2a/A2AClient.ts',
-]);
-const ALLOWED_CYCLES = new Set<string>([
-  // TODO(agents-mcp): move the Project types, slugify and defaultHome out of ProjectStore.
-  'projects/ProjectStore.ts > projects/agentCard.ts',
-]);
-
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
 function listSources(dir: string): string[] {
@@ -89,7 +76,7 @@ describe('source layers', () => {
         else if (layerOf(to) > layer) violations.push(`${from} -> ${to}`);
       }
     }
-    expect(violations.filter(v => !ALLOWED_UPWARD.has(v))).toEqual([]);
+    expect(violations).toEqual([]);
   });
 
   test('every top-level folder is a known layer', () => {
@@ -98,6 +85,6 @@ describe('source layers', () => {
   });
 
   test('no import cycles', () => {
-    expect(findCycles(graph).filter(c => !ALLOWED_CYCLES.has(c))).toEqual([]);
+    expect(findCycles(graph)).toEqual([]);
   });
 });
