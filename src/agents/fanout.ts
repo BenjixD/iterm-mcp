@@ -1,4 +1,5 @@
-// launch_agents' flow: open panes, launch every agent, then hand each healthy one its task. Talks to the outside only through the injected deps.
+// The launch_agents flow: open panes, launch the agents, then send each healthy one its task.
+// All side effects come in through deps.
 import type { LaunchRequest, LaunchOutcome } from "./AgentLauncher.js";
 import type { WaitResult } from "../terminal/PaneWaiter.js";
 

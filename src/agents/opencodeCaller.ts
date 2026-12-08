@@ -6,20 +6,12 @@ import { ttyRunsOpencode } from './agentKind.js';
 import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';
 
 /**
- * Works out which iTerm pane an opencode session is in.
- *
- * Claude Code starts a copy of this server per session, inside the session's
- * pane, so ITERM_SESSION_ID names the caller. opencode starts MCP servers from
- * its background service and shares them between sessions, so the server
- * learns the caller only from the session id opencode sends with each call,
- * and has to map that to a pane:
- *
- * 1. The registry (projects.json): agents this server launched, whose session
- *    id it chose (opencode --session), and orchestrators that confirmed their
- *    pane when creating a project. Certain.
- * 2. Otherwise, e.g. an orchestrator before it has a project: the one pane
- *    running opencode titled "OC | <session title>", which opencode sets.
- * 3. Failing that, the focused pane, if it is running opencode. A guess.
+ * opencode shares one server between sessions, so the server learns the caller
+ * only from the session id opencode sends, and maps it to a pane:
+ * 1. The registry: agents launched here (we chose their session id) and
+ *    orchestrators that confirmed their pane. Certain.
+ * 2. The one pane running opencode titled "OC | <session title>".
+ * 3. The focused pane, if it runs opencode. A guess.
  */
 
 /** Where opencode puts the session id in a tool call's _meta. */

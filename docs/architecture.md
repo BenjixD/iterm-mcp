@@ -61,7 +61,7 @@ Tool names, tool fields and on-disk keys (`sessionId`, `sessions`, `agentSession
 
 **agents-mcp (`projects/`, `shared/`, `agents/`, `mcp/`, `eval/`)**
 - `ProjectSession` becomes `Member`; `SessionKind` becomes `MemberKind`; `RemoteMember` becomes `RemoteInfo`.
-- `ProjectStore.addSession/removeSession/findSession` become `addMember/removeMember/findMemberBySessionId`.
+- `ProjectStore.addSession/removeSession/findSession` become `addMember/removeMember/findMembership` (the project and member of a pane).
 - New `projects/members.ts` with `findMemberByLabel`, `findMemberBySessionId`, `membersOf` (orchestrator included). It replaces about 25 hand-written `project.sessions.find(...)`, in other folders too.
 - `paneName`, `sessionName` become `paneTitle`; `agentPaneIds()` becomes `sessionIdsOfAgents()`; literal `'orchestrator'` becomes `ORCHESTRATOR_LABEL`.
 - One argument parser: merge `optionalString`, `requireSessionId` and `handlers/args.ts` into `shared/args.ts`.
@@ -97,7 +97,7 @@ Shapes to unify:
 2. **Caller.** Three types answer "who is calling".
 3. **Task views.** One task is shaped four ways for tools.
 4. **Launch request.** `LaunchAgentOptions`, `FanoutEntry` and the schema entry describe one request.
-5. **Opencode identity.** `AgentRecord` and `Member.agentSessionId` both map an opencode session to a pane; keep one.
+5. **Opencode identity.** `AgentRecord` (every agent this server launched, in a project or not; capped) and `Member.agentSessionId` (a team member's own copy; the orchestrator's comes from `Project.orchestratorAgentSessionId`) both map an opencode session to a pane. Both stay: `projects.json` keeps its keys, and agents outside a project have no member.
 6. **Task state.** Two spellings plus `PaneState`.
 7. **Protocol vs iterm extension.** `a2a/types.ts` mixes A2A's types with iterm-mcp's metadata.
 

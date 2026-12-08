@@ -1,4 +1,4 @@
-// set_agent_model: switches a running worker to another model, now or once its open tasks are done.
+// set_agent_model: switches a running worker to another model without restarting it, now or once its open tasks are done.
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './agentKind.js';
@@ -7,13 +7,7 @@ import { readPane } from '../terminal/paneState.js';
 import { detectApprovalPrompt } from '../terminal/paneState.js';
 import { ownSessionId } from '../terminal/caller.js';
 
-/**
- * Switches a running worker to another model without restarting it: through
- * opencode's API for opencode workers, by typing /model for Claude Code. The
- * model is checked against what the worker's directory allows first, as at
- * launch. Can wait until the worker's current task is finished before
- * switching; it reads that task from the A2A daemon through the task tools.
- */
+// opencode workers are switched through opencode's API, Claude Code workers by typing /model.
 
 /** The part of the task tools that ModelSwitcher uses: listing and reading a member's tasks. */
 export interface TaskReader {

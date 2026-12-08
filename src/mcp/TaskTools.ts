@@ -14,13 +14,10 @@ import { ensureDaemon } from '../a2a/daemonClient.js';
 import { ensureMemberToken } from '../auth/members.js';
 
 /**
- * The task_* MCP tools, as thin clients of the A2A daemon.
- * The caller is the member whose pane the call comes from (ownSessionId(),
- * which is right in Claude Code and, inside asCaller, in opencode); a label is
- * never taken from the arguments. The member's token (members.ts) tells the
- * daemon who is calling. Sending, replying and cancelling are A2A JSON-RPC
- * calls to the assignee's member URL; reading, listing, updating and waiting
- * use the executor API. The daemon holds every rule and writes every task.
+ * The caller is the member whose pane makes the call, never a label from the
+ * arguments; its member token tells the daemon who is calling. Sending,
+ * replying and cancelling are A2A calls to the assignee's URL; the rest use the
+ * executor API. The daemon holds every rule and writes every task.
  */
 
 export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;

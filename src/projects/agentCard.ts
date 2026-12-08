@@ -1,4 +1,4 @@
-// Builds the A2A view of a project: an Agent Card per member and the shared context message, and writes them next to TEAM.md. Does not fetch remote cards.
+// Builds the A2A Agent Card of each member and the shared context message, and writes them next to TEAM.md.
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
@@ -11,20 +11,10 @@ import { membersOf } from './members.js';
 import type { Project, Member, ProjectSkill } from './types.js';
 
 /**
- * The team in A2A form: an Agent
- * Card for every member and the shared context as a Message. TEAM.md is
- * rendered from them, and they are written next to it:
- *
- *   <project dir>/context.json
- *   <project dir>/agents/<label>/agent-card.json
- *
- * Cards hold no pane ids, paths or other local data; those stay in projects.json.
- * Their one interface is JSON-RPC, with a placeholder URL: the daemon serves
- * the card with its real address (see a2a/server.ts).
- *
- * A remote member we call (kind 'remote' with a cardUrl) has the card it
- * published instead, stored as its agent-card.json (fetched and refreshed by
- * src/a2a/remoteCards.ts).
+ * Files, under the project folder: `context.json` and `agents/<label>/agent-card.json`.
+ * Cards hold no pane ids or paths (those stay in projects.json) and carry a
+ * placeholder URL; the daemon serves them with its real address.
+ * A remote member keeps the card it published (see a2a/remoteCards.ts).
  */
 
 

@@ -1,4 +1,5 @@
-// The project registry: reads and writes projects.json and keeps each project's team file and cards in step. Rendering lives in teamFile.ts and agentCard.ts.
+// The project registry (projects.json). Keeps each project's team file and Agent Cards in step;
+// the rendering is in teamFile.ts and agentCard.ts.
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -10,14 +11,6 @@ import { findMemberBySessionId } from './members.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';
 import type { AgentRecord, Project, Member, RemoteInfo, MemberKind } from './types.js';
-
-/**
- * Persistent registry that groups iTerm sessions into "projects".
- *
- * Stored as JSON in $ITERM_MCP_HOME/projects.json (default ~/.iterm-mcp), so
- * projects survive MCP server restarts and are shared by every Claude session
- * that talks to this server — the orchestrator and the workers it launches.
- */
 
 const MAX_AGENT_RECORDS = 500;
 

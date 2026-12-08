@@ -1,4 +1,5 @@
-// Starts agent CLIs in existing panes (and restarts them): builds the command line, writes the brief, registers the agent in its project. Watching the start is BriefWatcher's job.
+// Starts agent CLIs in existing panes and restarts them: command line, brief, model, project registration.
+// BriefWatcher watches the start.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';

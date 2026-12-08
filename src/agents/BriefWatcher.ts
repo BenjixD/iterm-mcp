@@ -99,11 +99,9 @@ export default class BriefWatcher {
   }
 
   /**
-   * Watches a freshly started Claude for a short while after launch, so a brief
-   * that is not going in is not reported as a good launch. The brief itself is
-   * typed by deliverBrief, which keeps waiting after this returns. A trust or
-   * permission prompt is a note (the brief follows once someone answers it); a
-   * pane that shows neither the input box nor a prompt we know is `unsent`.
+   * Watches a new Claude briefly, so a brief that isn't going in isn't reported as a good launch.
+   * A trust or permission prompt is only a note (the brief follows once it is answered);
+   * a pane showing neither the input box nor a known prompt is `unsent`. deliverBrief keeps waiting afterwards.
    */
   async checkClaudeStart(sessionId: string, delivered: Promise<boolean>): Promise<StartCheck> {
     const timeoutMs = Math.min(this.options.claudeStartMs ?? CLAUDE_START_TIMEOUT_MS, this.options.timeoutMs ?? Infinity);

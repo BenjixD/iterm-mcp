@@ -1,4 +1,5 @@
-// Grades one eval run: runs every check against the run folder's data and computes the metrics. Ground truth is the players' secret files, never the orchestrator's report.
+// Grades one eval run: runs the checks and computes the metrics.
+// Ground truth is the players' secret files, not the orchestrator's report.
 import type { TraceEntry } from '../mcp/trace.js';
 import type { Member, Project } from '../projects/types.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
