@@ -79,7 +79,7 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create window');
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
-    expect(script).toContain('if (item si of paneIds) is "OWN-UUID" then');
+    expect(script).toContain('if (item si of sessionIds) is "OWN-UUID" then');
     expect(script).toContain('set winIds to (get id of windows)');
     expect(script).not.toContain('contents of');
     expect(script).toContain('set s_0_0 to session si of tab ti of w');
@@ -101,7 +101,7 @@ describe('SessionManager.createSession', () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (item si of paneIds) is "OTHER-1" then');
+    expect(script).toContain('if (item si of sessionIds) is "OTHER-1" then');
     expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1" & (my lookupDetail(lookupErrors))');
     expect(script).not.toContain('current session of targetWindow');
   });
@@ -154,7 +154,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionManager(runner).listSessions();
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set sessionIds to (get id of sessions of tab ti of w)');
     expect(script).toContain('set paneNames to (get name of sessions of tab ti of w)');
     expect(script).toContain('set paneTtys to (get tty of sessions of tab ti of w)');
     const bulk = script.indexOf('if bulk then');
@@ -203,7 +203,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
-    expect(runner.mock.calls[0][0]).toContain('if (item si of paneIds) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('if (item si of sessionIds) is "ABC-123" then');
     expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
   });

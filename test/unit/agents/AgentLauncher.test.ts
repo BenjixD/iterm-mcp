@@ -149,7 +149,7 @@ describe('AgentLauncher', () => {
     );
 
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (item si of paneIds) is "ABC-1" then');
+    expect(script).toContain('if (item si of sessionIds) is "ABC-1" then');
     expect(script).toContain('set name to "Big Thing · API Auth"');
     expect(script).toContain('write text (ASCII character 13) newline NO');
     // The brief is not on the command line; it is typed once the agent is ready.

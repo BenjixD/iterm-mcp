@@ -403,9 +403,9 @@ export default class PaneWaiter {
     });
 
     while (watching.size > 0) {
-      const paneIds = [...new Set([...watching.values()].map(watch => watch.sessionId))];
-      const reads = await this.readRound(paneIds, settings.readLines);
-      const readable = paneIds.filter(id => settings.agentPanes.has(id) && reads.get(id) && !('error' in reads.get(id)!));
+      const sessionIds = [...new Set([...watching.values()].map(watch => watch.sessionId))];
+      const reads = await this.readRound(sessionIds, settings.readLines);
+      const readable = sessionIds.filter(id => settings.agentPanes.has(id) && reads.get(id) && !('error' in reads.get(id)!));
       const exited = await this.panes.exitedMany(readable);
       const advance = () => {
         for (const [index, watch] of [...watching]) {
@@ -425,12 +425,12 @@ export default class PaneWaiter {
     return results;
   }
 
-  private async readRound(paneIds: string[], readLines: number): Promise<Map<string, PaneRead>> {
+  private async readRound(sessionIds: string[], readLines: number): Promise<Map<string, PaneRead>> {
     try {
-      return await readPanes(this.run, paneIds, readLines);
+      return await readPanes(this.run, sessionIds, readLines);
     } catch (error) {
       // The script itself failed (iTerm not running, say): every pane gets the error.
-      return new Map(paneIds.map(id => [id, { error: conciseError(error) }]));
+      return new Map(sessionIds.map(id => [id, { error: conciseError(error) }]));
     }
   }
 }

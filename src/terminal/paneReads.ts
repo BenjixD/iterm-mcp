@@ -65,9 +65,9 @@ tell application "iTerm2"
     try
       set w to window id wid
       repeat with ti from 1 to (count of tabs of w)
-        set paneIds to (get id of sessions of tab ti of w)
-        repeat with si from 1 to (count of paneIds)
-          set sid to item si of paneIds
+        set sessionIds to (get id of sessions of tab ti of w)
+        repeat with si from 1 to (count of sessionIds)
+          set sid to item si of sessionIds
           if wanted contains {sid} then
             set end of found to sid
             try

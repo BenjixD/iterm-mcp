@@ -121,15 +121,15 @@ const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
         -- fall back to reading the panes of this tab one at a time.
         set bulk to false
         try
-          set paneIds to (get id of sessions of tab ti of w)
+          set sessionIds to (get id of sessions of tab ti of w)
           set paneNames to (get name of sessions of tab ti of w)
           set paneTtys to (get tty of sessions of tab ti of w)
-          set bulk to ((count of paneNames) is (count of paneIds)) and ((count of paneTtys) is (count of paneIds))
+          set bulk to ((count of paneNames) is (count of sessionIds)) and ((count of paneTtys) is (count of sessionIds))
         end try
         if bulk then
-          repeat with si from 1 to (count of paneIds)
+          repeat with si from 1 to (count of sessionIds)
             try
-              set sid to item si of paneIds
+              set sid to item si of sessionIds
               set isCur to "false"
               if sid is currentId then set isCur to "true"
               set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed

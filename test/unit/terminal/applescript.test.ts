@@ -18,7 +18,7 @@ describe('withSession and retryTransient', () => {
     expect(script).toContain('on error errMsg number errNum');
     expect(script).toContain('on lookupDetail(errs)');
     expect(script).toContain('& (my lookupDetail(lookupErrors))');
-    expect(script).toContain('if (item si of paneIds) is "ABC-1" then');
+    expect(script).toContain('if (item si of sessionIds) is "ABC-1" then');
     expect(script).toContain('error "iTerm session not found: ABC-1"');
     // The body runs against the resolved session, outside the walk.
     expect(script.indexOf('tell targetSession')).toBeGreaterThan(script.lastIndexOf('end repeat'));
@@ -46,7 +46,7 @@ describe('withSession and retryTransient', () => {
 
   test('the lookup reads the pane ids of a tab as one list', () => {
     const script = withSession('ABC-1', 'return 1');
-    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set sessionIds to (get id of sessions of tab ti of w)');
     expect(script).not.toContain('id of session si of tab ti of w');
     // The pane is still addressed by position, once found.
     expect(script).toContain('set targetSession to session si of tab ti of w');
