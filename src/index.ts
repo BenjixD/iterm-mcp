@@ -4,7 +4,7 @@ import { Server, type CallToolRequest, type CallToolResult } from "@modelcontext
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { EventHub, registerEvents } from "./events/Events.js";
 import { withCaller } from "./terminal/ItermScript.js";
-import { opencodeSessionIdOf, resolveOpencodeCaller } from "./agents/OpencodeCaller.js";
+import { opencodeSessionIdOf, resolveOpencodeCaller } from "./agents/opencodeCaller.js";
 import { packageVersion } from "./projects/agentCard.js";
 import { traceToolCall } from "./mcp/trace.js";
 import { SpawnCounts, countSpawns } from "./shared/spawns.js";

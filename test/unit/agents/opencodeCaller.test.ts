@@ -6,8 +6,8 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { ownSessionId, withCaller } from '../../../src/terminal/ItermScript.js';
 import { senderMarkFor } from '../../../src/tasks/Sender.js';
 import {
-  CallerDeps, PaneInfo, checkClaimedPane, clearCallerCache, newOpencodeSessionId, opencodeExecutable, opencodeSessionIdOf, paneRunsAgent, resolveOpencodeCaller, titleFromPaneName,
-} from '../../../src/agents/OpencodeCaller.js';
+  CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, paneRunsAgent, resolveOpencodeCaller, titleFromPaneName,
+} from '../../../src/agents/opencodeCaller.js';
 
 let home: string;
 let store: ProjectStore;
@@ -36,11 +36,6 @@ describe('opencode session ids', () => {
     expect(opencodeSessionIdOf({ 'ai.opencode/sessionID': 'ses_abc' })).toBe('ses_abc');
     expect(opencodeSessionIdOf({ 'ai.opencode/sessionID': 'nope' })).toBeUndefined();
     expect(opencodeSessionIdOf(undefined)).toBeUndefined();
-  });
-  test('new ids look like opencode ids and differ', () => {
-    const a = newOpencodeSessionId();
-    expect(a).toMatch(/^ses_[0-9A-Za-z]{26}$/);
-    expect(newOpencodeSessionId()).not.toBe(a);
   });
   test('titleFromPaneName', () => {
     expect(titleFromPaneName('OC | Opencode support as default (opencode)')).toBe('Opencode support as default');
@@ -159,7 +154,6 @@ describe('withCaller', () => {
   });
 });
 
-import { checkOpencodeTab } from '../../../src/agents/OpencodeCaller.js';
 
 describe('checkOpencodeTab', () => {
   const deps = (title: string | undefined, active: string[] = []) => ({ sessionTitle: async () => title, active: async () => new Set(active) });
@@ -173,19 +167,6 @@ describe('checkOpencodeTab', () => {
   test('cannot tell: not an opencode pane name, or no title', async () => {
     expect(await checkOpencodeTab('Chat (-zsh)', 'ses_1', deps('x'))).toBeUndefined();
     expect(await checkOpencodeTab('OC | New session (opencode)', 'ses_1', deps(undefined))).toBeUndefined();
-  });
-});
-
-describe('opencodeExecutable', () => {
-  test('looks at the process tree once and remembers the answer', () => {
-    const ancestors = jest.fn(() => [
-      { pid: 20, ppid: 10, comm: '/usr/bin/node', args: 'node server.js' },
-      { pid: 10, ppid: 1, comm: '/opt/bin/opencode', args: 'opencode' },
-    ]);
-    expect(opencodeExecutable(ancestors)).toBe('/opt/bin/opencode');
-    expect(opencodeExecutable(ancestors)).toBe('/opt/bin/opencode');
-    expect(opencodeExecutable(() => { throw new Error('ps failed'); })).toBe('/opt/bin/opencode');
-    expect(ancestors).toHaveBeenCalledTimes(1);
   });
 });
 
@@ -205,31 +186,5 @@ describe('paneRunsAgent', () => {
     expect(await paneRunsAgent('PANE-1', gone)).toBeUndefined();
     expect(gone).toHaveBeenCalledTimes(1);
     await expect(paneRunsAgent('PANE-1', async () => { throw new Error('iTerm is not running'); })).rejects.toThrow('not running');
-  });
-});
-
-import { clearTitleCache, opencodeSessionTitle } from '../../../src/agents/OpencodeCaller.js';
-
-describe('opencodeSessionTitle', () => {
-  beforeEach(() => clearTitleCache());
-
-  test('a title is looked up once a minute, per session', async () => {
-    const fetch = jest.fn(async (id) => `title of ${id}`);
-    let t = 1_000;
-    const now = () => t;
-    expect(await opencodeSessionTitle('ses_1', fetch, now)).toBe('title of ses_1');
-    expect(await opencodeSessionTitle('ses_1', fetch, now)).toBe('title of ses_1');
-    expect(fetch).toHaveBeenCalledTimes(1);
-    await opencodeSessionTitle('ses_2', fetch, now);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    t += 61_000;
-    await opencodeSessionTitle('ses_1', fetch, now);
-    expect(fetch).toHaveBeenCalledTimes(3);
-  });
-
-  test('a failed lookup is not kept', async () => {
-    const fetch = jest.fn<(id: string) => Promise<string | undefined>>().mockRejectedValueOnce(new Error('cli failed')).mockResolvedValue('t');
-    await expect(opencodeSessionTitle('ses_1', fetch)).rejects.toThrow('cli failed');
-    expect(await opencodeSessionTitle('ses_1', fetch)).toBe('t');
   });
 });

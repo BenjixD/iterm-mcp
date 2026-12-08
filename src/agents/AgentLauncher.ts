@@ -10,7 +10,8 @@ import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
-import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
+import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
+import { paneRunsAgent } from './opencodeCaller.js';
 import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from '../terminal/PaneState.js';
 
 export interface LaunchAgentOptions {

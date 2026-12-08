@@ -1,7 +1,7 @@
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './AgentKind.js';
-import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './OpencodeCaller.js';
+import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './opencodeApi.js';
 import { readPane } from '../terminal/PaneState.js';
 import { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import { ownSessionId } from '../terminal/ItermScript.js';
