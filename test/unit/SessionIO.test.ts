@@ -104,7 +104,7 @@ describe('SessionIO.send', () => {
 
   test('refuses a registered agent pane whose agent has exited, and types nothing', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
-    const results = await new SessionIO(runner, Date.now, { exited: async (id: string) => id === 'DEAD' } as unknown as AgentPanes).send([
+    const results = await new SessionIO(runner, Date.now, { exited: async (id: string) => id === 'DEAD', exitedMany: async () => new Set<string>() } as unknown as AgentPanes).send([
       { sessionId: 'DEAD', text: 'are you there?' },
       { sessionId: 'LIVE', text: 'are you there?' },
       { sessionId: 'SH', text: 'ls' },

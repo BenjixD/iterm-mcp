@@ -356,7 +356,7 @@ describe('approval waits are capped', () => {
 
 describe('SessionIO.wait on a registered agent pane that has exited', () => {
   beforeEach(() => { resetWaitMemory(); delete process.env.ITERM_SESSION_ID; });
-  const panes = (exited: boolean) => ({ exited: async () => exited });
+  const panes = (exited: boolean) => ({ exited: async () => exited, exitedMany: async (ids: string[]) => new Set(exited ? ids : []) });
 
   test('is returned at once as exited, even though the screen still shows the agent', async () => {
     const io = new SessionIO(paneRunner(() => claude(['⏺ working'], true)), Date.now, panes(true));
@@ -367,7 +367,7 @@ describe('SessionIO.wait on a registered agent pane that has exited', () => {
     expect(r.reason).toMatch(/relaunch_agent/);
   });
 
-  test('checks all the agent panes with one exitedMany call per round when the registry has one', async () => {
+  test('checks all the agent panes with one exitedMany call per round', async () => {
     const exitedMany = jest.fn(async (ids: string[]) => new Set(ids.filter(id => id === 'DEAD')));
     const exited = jest.fn(async () => false);
     const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited, exitedMany });
@@ -378,17 +378,17 @@ describe('SessionIO.wait on a registered agent pane that has exited', () => {
   });
 
   test('ends an "any" wait', async () => {
-    const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited: async (id: string) => id === 'DEAD' });
+    const io = new SessionIO(paneRunner(id => claude([`⏺ ${id}`], true)), Date.now, { exited: async (id: string) => id === 'DEAD', exitedMany: async (ids: string[]) => new Set(ids.filter(id => id === 'DEAD')) });
     const results = await io.wait({ sessionIds: ['LIVE', 'DEAD'], agentPanes: ['LIVE', 'DEAD'], returnWhen: 'any', pollMs: 10, timeoutMs: 5_000 });
     expect(results[1]).toMatchObject({ settled: true, state: 'exited' });
     expect(results[0]).toMatchObject({ interrupted: true, state: 'working' });
   });
 
   test('panes that are not registered agents are never checked', async () => {
-    const exited = jest.fn(async () => true);
-    const io = new SessionIO(paneRunner(() => '$ ls\nfile'), Date.now, { exited });
+    const exitedMany = jest.fn(async (ids: string[]) => new Set(ids));
+    const io = new SessionIO(paneRunner(() => '$ ls\nfile'), Date.now, { exited: async () => true, exitedMany });
     const [r] = await io.wait({ sessionIds: ['SH'], settleMs: 20, pollMs: 10, timeoutMs: 2_000 });
-    expect(exited).not.toHaveBeenCalled();
+    expect(exitedMany).toHaveBeenCalledWith([]);
     expect(r.state).toBeUndefined();
   });
 });

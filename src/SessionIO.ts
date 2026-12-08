@@ -1,4 +1,4 @@
-import { PaneRead, PaneReadBatcher, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readContentsScript, readPanes, retryTransient, sleep, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { PaneRead, PaneReadBatcher, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readPanes, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
 import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
 import AgentPanes, { exitedError } from './AgentPanes.js';
 
@@ -299,7 +299,7 @@ export default class SessionIO {
   private run: RunAppleScript;
   private now: () => number;
   private reads: PaneReadBatcher;
-  private panes: Pick<AgentPanes, 'exited'> & Partial<Pick<AgentPanes, 'exitedMany'>>;
+  private panes: Pick<AgentPanes, 'exited' | 'exitedMany'>;
 
   constructor(runner?: RunAppleScript, now: () => number = Date.now, panes?: SessionIO['panes']) {
     this.run = runner || defaultRunner;
@@ -333,12 +333,7 @@ export default class SessionIO {
         if (id === own) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
         if (options.agentPanes?.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
         const hasNewline = /[\r\n]/.test(raw);
-        const textExpr = typed === ''
-          ? undefined
-          : collapse
-            ? `"${escapeAppleScriptLiteral(typed)}"`
-            : `(${typed.split(/\r?\n/).map(l => `"${escapeAppleScriptLiteral(l)}"`).join(' & return & ')})`;
-        await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(textExpr))));
+        await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(typed === '' ? undefined : textExpression(typed)))));
         lastSentAt.set(id, this.now());
         return { result: { sessionId: id, ok: true, ...(collapse && hasNewline ? { collapsed: true } : {}) }, typed };
       } catch (error) {
@@ -380,13 +375,6 @@ export default class SessionIO {
   /** A pane's text, scrollback included, or only its last `tailLines` lines. */
   async readContents(sessionId: string, tailLines?: number): Promise<string> {
     return this.reads.read(sessionId, tailLines);
-  }
-
-  /** Which of these registered agent panes show a shell because their agent quit. */
-  private async exitedAgents(ids: string[]): Promise<Set<string>> {
-    if (this.panes.exitedMany) return this.panes.exitedMany(ids);
-    const exited = await Promise.all(ids.map(async id => (await this.panes.exited(id)) ? id : undefined));
-    return new Set(exited.filter((id): id is string => id !== undefined));
   }
 
   /**
@@ -462,8 +450,6 @@ export default class SessionIO {
       let stableSince = this.now();
       let idleSince: number | undefined;
       let sawBusy = false;
-      let latest = '';
-      let reading: PaneReading = { content: [] };
       let sawApproval = false;
       let approvalSince: number | undefined;
 
@@ -472,10 +458,10 @@ export default class SessionIO {
           if (any) stopAll = true;
           return finish({ sessionId: id, settled: false, waitedMs: this.now() - start, error: conciseError(read.error) });
         }
-        latest = read.contents;
+        const latest = read.contents;
         const t = this.now();
         const approval = detectApprovalPrompt(latest);
-        reading = readPane(latest, approval !== null, exited);
+        const reading = readPane(latest, approval !== null, exited);
 
         if (exited) {
           if (any) stopAll = true;
@@ -527,7 +513,7 @@ export default class SessionIO {
             return finish(result(id, latest, reading, extra, true));
           }
           // Quiet with nothing new: keep watching, unless everything is quiet.
-          if (peek.unchanged) quiet.add(id); else quiet.delete(id);
+          quiet.add(id);
           if (stopAll || quiet.size >= active) {
             stopAll = true;
             return finish(result(id, latest, reading, extra, true));
@@ -567,7 +553,7 @@ export default class SessionIO {
         // The script itself failed (iTerm not running, say): every pane gets the error.
         reads = new Map(paneIds.map(id => [id, { error: conciseError(error) }]));
       }
-      const exitedNow = await this.exitedAgents(paneIds.filter(id => agentPanes.has(id) && reads.get(id) && !('error' in reads.get(id)!)));
+      const exitedNow = await this.panes.exitedMany(paneIds.filter(id => agentPanes.has(id) && reads.get(id) && !('error' in reads.get(id)!)));
       const advance = () => {
         for (const [index, pane] of [...watching]) {
           const done = pane.step(reads.get(pane.id) ?? { error: `iTerm session not found: ${pane.id}` }, exitedNow.has(pane.id));

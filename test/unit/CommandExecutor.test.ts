@@ -1,22 +1,9 @@
-const mockExecPromiseFn = jest.fn<(command: string) => Promise<{ stdout: string; stderr?: string }>>();
-const mockCpu = jest.fn<(ttyPath: string) => Promise<number | null>>();
-
-jest.mock('node:util', () => ({
-  promisify: jest.fn().mockReturnValue(mockExecPromiseFn)
-}));
-jest.mock('node:child_process', () => ({
-  exec: jest.fn()
-}));
-jest.mock('../../src/TtyOutputReader.js', () => ({
-  __esModule: true,
-  default: {
-    retrieveBuffer: jest.fn<() => Promise<string>>().mockResolvedValue('Mocked terminal output')
-  }
-}));
-
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
+import CommandExecutor from '../../src/CommandExecutor.js';
+import TtyOutputReader from '../../src/TtyOutputReader.js';
 
-// Use dynamic import for ESM compatibility and to ensure mocks are in place
+const mockRun = jest.fn<(script: string) => Promise<string>>();
+const mockCpu = jest.fn<(ttyPath: string) => Promise<number | null>>();
 
 // The executor polls and sleeps; fake timers let those waits pass at once.
 const settle = async <T>(promise: Promise<T>) => {
@@ -27,114 +14,57 @@ const settle = async <T>(promise: Promise<T>) => {
 };
 
 describe('CommandExecutor', () => {
-  let CommandExecutor: typeof import('../../src/CommandExecutor.js').default;
-  let commandExecutor: InstanceType<typeof CommandExecutor>;
-  let TtyOutputReader: typeof import('../../src/TtyOutputReader.js').default;
+  let commandExecutor: CommandExecutor;
 
   afterEach(() => { jest.useRealTimers(); });
 
-  beforeEach(async () => {
+  beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
-    // Dynamically import after mocks
-    CommandExecutor = (await import('../../src/CommandExecutor.js')).default;
-    TtyOutputReader = (await import('../../src/TtyOutputReader.js')).default;
     jest.spyOn(TtyOutputReader, 'retrieveBuffer').mockResolvedValue('Mocked terminal output');
-    mockExecPromiseFn.mockImplementation((command: string) => {
-      if (command.includes('get is processing')) {
-        return Promise.resolve({ stdout: 'false|/dev/ttys000\n', stderr: '' });
-      } else {
-        return Promise.resolve({ stdout: '', stderr: '' });
-      }
-    });
-    // Inject the mockExecPromiseFn into CommandExecutor
+    mockRun.mockImplementation(async script => (script.includes('get is processing') ? 'false|/dev/ttys000\n' : ''));
     mockCpu.mockReset().mockResolvedValue(null);
-    // Test doubles for exec and the process tracker.
     commandExecutor = new CommandExecutor(
-      mockExecPromiseFn as unknown as ConstructorParameters<typeof CommandExecutor>[0],
+      mockRun,
       { getForegroundCpuPercent: mockCpu } as unknown as ConstructorParameters<typeof CommandExecutor>[1],
     );
   });
 
-  test('executeCommand passes the command to execPromise', async () => {
+  test('executeCommand types the command into the pane', async () => {
     const testCommand = 'echo "Hello World"';
     await settle(commandExecutor.executeCommand(testCommand));
-    // Find the call that contains osascript and the user's command (escaped)
-    const calledWith = mockExecPromiseFn.mock.calls.find(call =>
-      call[0].includes('osascript') && call[0].includes('Hello World')
-    );
+    const calledWith = mockRun.mock.calls.find(call => call[0].includes('Hello World'));
     expect(calledWith).toBeTruthy();
-  });
-
-  test('escapeForAppleScript handles various Unicode characters', async () => {
-    const testCommand = 'echo 🚀 café 中文 🎯';
-    const escapedCommand = commandExecutor.escapeForAppleScript(testCommand);
-
-    expect(escapedCommand).toBe('echo 🚀 café 中文 🎯');
-  });
-
-  test('escapeForAppleScript still escapes control characters', async () => {
-    const testCommand = 'echo\ttest\nline';  // tab and newline
-    const escapedCommand = commandExecutor.escapeForAppleScript(testCommand);
-
-    // This should use multiline handling since it contains newlines
-    expect(escapedCommand).toContain('return');
-    expect(escapedCommand).not.toContain('\t');
-    expect(escapedCommand).not.toContain('\n');
-  });
-
-  test('single-line control characters never become \\u escapes', () => {
-    expect(commandExecutor.escapeForAppleScript('a\tb')).toBe('a\\tb');
-    expect(commandExecutor.escapeForAppleScript('a\rb')).toBe('a" & (ASCII character 13) & "b');
-    expect(commandExecutor.escapeForAppleScript('a\x1bb')).toBe('a" & (ASCII character 27) & "b');
-    expect(commandExecutor.escapeForAppleScript('a\x7fb')).toBe('a" & (ASCII character 127) & "b');
-    expect(commandExecutor.escapeForAppleScript('a\x00b')).toBe('ab');
-    expect(commandExecutor.escapeForAppleScript('a\tb\rc\x1bd')).not.toMatch(/\\u/);
-  });
-
-  test('multiline control characters are escaped the same way', () => {
-    const escaped = commandExecutor.escapeForAppleScript('a\tb\rc\x1bd\ne\x00f');
-    expect(escaped).toBe('"a\\tb" & (ASCII character 13) & "c" & (ASCII character 27) & "d" & return & "ef"');
-    expect(escaped).not.toMatch(/[\x00-\x1F\x7F]/);
-  });
-
-  test('quotes, backslashes and single quotes are still escaped on both paths', () => {
-    expect(commandExecutor.escapeForAppleScript(`say "hi" \\ it's`)).toBe(`say \\"hi\\" \\\\ it'\\''s`);
-    expect(commandExecutor.escapeForAppleScript(`"x"\n'y'`)).toBe(`"\\"x\\"" & return & "'\\''y'\\''"`);
   });
 
   test('executeCommand sends control characters as a parenthesised expression', async () => {
     await settle(commandExecutor.executeCommand('a\tb\x1bc'));
-    const script = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ("a'));
+    const script = mockRun.mock.calls.map(c => c[0]).find(c => c.includes('write text ("a'));
     expect(script).toContain('write text ("a\\tb" & (ASCII character 27) & "c") newline NO');
     expect(script).not.toMatch(/\\u00/);
   });
 
-  test('a single-line command with a tab, ESC and a single quote builds a valid script and survives the shell', async () => {
-    const { execFileSync } = await import('node:child_process');
+  test('a command with a single quote reaches osascript as it is, with no shell in between', async () => {
     await settle(commandExecutor.executeCommand("echo it's\tdone\x1b[0m"));
-    const typed = mockExecPromiseFn.mock.calls.map(c => c[0]).find(c => c.includes('write text ('));
-    expect(typed).toBeTruthy();
-    // The shell sees the single quote closed, escaped and reopened: it'\''s
-    expect(typed).toContain("it'\\''s");
-
-    // Let the real shell take the command line apart, as it does for osascript: the argument is the AppleScript.
-    const script = execFileSync('/bin/sh', ['-c', typed!.replace('/usr/bin/osascript -e ', 'printf %s ')], { encoding: 'utf8' });
-    const writeLine = script.split('\n').find(l => l.includes('write text ('));
+    const typed = mockRun.mock.calls.map(c => c[0]).find(c => c.includes('write text ('));
+    const writeLine = typed!.split('\n').find(l => l.includes('write text ('));
     expect(writeLine!.trim()).toBe(`write text ("echo it's\\tdone" & (ASCII character 27) & "[0m") newline NO`);
-    expect(script).not.toMatch(/[\x00-\x08\x0B-\x1F\x7F]/);
-    expect(script).not.toContain('\t');
-    expect(script).not.toMatch(/\\u00/);
-    expect(script).toContain('write text (ASCII character 13) newline NO');
+    expect(typed).not.toMatch(/[\x00-\x08\x0B-\x1F\x7F]/);
+    expect(typed).toContain('write text (ASCII character 13) newline NO');
+  });
+
+  test('an empty command only presses Return', async () => {
+    await settle(commandExecutor.executeCommand(''));
+    const typed = mockRun.mock.calls.map(c => c[0]).find(c => c.includes('write text'));
+    expect(typed).toContain('write text (ASCII character 13) newline NO');
+    expect(typed).not.toContain('delay');
   });
 
   describe('waiting for the command', () => {
     const withPs = (cpu: number | null, processing = 'false') => {
       mockCpu.mockResolvedValue(cpu);
-      mockExecPromiseFn.mockImplementation((command: string) => {
-        if (command.includes('get is processing')) return Promise.resolve({ stdout: `${processing}|/dev/ttys000\n` });
-        return Promise.resolve({ stdout: '' });
-      });
+      mockRun.mockImplementation(async script => (script.includes('get is processing') ? `${processing}|/dev/ttys000
+` : ''));
     };
     const busyPs = 95;
     const quietPs = 0;
@@ -151,15 +81,14 @@ describe('CommandExecutor', () => {
       let probes = 0;
       const times: number[] = [];
       mockCpu.mockResolvedValue(0);
-      mockExecPromiseFn.mockImplementation((command: string) => {
-        if (command.includes('get is processing')) {
-          times.push(Date.now());
-          return Promise.resolve({ stdout: `${++probes < 6 ? 'true' : 'false'}|/dev/ttys000\n` });
-        }
-        return Promise.resolve({ stdout: '' });
+      mockRun.mockImplementation(async script => {
+        if (!script.includes('get is processing')) return '';
+        times.push(Date.now());
+        return `${++probes < 6 ? 'true' : 'false'}|/dev/ttys000
+`;
       });
       await settle(commandExecutor.executeCommand('make', undefined, { timeoutMs: 20_000 }));
-      const scripts = mockExecPromiseFn.mock.calls.map(c => c[0]);
+      const scripts = mockRun.mock.calls.map(c => c[0]);
       expect(scripts.length).toBe(1 + 6); // typing the command, then 6 checks; no separate tty lookup
       expect(scripts.some(s => s.includes('return (get tty)'))).toBe(false);
       expect(mockCpu).toHaveBeenCalledWith('/dev/ttys000');
