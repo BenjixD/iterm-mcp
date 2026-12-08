@@ -1,11 +1,10 @@
 /**
- * Helpers for building AppleScript that targets a specific iTerm2 session.
- *
- * Every session in iTerm2 has a unique `id` (a UUID). When a session id is
- * supplied, the generated script walks all windows/tabs/sessions to find it
- * (see findSessionLines for why that walk is careful);
- * otherwise it falls back to the current session of the current window, which
- * preserves the original behaviour of this MCP server.
+ * The AppleScript layer every iTerm module shares: running osascript, building
+ * scripts that target a session by id (see findSessionLines for why the walk
+ * over windows is careful), reading several panes in one spawn, retrying
+ * errors caused by windows moving, and the caller's pane (ownSessionId).
+ * Without a session id, scripts act on the current session of the current
+ * window.
  */
 
 import { execFile } from 'node:child_process';
@@ -137,7 +136,7 @@ end tell`;
  * it when it has fewer). Must sit outside the `tell` block. A pane's
  * `contents` includes its scrollback, which runs to hundreds of lines.
  */
-export const TAIL_HANDLER = `on tailText(txt, n)
+const TAIL_HANDLER = `on tailText(txt, n)
   set lineList to paragraphs of txt
   if (count of lineList) <= n then return txt
   set oldDelims to AppleScript's text item delimiters
@@ -147,15 +146,10 @@ export const TAIL_HANDLER = `on tailText(txt, n)
   return res
 end tailText`;
 
-/** AppleScript body (inside `tell <session>`) that returns the pane's text, or only its last `tailLines` lines. */
-export function readContentsBody(tailLines?: number): string {
-  return tailLines === undefined ? 'return contents' : `return my tailText(contents, ${tailCount(tailLines)})`;
-}
-
 /** The script for reading one pane: with a tail it needs TAIL_HANDLER in front. */
 export function readContentsScript(sessionId: string, tailLines?: number): string {
-  const script = withSession(sessionId, readContentsBody(tailLines));
-  return tailLines === undefined ? script : `${TAIL_HANDLER}\n${script}`;
+  if (tailLines === undefined) return withSession(sessionId, 'return contents');
+  return `${TAIL_HANDLER}\n${withSession(sessionId, `return my tailText(contents, ${tailCount(tailLines)})`)}`;
 }
 
 function tailCount(tailLines: number): number {
@@ -167,6 +161,8 @@ function tailCount(tailLines: number): number {
 const FIELD_SEP = '\u001f';
 const RECORD_SEP = '\u001e';
 
+type PaneProperty = 'contents' | 'tty';
+
 /**
  * AppleScript that reads several panes in one walk of the windows: one
  * spawn, one pass, and it stops as soon as every pane is found. Prints one
@@ -176,7 +172,7 @@ const RECORD_SEP = '\u001e';
  * `tailLines`, only the last that many lines of each pane come back. With
  * `property` "tty" the text is the pane's tty path instead of its screen.
  */
-export function readPanesScript(sessionIds: string[], tailLines?: number, property: 'contents' | 'tty' = 'contents'): string {
+export function readPanesScript(sessionIds: string[], tailLines?: number, property: PaneProperty = 'contents'): string {
   const ids = [...new Set(sessionIds.map(validateSessionId))];
   const text = tailLines === undefined ? 'paneText' : `(my tailText(paneText, ${tailCount(tailLines)}))`;
   const done = `if (count of found) >= ${ids.length} then exit repeat`;
@@ -247,10 +243,10 @@ export function parsePaneReads(stdout: string, sessionIds: string[]): Map<string
  * Reads several panes with one AppleScript (see readPanesScript). Rejects only
  * if the script itself fails; a pane that can't be read gets an error entry.
  */
-export async function readPanes(run: RunAppleScript, sessionIds: string[], tailLines?: number): Promise<Map<string, PaneRead>> {
+export async function readPanes(run: RunAppleScript, sessionIds: string[], tailLines?: number, property: PaneProperty = 'contents'): Promise<Map<string, PaneRead>> {
   const ids = [...new Set(sessionIds.map(validateSessionId))];
   if (ids.length === 0) return new Map();
-  const stdout = await retryTransient(() => run(readPanesScript(ids, tailLines)));
+  const stdout = await retryTransient(() => run(readPanesScript(ids, tailLines, property)));
   return parsePaneReads(stdout, ids);
 }
 
@@ -310,11 +306,8 @@ export class PaneReadBatcher {
 }
 
 /** The tty path of each pane (a PaneRead whose `contents` is the path), with one AppleScript. */
-export async function readPaneTtys(run: RunAppleScript, sessionIds: string[]): Promise<Map<string, PaneRead>> {
-  const ids = [...new Set(sessionIds.map(validateSessionId))];
-  if (ids.length === 0) return new Map();
-  const stdout = await retryTransient(() => run(readPanesScript(ids, undefined, 'tty')));
-  return parsePaneReads(stdout, ids);
+export function readPaneTtys(run: RunAppleScript, sessionIds: string[]): Promise<Map<string, PaneRead>> {
+  return readPanes(run, sessionIds, undefined, 'tty');
 }
 
 /**
@@ -324,16 +317,16 @@ export async function readPaneTtys(run: RunAppleScript, sessionIds: string[]): P
  * text and its newline together (iTerm's default) sometimes leaves the
  * message sitting unsent in a Claude prompt. Pausing before Return avoids it.
  */
-export function typeAndSubmitBody(textExpr: string | undefined, delayMs = submitDelayMs()): string {
+export function typeAndSubmitBody(textExpr: string | undefined): string {
   const enter = 'write text (ASCII character 13) newline NO';
   if (!textExpr) return enter;
   return `write text ${textExpr} newline NO
-    delay ${(delayMs / 1000).toFixed(2)}
+    delay ${(submitDelayMs() / 1000).toFixed(2)}
     ${enter}`;
 }
 
-function submitDelayMs(env: NodeJS.ProcessEnv = process.env): number {
-  const value = Number(env.ITERM_MCP_SUBMIT_DELAY_MS);
+function submitDelayMs(): number {
+  const value = Number(process.env.ITERM_MCP_SUBMIT_DELAY_MS);
   return Number.isFinite(value) && value >= 0 ? value : 300;
 }
 
@@ -381,6 +374,29 @@ export async function retryTransient<T>(fn: () => Promise<T>, attempts = 3, dela
  */
 export function escapeAppleScriptLiteral(str: string): string {
   return str.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+}
+
+/**
+ * An AppleScript expression for text to type: one quoted literal per line,
+ * joined with `& return &`. AppleScript has no `\u` escapes, so a tab becomes
+ * `\t`, other control characters (CR, ESC, DEL...) become
+ * `(ASCII character N)` pieces, and a NUL, which cannot be typed, is dropped.
+ * A result with several pieces is parenthesised, so it can follow `write text`.
+ */
+export function textExpression(text: string): string {
+  let pieces = 0;
+  const lines = text.split(/\r?\n/).map(line => {
+    const literal = escapeAppleScriptLiteral(line)
+      .replace(/\t/g, '\\t')
+      .replace(/\x00/g, '')
+      .replace(/[\x01-\x08\x0B-\x1F\x7F]/g, char => {
+        pieces++;
+        return `" & (ASCII character ${char.charCodeAt(0)}) & "`;
+      });
+    return `"${literal}"`;
+  });
+  const expression = lines.join(' & return & ');
+  return lines.length > 1 || pieces > 0 ? `(${expression})` : expression;
 }
 
 export interface CallerContext {

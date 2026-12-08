@@ -7,6 +7,12 @@ const execFilePromise = promisify(execFile);
 
 const SHELLS = new Set(['sh', 'bash', 'zsh', 'fish', 'dash', 'ksh', 'tcsh', 'csh', 'nu']);
 
+/** True when every command is a shell (and there is at least one). */
+const onlyShells = (commands: string[]) => commands.length > 0 && commands.every(c => SHELLS.has(c));
+
+/** A `ps` comm value as a program name: a login shell shows as "-zsh", a path as its last part. */
+const programName = (comm: string) => basename(comm.replace(/^-/, ''));
+
 type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string }>;
 
 /**
@@ -57,9 +63,9 @@ class ProcessTracker {
       const commands: string[] = [];
       for (const line of stdout.split('\n')) {
         const m = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(.+?)\s*$/);
-        if (m && m[1] === m[2]) commands.push(basename(m[3].replace(/^-/, '')));
+        if (m && m[1] === m[2]) commands.push(programName(m[3]));
       }
-      return commands.length > 0 && commands.every(c => SHELLS.has(c));
+      return onlyShells(commands);
     } catch {
       return false;
     }
@@ -84,11 +90,10 @@ class ProcessTracker {
       const commands = new Map<string, string[]>();
       for (const line of stdout.split('\n')) {
         const m = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/);
-        if (m && m[1] === m[2]) commands.set(m[3], [...(commands.get(m[3]) ?? []), basename(m[4].replace(/^-/, ''))]);
+        if (m && m[1] === m[2]) commands.set(m[3], [...(commands.get(m[3]) ?? []), programName(m[4])]);
       }
       for (const [name, path] of names) {
-        const list = commands.get(name) ?? [];
-        result.set(path, list.length > 0 && list.every(c => SHELLS.has(c)));
+        result.set(path, onlyShells(commands.get(name) ?? []));
       }
     } catch {
       await Promise.all([...names.values()].map(async path => result.set(path, await this.isShellInForeground(path))));

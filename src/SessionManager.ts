@@ -74,6 +74,16 @@ function parseWorkerCells(cells: string[]): WorkerPanesResult['workers'] {
   });
 }
 
+/** The AppleScript clause that picks the profile for a new window, tab or split. */
+function profileClause(profile?: string): string {
+  return profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
+}
+
+/** The non-empty, trimmed lines of a script's output. */
+function outputLines(stdout: string): string[] {
+  return stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+}
+
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
     throw new Error(`${name} must be an integer between 1 and ${max} (got ${value})`);
@@ -88,6 +98,8 @@ export default class SessionManager {
   private run: RunAppleScript;
   /** Errors from panes that couldn't be read by the last listSessions call. */
   lastListErrors: string[] = [];
+  /** Delay between size checks while a new window settles (tests set it to 0). */
+  settlePollMs = 250;
 
   constructor(runner?: RunAppleScript) {
     this.run = runner || defaultRunner;
@@ -115,8 +127,7 @@ export default class SessionManager {
     });
     const stdout = await this.run(script);
 
-    const lines = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-    const [header, ...ids] = lines;
+    const [header, ...ids] = outputLines(stdout);
     const [windowId, note = ''] = (header ?? '').split('|');
     if (!windowId || ids.length !== rows * columns) {
       throw new Error(`Unexpected response from iTerm2 while creating sessions: ${stdout}`);
@@ -156,9 +167,7 @@ export default class SessionManager {
     profile?: string,
     current: { sessionId?: string; strict?: boolean } = {}
   ): string {
-    const withProfile = profile && profile.trim() !== ''
-      ? `with profile "${escapeAppleScriptLiteral(profile)}"`
-      : 'with default profile';
+    const withProfile = profileClause(profile);
 
     const name = (r: number, c: number) => `s_${r}_${c}`;
     const lines: string[] = [];
@@ -283,7 +292,7 @@ end tell`;
       return this.createFromPlan(plan, target.sessionId, profile);
     }
     const layout: WorkerLayout = stack ? 'side' : 'bottom';
-    const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
+    const withProfile = profileClause(profile);
     const split = stack ? 'split horizontally' : 'split vertically';
     const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
     for (let i = 1; i <= workers; i++) lines.push(`tell c_${i - 1} to set c_${i} to (${split} ${withProfile})`);
@@ -292,7 +301,7 @@ end tell`;
     for (let i = 1; i <= workers; i++) out.push(`(id of c_${i}) & "|0|${i}|" & (columns of c_${i}) & "x" & (rows of c_${i})`);
     lines.push(`return ${out.join(' & linefeed & ')}`);
     const stdout = await this.run(`${LOOKUP_DETAIL_HANDLER}\ntell application "iTerm2"\n  ${lines.join('\n  ')}\nend tell`);
-    const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const [header, ...cells] = outputLines(stdout);
     return { windowId: (header ?? '').split('|')[0], layout, workers: parseWorkerCells(cells), readable: true, addedTo: target.sessionId };
   }
 
@@ -301,8 +310,7 @@ end tell`;
    * window reports a default size for a moment before iTerm sizes it.
    */
   private async openWindow(profile?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
-    const withProfile = profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
-    const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${withProfile})\n  return id of current session of w\nend tell`)).trim();
+    const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${profileClause(profile)})\n  return id of current session of w\nend tell`)).trim();
     let last = await this.paneSize(sessionId);
     for (let i = 0; i < 8; i++) {
       await sleep(this.settlePollMs);
@@ -313,9 +321,6 @@ end tell`;
     return last;
   }
 
-  /** Delay between size checks while a new window settles (tests set it to 0). */
-  settlePollMs = 250;
-
   private async createFromPlan(plan: LayoutPlan, orchestratorId: string, profile?: string): Promise<WorkerPanesResult> {
     if (plan.layout === 'window') {
       // Plan inside the real window, which may be much bigger than the pane we came from.
@@ -325,7 +330,7 @@ end tell`;
       orchestratorId = win.sessionId;
     }
     const stdout = await this.run(this.buildWorkerScript(plan, orchestratorId, profile));
-    const [header, ...cells] = stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+    const [header, ...cells] = outputLines(stdout);
     const [windowId, orchestrator] = (header ?? '').split('|');
     const count = plan.strips.reduce((a, b) => a + b, 0);
     if (!windowId || cells.length !== count) {
@@ -340,23 +345,18 @@ end tell`;
     };
   }
 
-  buildWorkerScript(plan: LayoutPlan, orchestratorId: string, profile?: string): string {
-    const withProfile = profile && profile.trim() !== ''
-      ? `with profile "${escapeAppleScriptLiteral(profile)}"`
-      : 'with default profile';
+  private buildWorkerScript(plan: LayoutPlan, orchestratorId: string, profile?: string): string {
+    const withProfile = profileClause(profile);
     const byRows = plan.layout !== 'bottom';
     const stripSplit = byRows ? 'split horizontally' : 'split vertically';
     const cellSplit = byRows ? 'split vertically' : 'split horizontally';
     const lines: string[] = [];
-    if (plan.layout === 'window') {
-      // orchestratorId is the new window's first pane (see createFromPlan): fill that window.
-      lines.push(`set lookupErrors to ""`);
-      lines.push(...findSessionLines(validateSessionId(orchestratorId), 'c_0_0', 'targetWindow'));
-      lines.push(notFoundLine(orchestratorId, 'c_0_0'));
-    } else {
-      lines.push(`set lookupErrors to ""`);
-      lines.push(...findSessionLines(validateSessionId(orchestratorId), 'orch', 'targetWindow'));
-      lines.push(notFoundLine(orchestratorId, 'orch'));
+    // In a "window" plan, orchestratorId is the new window's first pane (see createFromPlan): fill that window.
+    const first = plan.layout === 'window' ? 'c_0_0' : 'orch';
+    lines.push(`set lookupErrors to ""`);
+    lines.push(...findSessionLines(validateSessionId(orchestratorId), first, 'targetWindow'));
+    lines.push(notFoundLine(orchestratorId, first));
+    if (plan.layout !== 'window') {
       lines.push(`tell orch to set c_0_0 to (${plan.layout === 'side' ? 'split vertically' : 'split horizontally'} ${withProfile})`);
     }
     // Strips first, each split from the previous one so they stay in order;

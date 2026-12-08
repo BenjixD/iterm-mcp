@@ -280,6 +280,8 @@ export function hasAgentReply(content: string[], ui: AgentUi): boolean {
   return content.some(l => !/^\s*┃/.test(l) && /[\p{L}\p{N}]/u.test(l));
 }
 
+const EXITED_REASON = 'The agent has quit: this pane now shows a shell, so nothing typed into it reaches the agent. relaunch_agent restarts it from its brief; then task_send the work again.';
+
 /**
  * What wait_for_sessions wants to know about one screen. `approval` comes from
  * detectApprovalPrompt; `exited` is true when the pane's registered agent has
@@ -312,8 +314,6 @@ export function readPane(screen: string, approval: boolean, exited = false): Pan
   const low = state === 'unsent' || state === 'starting' || (ui === 'opencode' && isReflowed(screen));
   return { ui, state, ...(reason ? { reason } : {}), ...(low ? { confidence: 'low' as const } : {}), content };
 }
-
-export const EXITED_REASON = 'The agent has quit: this pane now shows a shell, so nothing typed into it reaches the agent. relaunch_agent restarts it from its brief; then task_send the work again.';
 
 /**
  * Pane output as the model should see it: without the agent UI's chrome

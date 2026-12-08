@@ -6,38 +6,32 @@ import type { RunAppleScript } from '../../src/ItermScript.js';
 /** The panes only call the one or two tracker methods the doubles below provide. */
 const asTracker = (double: object) => double as unknown as ProcessTracker;
 
-const tracker = (answers: boolean[] | Error) => ({
-  isShellInForeground: jest.fn(async (_path: string) => {
-    if (answers instanceof Error) throw answers;
-    return answers.length > 1 ? answers.shift() : answers[0];
-  }),
-});
+const FS = '\u001f';
+const RS = '\u001e';
+const ttys = (map: Record<string, string>) => jest.fn(async (_script: string) => Object.entries(map).map(([id, tty]) => `${id}${FS}ok${FS}${tty}${RS}`).join('') + `${FS}lookup${FS}${RS}\n`);
+const manyTracker = (exited: string[]) => ({ shellsInForeground: jest.fn(async (paths: string[]) => new Map(paths.map(p => [p, exited.includes(p)]))) });
 
 describe('AgentPanes.exited', () => {
   test('asks iTerm for the pane tty once, and whether a shell runs on it each time', async () => {
-    const run = jest.fn(async (_script: string) => '/dev/ttys004\n');
-    const t = tracker([false, true]);
+    const run = ttys({ A: '/dev/ttys004' });
+    const answers = [false, true];
+    const t = { shellsInForeground: jest.fn(async (paths: string[]) => new Map(paths.map(p => [p, answers.shift() ?? true]))) };
     const panes = new AgentPanes(run, asTracker(t));
     expect(await panes.exited('A')).toBe(false);
     expect(await panes.exited('A')).toBe(true);
     expect(run).toHaveBeenCalledTimes(1);
-    expect(run.mock.calls[0][0]).toContain('return (get tty)');
-    expect(t.isShellInForeground).toHaveBeenCalledWith('/dev/ttys004');
+    expect(t.shellsInForeground).toHaveBeenCalledWith(['/dev/ttys004']);
   });
 
   test('false when the tty or the process list can not be read', async () => {
-    expect(await new AgentPanes(async () => { throw new Error('iTerm session not found'); }, asTracker(tracker([true]))).exited('A')).toBe(false);
-    expect(await new AgentPanes(async () => '\n', asTracker(tracker([true]))).exited('A')).toBe(false);
-    expect(await new AgentPanes(async () => '/dev/ttys004', asTracker(tracker(new Error('ps failed')))).exited('A')).toBe(false);
+    expect(await new AgentPanes(async () => { throw new Error('iTerm session not found'); }, asTracker(manyTracker(['/dev/ttys004']))).exited('A')).toBe(false);
+    expect(await new AgentPanes(ttys({}), asTracker(manyTracker(['/dev/ttys004']))).exited('A')).toBe(false);
+    const failing = { shellsInForeground: async () => { throw new Error('ps failed'); } };
+    expect(await new AgentPanes(ttys({ A: '/dev/ttys004' }), asTracker(failing)).exited('A')).toBe(false);
   });
 });
 
 describe('AgentPanes.exitedMany', () => {
-  const FS = '\u001f';
-  const RS = '\u001e';
-  const ttys = (map: Record<string, string>) => jest.fn(async (_script: string) => Object.entries(map).map(([id, tty]) => `${id}${FS}ok${FS}${tty}${RS}`).join('') + `${FS}lookup${FS}${RS}\n`);
-  const manyTracker = (exited: string[]) => ({ shellsInForeground: jest.fn(async (paths: string[]) => new Map(paths.map(p => [p, exited.includes(p)]))) });
-
   test('reads the unknown ttys with one script and the process lists with one ps, and remembers the ttys', async () => {
     const run = ttys({ A: '/dev/ttys001', B: '/dev/ttys002', C: '/dev/ttys003' });
     const t = manyTracker(['/dev/ttys002']);

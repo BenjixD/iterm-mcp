@@ -1,12 +1,6 @@
-import { exec } from 'node:child_process';
-import { promisify } from 'node:util';
-
-import { recordSpawn } from './Spawns.js';
 import { RunAppleScript, defaultRunner, readPanes, retryTransient, withSession } from './ItermScript.js';
 import { tailLines } from './SessionIO.js';
 import { cropOpencode, detectUi } from './PaneState.js';
-
-const execPromise = promisify(exec);
 
 export default class TtyOutputReader {
   static async call(linesOfOutput?: number, sessionId?: string) {
@@ -37,13 +31,9 @@ export default class TtyOutputReader {
     return tailLines(text, linesOfOutput + 1);
   }
 
-  static async retrieveBuffer(sessionId?: string): Promise<string> {
-    const ascript = withSession(sessionId, 'return contents');
-    
-    const { stdout: finalContent } = await retryTransient(() => {
-      recordSpawn('osascript');
-      return execPromise(`osascript -e '${ascript}'`);
-    });
-    return finalContent.trim();
+  /** A pane's whole text (scrollback included), trimmed; the current pane when `sessionId` is omitted. */
+  static async retrieveBuffer(sessionId?: string, run: RunAppleScript = defaultRunner): Promise<string> {
+    const contents = await retryTransient(() => run(withSession(sessionId, 'return contents')));
+    return contents.trim();
   }
 }
