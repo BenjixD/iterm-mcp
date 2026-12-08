@@ -59,7 +59,7 @@ describe('team file', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const result = await new AgentLauncher(store, runner, FAST).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the API', projectId: project.id,
-      prompt: 'You are {{label}} ({{role}}). Read {{teamFile}} first.',
+      brief: 'You are {{label}} ({{role}}). Read {{teamFile}} first.',
     });
     expect(readFileSync(result.briefPath!, 'utf8')).toBe(`You are api (Owns the API). Read ${store.teamFilePath(project.id)} first.\n`);
   });

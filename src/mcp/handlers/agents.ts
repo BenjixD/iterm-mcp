@@ -110,7 +110,7 @@ export const relaunchAgent: Handler = async (args) => {
     extraArgs: optionalString(args.extraArgs),
     command: optionalString(args.command),
     workingDirectory: optionalString(args.workingDirectory),
-    promptFile: optionalString(args.promptFile),
+    briefFile: optionalString(args.promptFile),
     label: optionalString(args.label),
     role: optionalString(args.role),
     skills: parseSkills(args.skills),

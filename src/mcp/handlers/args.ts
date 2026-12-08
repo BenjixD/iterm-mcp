@@ -32,8 +32,8 @@ export const toCreateOptions = (args: any) => ({
 export const toLaunchOptions = (args: any) => ({
   sessionId: normalizeSessionId(args?.sessionId) ?? "",
   workingDirectory: String(args?.workingDirectory ?? ""),
-  prompt: optionalString(args?.prompt),
-  promptFile: optionalString(args?.promptFile),
+  brief: optionalString(args?.prompt),
+  briefFile: optionalString(args?.promptFile),
   label: optionalString(args?.label),
   role: optionalString(args?.role),
   skills: parseSkills(args?.skills),

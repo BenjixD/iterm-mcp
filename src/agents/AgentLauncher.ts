@@ -31,13 +31,13 @@ export interface LaunchAgentOptions {
    * commands get it as their initial prompt; Claude Code is told to read the
    * file once its input box is ready.
    */
-  prompt?: string;
+  brief?: string;
   /**
-   * An existing file to use as the brief instead of `prompt`, e.g. one brief
+   * An existing file to use as the brief instead of `brief`, e.g. one brief
    * shared by several agents. Used as is, unless it has {{placeholders}}: then
    * a copy filled in for this pane is written and used instead.
    */
-  promptFile?: string;
+  briefFile?: string;
   /** Short name for the pane / task (e.g. "api-auth"). */
   label?: string;
   /** What this agent is responsible for; listed in the project's team file. */
@@ -107,7 +107,7 @@ interface RelaunchAgentOptions {
   command?: string;
   /** Only needed for a pane that isn't registered in a project, or to override. */
   workingDirectory?: string;
-  promptFile?: string;
+  briefFile?: string;
   label?: string;
   role?: string;
   /** Only to change the skills. */
@@ -341,11 +341,11 @@ export default class AgentLauncher {
       }
     }
 
-    const promptFile = options.promptFile ?? entry?.briefPath;
+    const briefFile = options.briefFile ?? entry?.briefPath;
     const result = await this.launch({
       sessionId: options.sessionId,
       workingDirectory,
-      ...(promptFile ? { promptFile } : {}),
+      ...(briefFile ? { briefFile } : {}),
       label: options.label ?? entry?.label,
       role: options.role ?? entry?.role,
       skills: options.skills ?? entry?.skills,
@@ -359,24 +359,24 @@ export default class AgentLauncher {
   }
 
   /**
-   * The brief file for an agent: `promptFile` as is, unless it has
-   * {{placeholders}}, or `prompt` written to a file; none if neither was given.
+   * The brief file for an agent: `briefFile` as is, unless it has
+   * {{placeholders}}, or `brief` written to a file; none if neither was given.
    */
   private prepareBrief(options: LaunchAgentOptions, label: string, project: Project | undefined, workingDirectory: string): { briefPath?: string; templated: boolean } {
-    const hasPrompt = Boolean(options.prompt && options.prompt.trim());
-    if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
+    const hasBrief = Boolean(options.brief?.trim());
+    if (hasBrief && options.briefFile) throw new Error('Pass prompt or promptFile, not both');
 
     let briefPath: string | undefined;
     let template: string | undefined;
-    if (options.promptFile) {
-      const sharedPath = resolve(expandHome(options.promptFile));
+    if (options.briefFile) {
+      const sharedPath = resolve(expandHome(options.briefFile));
       if (!existsSync(sharedPath) || !statSync(sharedPath).isFile()) {
         throw new Error(`promptFile does not exist or is not a file: ${sharedPath}`);
       }
       template = readFileSync(sharedPath, 'utf8');
       briefPath = sharedPath; // used as is, unless it has placeholders
-    } else if (hasPrompt) {
-      template = options.prompt!;
+    } else if (hasBrief) {
+      template = options.brief!;
     }
 
     let templated = false;
@@ -391,7 +391,7 @@ export default class AgentLauncher {
         workingDirectory,
       });
       templated = rendered !== null;
-      if (rendered !== null || !options.promptFile) {
+      if (rendered !== null || !options.briefFile) {
         const dir = project
           ? join(this.store.projectDir(project.id), 'briefs')
           : join(this.store.home, 'briefs');
