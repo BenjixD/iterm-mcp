@@ -1,6 +1,8 @@
 // Which agent CLI (Claude Code or opencode) a command, process or the server's parent is, and how model names map onto each CLI.
-import { execFileSync } from 'node:child_process';
 import { basename } from 'node:path';
+import { defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/applescript.js';
+import type { RunAppleScript } from '../terminal/applescript.js';
+import ProcessTracker, { type ProcessEntry, processAncestors } from '../terminal/ProcessTracker.js';
 
 /** Agent CLIs that launch_agent knows how to start and hand a brief to. */
 export type AgentKind = 'claude' | 'opencode';
@@ -108,15 +110,6 @@ export function allowedOpencodeModel(model: string, available: string[], directo
   return { model: check.model, warning: `${model} is not available in ${directory}, so the same model through another provider is used: ${check.model}.` };
 }
 
-export interface ProcessEntry {
-  pid: number;
-  ppid: number;
-  /** Path of the executable. May contain spaces ("Application Support"). */
-  comm: string;
-  /** Full command line. */
-  args: string;
-}
-
 /** Recognises an agent CLI from one process's executable and command line. */
 export function agentKindOfProcess(comm: string, args = ''): AgentKind | undefined {
   const program = basename(comm.trim());
@@ -147,31 +140,25 @@ export function detectOrchestratorAgent(
   return undefined;
 }
 
-/** This process's parent, grandparent and so on, nearest first. */
-export function processAncestors(): ProcessEntry[] {
-  // Two listings, as comm and args may both contain spaces and must each be
-  // the last column to be read whole.
-  const ps = (field: string) => execFileSync('/bin/ps', ['-A', '-o', `pid=,ppid=,${field}=`], { encoding: 'utf8', timeout: 5_000 });
-  const rows = (out: string) => out.split('\n')
-    .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((m): m is RegExpMatchArray => m !== null);
-  const args = new Map(rows(ps('args')).map(m => [Number(m[1]), m[3]]));
-  const byPid = new Map<number, ProcessEntry>();
-  for (const m of rows(ps('comm'))) {
-    const pid = Number(m[1]);
-    byPid.set(pid, { pid, ppid: Number(m[2]), comm: m[3], args: args.get(pid) ?? m[3] });
+/** Is Claude Code or opencode running in this iTerm pane? Undefined if the pane is gone. */
+export async function paneRunsAgent(sessionId: string, run: RunAppleScript = defaultRunner, processes = new ProcessTracker()): Promise<boolean | undefined> {
+  let tty: string;
+  try {
+    tty = (await retryTransient(() => run(withSession(validateSessionId(sessionId), 'return tty')))).trim();
+  } catch (error) {
+    if (/iTerm session not found/.test(String((error as Error)?.message))) return undefined;
+    throw error;
   }
-  const chain: ProcessEntry[] = [];
-  const seen = new Set<number>();
-  let pid = process.ppid;
-  while (pid > 1 && !seen.has(pid)) {
-    seen.add(pid);
-    const entry = byPid.get(pid);
-    if (!entry) break;
-    chain.push(entry);
-    pid = entry.ppid;
-  }
-  return chain;
+  if (!tty) return undefined;
+  const commandLines = await processes.commandsOnTty(tty, 'args');
+  return commandLines.some(line => agentKindOfProcess(line.split(/\s+/)[0], line) !== undefined);
+}
+
+/** Is opencode running on this tty (a path like /dev/ttys003)? */
+export async function ttyRunsOpencode(tty: string, processes = new ProcessTracker()): Promise<boolean> {
+  if (!tty) return false;
+  const programs = await processes.commandsOnTty(tty, 'comm');
+  return programs.some(program => agentKindOfProcess(program) === 'opencode');
 }
 
 let cached: AgentKind | undefined | null = null;

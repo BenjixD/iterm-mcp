@@ -9,13 +9,12 @@ import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js
 import { slugify } from '../shared/ids.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
 import SessionIO from '../terminal/SessionIO.js';
-import { CLAUDE_UI_PATTERN, contentLines, detectApprovalPrompt, detectUi, hasAgentReply, readPane } from '../terminal/paneState.js';
+import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
 import {
-  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
+  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, paneRunsAgent, resolveWorkerModel,
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
-import { paneRunsAgent } from './opencodeCaller.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
 export type LaunchTiming = BriefWatchOptions & {

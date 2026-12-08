@@ -1,6 +1,7 @@
-import { describe, expect, test } from '@jest/globals';
+import { describe, expect, jest, test } from '@jest/globals';
+import type ProcessTracker from '../../../src/terminal/ProcessTracker.js';
 import {
-  agentKindOf, agentKindOfProcess, checkOpencodeModel, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, processAncestors, resolveWorkerModel,
+  agentKindOf, agentKindOfProcess, checkOpencodeModel, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, paneRunsAgent, resolveWorkerModel, ttyRunsOpencode,
 } from '../../../src/agents/agentKind.js';
 
 describe('worker models', () => {
@@ -41,11 +42,6 @@ describe('agent detection', () => {
       '/Users/x/Library/Application Support/ai.opencode.desktop/cli/2.4.4-arm64/opencode-cli serve --service')).toBe('opencode');
     expect(agentKindOfProcess('/bin/zsh', '/bin/zsh -l')).toBeUndefined();
   });
-  test('processAncestors finds this process\'s parents', () => {
-    const chain = processAncestors();
-    expect(chain.length).toBeGreaterThan(0);
-    expect(chain[0].pid).toBe(process.ppid);
-  });
   const proc = (comm: string) => ({ pid: 0, ppid: 0, comm, args: comm });
   test('nearest agent ancestor wins over env', () => {
     const env = { CLAUDECODE: '1', OPENCODE: '1' };
@@ -74,5 +70,40 @@ describe('checkOpencodeModel', () => {
     expect(checkOpencodeModel('anthropic/claude-mythos-1', available)).toEqual({ ok: false, suggestions: ['openrouter/anthropic/claude-opus-5', 'openrouter/anthropic/claude-opus-5.5', 'openrouter/anthropic/claude-sonnet-5.5'] });
     expect(checkOpencodeModel('openai/gpt-9', available).ok).toBe(false);
     expect((checkOpencodeModel('openai/gpt-9', available) as any).suggestions[0]).toBe('google/gemini-3.8-flash');
+  });
+});
+
+describe('paneRunsAgent', () => {
+  test('reads the one pane\'s tty, not the whole pane list', async () => {
+    const run = jest.fn(async (_script: string) => '\n');
+    expect(await paneRunsAgent('PANE-1', run)).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(1);
+    const script = run.mock.calls[0][0];
+    expect(script).toContain('return tty');
+    expect(script).toContain('is "PANE-1" then');
+    expect(script).not.toContain('"ROW"');
+  });
+
+  test('a pane that is gone is "can\'t tell", other failures are raised', async () => {
+    const gone = jest.fn(async () => { throw new Error('execution error: iTerm session not found: PANE-1 (-2700)'); });
+    expect(await paneRunsAgent('PANE-1', gone)).toBeUndefined();
+    expect(gone).toHaveBeenCalledTimes(1);
+    await expect(paneRunsAgent('PANE-1', async () => { throw new Error('iTerm is not running'); })).rejects.toThrow('not running');
+  });
+});
+
+describe('paneRunsAgent and ttyRunsOpencode, with processes on the tty', () => {
+  const processes = (lines: string[]) => ({ commandsOnTty: async () => lines }) as unknown as ProcessTracker;
+  const ttyRun = async () => '/dev/ttys003\n';
+
+  test('an agent CLI on the tty counts, a plain shell does not', async () => {
+    expect(await paneRunsAgent('P', ttyRun, processes(['-zsh', '/Users/me/.local/bin/claude --name x']))).toBe(true);
+    expect(await paneRunsAgent('P', ttyRun, processes(['node /x/node_modules/@anthropic-ai/claude-code/cli.js']))).toBe(true);
+    expect(await paneRunsAgent('P', ttyRun, processes(['-zsh', 'vim notes.md']))).toBe(false);
+  });
+
+  test('ttyRunsOpencode only recognises opencode', async () => {
+    expect(await ttyRunsOpencode('/dev/ttys003', processes(['/opt/bin/opencode']))).toBe(true);
+    expect(await ttyRunsOpencode('/dev/ttys003', processes(['claude']))).toBe(false);
   });
 });

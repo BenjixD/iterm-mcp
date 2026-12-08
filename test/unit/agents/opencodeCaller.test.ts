@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -6,7 +6,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { ownSessionId, withCaller } from '../../../src/terminal/caller.js';
 import { senderMarkFor } from '../../../src/tasks/sender.js';
 import {
-  CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, paneRunsAgent, resolveOpencodeCaller, titleFromPaneName,
+  CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, resolveOpencodeCaller, titleFromPaneName,
 } from '../../../src/agents/opencodeCaller.js';
 
 let home: string;
@@ -154,7 +154,6 @@ describe('withCaller', () => {
   });
 });
 
-
 describe('checkOpencodeTab', () => {
   const deps = (title: string | undefined, active: string[] = []) => ({ sessionTitle: async () => title, active: async () => new Set(active) });
   test('a pane showing its own session is fine', async () => {
@@ -170,21 +169,3 @@ describe('checkOpencodeTab', () => {
   });
 });
 
-describe('paneRunsAgent', () => {
-  test('reads the one pane\'s tty, not the whole pane list', async () => {
-    const run = jest.fn(async (_script: string) => '\n');
-    expect(await paneRunsAgent('PANE-1', run)).toBeUndefined();
-    expect(run).toHaveBeenCalledTimes(1);
-    const script = run.mock.calls[0][0];
-    expect(script).toContain('return tty');
-    expect(script).toContain('is "PANE-1" then');
-    expect(script).not.toContain('"ROW"');
-  });
-
-  test('a pane that is gone is "can\'t tell", other failures are raised', async () => {
-    const gone = jest.fn(async () => { throw new Error('execution error: iTerm session not found: PANE-1 (-2700)'); });
-    expect(await paneRunsAgent('PANE-1', gone)).toBeUndefined();
-    expect(gone).toHaveBeenCalledTimes(1);
-    await expect(paneRunsAgent('PANE-1', async () => { throw new Error('iTerm is not running'); })).rejects.toThrow('not running');
-  });
-});

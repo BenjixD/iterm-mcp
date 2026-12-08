@@ -1,11 +1,7 @@
 // Resolves who is calling: maps an opencode session id to its iTerm pane, and checks claimed panes and tabs.
-import { execFile } from 'node:child_process';
-import { basename } from 'node:path';
-import { promisify } from 'node:util';
-import { recordSpawn } from '../shared/spawns.js';
-import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/applescript.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionManager from '../terminal/SessionManager.js';
+import { ttyRunsOpencode } from './agentKind.js';
 import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';
 
 /**
@@ -24,15 +20,6 @@ import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';
  *    running opencode titled "OC | <session title>", which opencode sets.
  * 3. Failing that, the focused pane, if it is running opencode. A guess.
  */
-
-const execFilePromise = promisify(execFile);
-
-type ExecOptions = { timeout?: number; cwd?: string; maxBuffer?: number };
-
-const psCli = (args: string[], options: ExecOptions = {}) => {
-  recordSpawn('ps');
-  return execFilePromise('/bin/ps', args, options);
-};
 
 /** Where opencode puts the session id in a tool call's _meta. */
 const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
@@ -199,28 +186,6 @@ export async function checkOpencodeTab(
   if (!launched || titlesMatch(showing, launched)) return undefined;
   const running = await deps.active().then(ids => ids.has(agentSessionId)).catch(() => undefined);
   return { showing, launched, ...(running !== undefined ? { running } : {}) };
-}
-
-/** Is Claude Code or opencode running in this iTerm pane? Undefined if it can't tell. */
-export async function paneRunsAgent(sessionId: string, run: RunAppleScript = defaultRunner): Promise<boolean | undefined> {
-  let tty: string;
-  try {
-    tty = (await retryTransient(() => run(withSession(validateSessionId(sessionId), 'return tty')))).trim();
-  } catch (error) {
-    if (/iTerm session not found/.test(String((error as Error)?.message))) return undefined;
-    throw error;
-  }
-  const name = basename(tty);
-  if (!name) return undefined;
-  const { stdout } = await psCli(['-t', name, '-o', 'args='], { timeout: 5_000 });
-  return stdout.split('\n').some(line => /(^|\/)(claude|opencode(-cli)?)(\s|$)|@anthropic-ai\/claude-code\//.test(line.trim()));
-}
-
-async function ttyRunsOpencode(tty: string): Promise<boolean> {
-  const name = basename(tty);
-  if (!name) return false;
-  const { stdout } = await psCli(['-t', name, '-o', 'comm='], { timeout: 5_000 });
-  return stdout.split('\n').some(line => /^opencode/.test(basename(line.trim())));
 }
 
 function defaultDeps(): CallerDeps {

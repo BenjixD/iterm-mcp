@@ -4,7 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import { recordSpawn } from '../shared/spawns.js';
-import { OpencodeModelRef, ProcessEntry, processAncestors } from './agentKind.js';
+import { type ProcessEntry, processAncestors } from '../terminal/ProcessTracker.js';
+import type { OpencodeModelRef } from './agentKind.js';
 
 const execFilePromise = promisify(execFile);
 
