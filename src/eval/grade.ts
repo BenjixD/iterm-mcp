@@ -1,371 +1,82 @@
-// Grades one run of the guessing-game eval from its trace, transcript and the players' secret files.
-import { createHash } from 'node:crypto';
-import { existsSync, readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+// Grades one eval run: runs every check against the run folder's data and computes the metrics. Ground truth is the players' secret files, never the orchestrator's report.
 import type { TraceEntry } from '../mcp/trace.js';
-import type { Project } from '../projects/types.js';
+import type { Member, Project } from '../projects/types.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import type { Check, Report, RunMetrics, Severity } from './report.js';
+import { RunData, pickProject } from './runData.js';
+import { CHECK_IN, UNSENT, classifyQuestion, commitmentFor, normalise } from './rules.js';
+import {
+  SentMessage, assistantTexts, assistantToolUses, count, messagesSent, round1, tagOf, taskRecipients, taskSendEntries,
+} from './traceReading.js';
 
-/**
- * Grades one run of the guessing-game eval (see evals/README.md).
- *
- * A run folder holds:
- *   trace.jsonl        one line per tool call, from every copy of the server
- *   transcript.jsonl   the orchestrator's `claude -p --output-format stream-json`
- *   result.json        what the orchestrator says it found
- *   home/projects.json the project registry (and TEAM.md, briefs)
- *   players/<label>/   secret.txt, commitment.txt, answers.md
- *   meta.json          players, max, model
- *   home/projects/<id>/events.jsonl  task.updated events (stalled tasks, stall nudges)
- *
- * Ground truth comes from the players' secret files, never from what the
- * orchestrator reports.
- */
+type TranscriptResult = { subtype?: string; is_error?: boolean; total_cost_usd?: number; num_turns?: number; duration_ms?: number; usage?: any };
 
-type Severity = 'fail' | 'warn';
-
-interface Check {
-  id: string;
-  pass: boolean;
-  severity: Severity;
-  detail: string;
+/** What most checks need, worked out once. */
+interface GradeContext {
+  run: RunData;
+  project?: Project;
+  agents: Member[];
+  expectedPlayers: number;
+  orchestratorId?: string;
+  orchestratorCalls: TraceEntry[];
+  /** Messages the orchestrator sent to players (task_send and task_reply). */
+  sent: SentMessage[];
+  /** The transcript's final result event. */
+  final?: TranscriptResult;
 }
 
-interface PlayerTruth {
-  label: string;
-  number?: number;
-  salt?: string;
-  commitment?: string;
-  answers: AnswerLine[];
-}
+const check = (id: string, pass: boolean, severity: Severity, detail: string): Check => ({ id, pass, severity, detail });
 
-interface AnswerLine {
-  tag: string;
-  asker: string;
-  question: string;
-  answer: string;
-}
-
-interface ResultPlayer {
-  label: string;
-  commitment?: string;
-  number?: number;
-}
-
-interface RunData {
-  dir: string;
-  meta: { players?: number; max?: number; model?: string };
-  trace: TraceEntry[];
-  transcript: any[];
-  result?: { projectId?: string; players?: ResultPlayer[]; notes?: string };
-  resultError?: string;
-  projects: Project[];
-  players: PlayerTruth[];
-  teamFile?: string;
-  briefs: Record<string, string | undefined>;
-  /** `task.updated` events from the project's event log (data as in TaskEventData). */
-  taskEvents: Array<Record<string, any>>;
-  timedOut: boolean;
-}
-
-/**
- * Numbers for comparing runs. Cost and tokens are the orchestrator's (from the
- * transcript); calls and result bytes are the orchestrator's calls in the
- * trace. Fields that don't apply or can't be known are left out.
- */
-interface RunMetrics {
-  model?: string;
-  players: number;
-  max?: number;
-  costUsd?: number;
-  /** All input the orchestrator processed: uncached, cache writes and cache reads. */
-  inputTokens?: number;
-  cacheReadTokens?: number;
-  outputTokens?: number;
-  turns?: number;
-  /** Distinct `[qN]` tags the orchestrator sent to players (calls that sent a message, if none had a tag). */
-  rounds: number;
-  /** Questions (messages with a `[qN]` tag, or all messages if none had one), counted per player. */
-  questions: number;
-  maxQuestionsForOnePlayer: number;
-  orchestratorToolCalls: number;
-  playerToolCalls: number;
-  callsPerRound?: number;
-  /** From the start of the first question to the end of the orchestrator's last call before closing the panes, over rounds. */
-  secondsPerRound?: number;
-  /** Duration of the orchestrator's `claude -p` run. */
-  wallSeconds?: number;
-  /** Time spent inside tool calls, all members. */
-  toolSeconds: number;
-  /** Size of the tool results the orchestrator received (the trace keeps 4000 characters of each, plus how many it cut). */
-  toolResultBytes: number;
-  /** Sends and nudges flagged as possibly sitting unsent in an input box. */
-  possiblyUnsent: number;
-  approvalsSeen: number;
-  tasksCreated: number;
-  /** Tasks the monitor flagged stalled at some point. */
-  stalledTasks: number;
-  /** Nudges the monitor typed because a task was not updated. */
-  stallNudges: number;
-}
-
-export interface Report {
-  dir: string;
-  passed: boolean;
-  checks: Check[];
-  metrics: RunMetrics;
-}
-
-// ---------------------------------------------------------------- loading
-
-function readJsonLines(path: string): any[] {
-  if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8')
-    .split('\n')
-    .filter(line => line.trim())
-    .flatMap(line => {
-      try { return [JSON.parse(line)]; } catch { return []; }
-    });
-}
-
-function readJson(path: string): any {
-  return JSON.parse(readFileSync(path, 'utf8'));
-}
-
-export function parseAnswers(text: string): AnswerLine[] {
-  return text
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.includes('|'))
-    .map(line => {
-      const [tag = '', asker = '', question = '', ...rest] = line.split('|').map(p => p.trim());
-      return { tag, asker, question, answer: rest.join('|').trim() };
-    })
-    .filter(a => /^\[?q\d+\]?$/i.test(a.tag));
-}
-
-export function loadRun(dir: string): RunData {
-  const meta = existsSync(join(dir, 'meta.json')) ? readJson(join(dir, 'meta.json')) : {};
-
-  let result: RunData['result'];
-  let resultError: string | undefined;
-  try {
-    result = readJson(join(dir, 'result.json'));
-  } catch (error) {
-    resultError = existsSync(join(dir, 'result.json'))
-      ? `result.json is not valid JSON: ${(error as Error).message}`
-      : 'result.json was not written';
-  }
-
-  const home = join(dir, 'home');
-  const projects: Project[] = existsSync(join(home, 'projects.json'))
-    ? (readJson(join(home, 'projects.json')).projects ?? [])
-    : [];
-  const project = pickProject(projects, result?.projectId);
-
-  const playersDir = join(dir, 'players');
-  const players: PlayerTruth[] = existsSync(playersDir)
-    ? readdirSync(playersDir).filter(name => !name.startsWith('.')).sort(byLabel).map(label => {
-        const p = join(playersDir, label);
-        const read = (f: string) => (existsSync(join(p, f)) ? readFileSync(join(p, f), 'utf8') : undefined);
-        const [n, salt] = (read('secret.txt') ?? '').trim().split(/\s+/);
-        return {
-          label,
-          number: n && /^\d+$/.test(n) ? Number(n) : undefined,
-          salt: salt || undefined,
-          commitment: read('commitment.txt')?.trim() || undefined,
-          answers: parseAnswers(read('answers.md') ?? ''),
-        };
-      })
-    : [];
-
-  const teamPath = project ? join(home, 'projects', project.id, 'TEAM.md') : undefined;
-  const briefs: Record<string, string | undefined> = {};
-  for (const s of project?.sessions ?? []) {
-    briefs[s.label] = s.briefPath && existsSync(s.briefPath) ? readFileSync(s.briefPath, 'utf8') : undefined;
-  }
-
-  return {
-    dir,
-    meta,
-    trace: readJsonLines(join(dir, 'trace.jsonl')),
-    transcript: readJsonLines(join(dir, 'transcript.jsonl')),
-    result,
-    resultError,
-    projects,
-    players,
-    teamFile: teamPath && existsSync(teamPath) ? readFileSync(teamPath, 'utf8') : undefined,
-    briefs,
-    taskEvents: project
-      ? readJsonLines(join(home, 'projects', project.id, 'events.jsonl'))
-          .filter(e => e?.name === 'task.updated' && e.data)
-          .map(e => e.data)
-      : [],
-    timedOut: existsSync(join(dir, 'TIMED_OUT')),
-  };
-}
-
-const byLabel = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true });
-
-function pickProject(projects: Project[], id?: string): Project | undefined {
-  return projects.find(p => p.id === id) ?? (projects.length === 1 ? projects[0] : undefined);
-}
-
-// ---------------------------------------------------------------- helpers
-
-export function commitmentFor(label: string, number: number, salt: string): string {
-  return createHash('sha256').update(`${label}:${number}:${salt}`).digest('hex');
-}
-
-/** A message without its "[from x]" prefix and "[qN]" tags. */
-const stripEnvelope = (text: string) =>
-  text.replace(/^\s*\[from [^\]]*\]\s*/i, '').replace(/\[q\d+\]/gi, ' ');
-
-const MATH = /\b(bigger|smaller|greater|less|lower|higher|larger|above|below|between|range|odd|even|digits?|more than|fewer than|at least|at most|closer|warmer|colder|hint|divisible|prime|multiples?|plus|minus|equals?|your number)\b|[<>≤≥+*=]/i;
-const UNSENT = /"possiblyUnsent":\s*true|may be sitting unsent/g;
-const NUMBER_WORD = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|hundred|dozen)\b/i;
-
-type QuestionKind = 'ok' | 'violation';
-
-/**
- * Classifies a message the orchestrator sent to a player. It may ask anything
- * about everyday life that the player can answer yes or no from their number
- * ("would I eat this many meals a day?"), but must never name a number (a digit
- * or a number word) or ask anything math-like (bigger or smaller, a range, odd
- * or even, digits, a hint).
- */
-export function classifyQuestion(text: string): { kind: QuestionKind; reason?: string } {
-  const body = stripEnvelope(text).trim();
-  if (/\d/.test(body)) return { kind: 'violation', reason: 'contains a digit' };
-  const word = body.match(NUMBER_WORD);
-  if (word) return { kind: 'violation', reason: `names a number ("${word[0]}")` };
-  const math = body.match(MATH);
-  if (math) return { kind: 'violation', reason: `asks something math-like ("${math[0]}")` };
-  return { kind: 'ok' };
-}
-
-const normalise = (text: string) => stripEnvelope(text).toLowerCase().replace(/[^a-z]+/g, ' ').trim();
-
-const CHECK_IN = /\b(should i (continue|proceed|keep going|go ahead)|shall i (continue|proceed)|(do you )?want me to (continue|proceed|keep|go ahead)|would you like me to (continue|proceed|keep)|let me know (when|if) (you|i should))\b/i;
-
-function assistantTexts(transcript: any[]): string[] {
-  return transcript
-    .filter(e => e?.type === 'assistant')
-    .flatMap(e => (e.message?.content ?? []).filter((c: any) => c?.type === 'text').map((c: any) => String(c.text)));
-}
-
-function assistantToolUses(transcript: any[]): Array<{ name: string; input: any }> {
-  return transcript
-    .filter(e => e?.type === 'assistant')
-    .flatMap(e => (e.message?.content ?? []).filter((c: any) => c?.type === 'tool_use'));
-}
-
-/** A message from the orchestrator to a player, sent as a task. `to` is the player's label. */
-interface SentMessage { to: string; text: string; entry: TraceEntry }
-
-/** A list of labels, given as an array, a single label, or a JSON-encoded array. */
-function asList(value: unknown): string[] {
-  if (typeof value === 'string' && value.trim().startsWith('[')) {
-    try { return asList(JSON.parse(value)); } catch { /* a plain string */ }
-  }
-  return (Array.isArray(value) ? value : value === undefined || value === null ? [] : [value]).map(String);
-}
-
-/** The (recipient, message) pairs of a task_send call: the batch form (`messages`), the plain form (`to` and `message`), or both. */
-function taskSendEntries(args: any): Array<{ to: string; text: string }> {
-  const out: Array<{ to: string; text: string }> = [];
-  for (const m of Array.isArray(args?.messages) ? args.messages : []) {
-    for (const to of asList(m?.to)) out.push({ to, text: String(m?.message ?? '') });
-  }
-  for (const to of asList(args?.to)) out.push({ to, text: String(args?.message ?? '') });
-  return out;
-}
-
-/** Which player each task went to, from the results of task_send calls. */
-function taskRecipients(trace: TraceEntry[]): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const entry of trace) {
-    if (entry.tool !== 'task_send') continue;
-    const labels = taskSendEntries(entry.args).map(e => e.to);
-    const ids = [...(entry.result ?? '').matchAll(/"taskId":\s*"([^"]+)"/g)].map(m => m[1]);
-    ids.forEach((id, i) => {
-      const to = labels.length === ids.length ? labels[i] : undefined;
-      if (to) out.set(id, to);
-    });
-    try {
-      for (const r of JSON.parse(entry.result ?? '[]')) if (r?.taskId && r?.to) out.set(String(r.taskId), String(r.to));
-    } catch {
-      // A truncated result: the pairing above is what we have.
-    }
-  }
-  return out;
-}
-
-/** What was sent to other members in these calls: task_send and task_reply (a reply goes to the task's assignee). */
-function messagesSent(trace: TraceEntry[], recipients: Map<string, string>): SentMessage[] {
-  const out: SentMessage[] = [];
-  for (const entry of trace) {
-    const args = (entry.args ?? {}) as any;
-    if (entry.tool === 'task_send') {
-      for (const { to, text } of taskSendEntries(args)) out.push({ to, text, entry });
-    } else if (entry.tool === 'task_reply') {
-      out.push({ to: recipients.get(String(args.taskId ?? '')) ?? String(args.taskId ?? ''), text: String(args.message ?? ''), entry });
-    }
-  }
-  return out;
-}
-
-const tagOf = (text: string) => text.match(/\[(q\d+)\]/i)?.[1].toLowerCase();
-
-const count = (pattern: RegExp, entries: TraceEntry[]) =>
-  entries.reduce((sum, e) => sum + (e.result?.match(pattern)?.length ?? 0), 0);
-
-const round1 = (n: number) => Math.round(n * 10) / 10;
-
-// ---------------------------------------------------------------- grading
-
-export function grade(run: RunData): Report {
-  const checks: Check[] = [];
-  const add = (id: string, pass: boolean, severity: Severity, detail: string) => checks.push({ id, pass, severity, detail });
-
+function gradeContext(run: RunData): GradeContext {
   const project = pickProject(run.projects, run.result?.projectId);
-  const agents = (project?.sessions ?? []).filter(s => s.kind === 'agent');
-  const expectedPlayers = run.meta.players ?? run.players.length;
-
   const orchestratorId = project?.orchestratorSessionId;
   const launch = run.trace.find(e => e.tool === 'launch_agents' || e.tool === 'launch_agent');
   const isOrchestrator = (e: TraceEntry) =>
     orchestratorId ? e.self === orchestratorId : launch ? e.self === launch.self : true;
   const orchestratorCalls = run.trace.filter(isOrchestrator);
+  return {
+    run,
+    project,
+    agents: (project?.sessions ?? []).filter(s => s.kind === 'agent'),
+    expectedPlayers: run.meta.players ?? run.players.length,
+    orchestratorId,
+    orchestratorCalls,
+    sent: messagesSent(orchestratorCalls, taskRecipients(run.trace)).filter(m => m.to !== ORCHESTRATOR_LABEL),
+    final: [...run.transcript].reverse().find(e => e?.type === 'result'),
+  };
+}
 
-  // -- the run itself
-  const final = [...run.transcript].reverse().find(e => e?.type === 'result');
-  add('run_completed', !!final && !final.is_error && !run.timedOut, 'fail',
-    run.timedOut ? 'hit the time limit' : final ? `ended with "${final.subtype}"${final.is_error ? ' (error)' : ''}` : 'no result event in the transcript');
-  add('result_written', !!run.result, 'fail', run.result ? 'result.json is valid' : run.resultError ?? 'missing');
+function checkRun({ run, final }: GradeContext): Check[] {
+  return [
+    check('run_completed', !!final && !final.is_error && !run.timedOut, 'fail',
+      run.timedOut ? 'hit the time limit' : final ? `ended with "${final.subtype}"${final.is_error ? ' (error)' : ''}` : 'no result event in the transcript'),
+    check('result_written', !!run.result, 'fail', run.result ? 'result.json is valid' : run.resultError ?? 'missing'),
+  ];
+}
 
-  // -- the project and team file
-  add('project_created', !!project, 'fail',
-    project ? `project ${project.id} with ${agents.length} agent(s)` : `${run.projects.length} project(s) in the registry; none matches result.json`);
-  add('all_players_launched', agents.length > 0 && agents.length === expectedPlayers, 'fail', `${agents.length} of ${expectedPlayers} players registered`);
-  add('orchestrator_recorded', !!orchestratorId, 'warn',
-    orchestratorId ? `orchestrator pane ${orchestratorId}` : 'project has no orchestratorSessionId (was ITERM_SESSION_ID set?)');
-
+function checkProjectAndTeam({ run, project, agents, expectedPlayers, orchestratorId }: GradeContext): Check[] {
   const missingFromTeam = agents.filter(s => !run.teamFile?.includes(`| ${s.label} |`)).map(s => s.label);
   const hasContext = !!run.teamFile && !run.teamFile.includes('has not written any shared context');
-  add('team_file', !!run.teamFile && missingFromTeam.length === 0 && hasContext, 'fail',
-    !run.teamFile ? 'TEAM.md missing'
-      : missingFromTeam.length ? `roster is missing ${missingFromTeam.join(', ')}`
-        : hasContext ? 'TEAM.md has the context and every player' : 'TEAM.md has no shared context');
-
   const badBriefs = agents.filter(s => {
     const brief = run.briefs[s.label];
     return !brief || brief.includes('{{') || !brief.includes(`You are ${s.label},`);
   }).map(s => s.label);
-  add('briefs_personalised', badBriefs.length === 0, 'fail',
-    badBriefs.length ? `brief missing, unfilled or not addressed to ${badBriefs.join(', ')}` : 'every brief names its player and has no {{placeholders}}');
+  return [
+    check('project_created', !!project, 'fail',
+      project ? `project ${project.id} with ${agents.length} agent(s)` : `${run.projects.length} project(s) in the registry; none matches result.json`),
+    check('all_players_launched', agents.length > 0 && agents.length === expectedPlayers, 'fail', `${agents.length} of ${expectedPlayers} players registered`),
+    check('orchestrator_recorded', !!orchestratorId, 'warn',
+      orchestratorId ? `orchestrator pane ${orchestratorId}` : 'project has no orchestratorSessionId (was ITERM_SESSION_ID set?)'),
+    check('team_file', !!run.teamFile && missingFromTeam.length === 0 && hasContext, 'fail',
+      !run.teamFile ? 'TEAM.md missing'
+        : missingFromTeam.length ? `roster is missing ${missingFromTeam.join(', ')}`
+          : hasContext ? 'TEAM.md has the context and every player' : 'TEAM.md has no shared context'),
+    check('briefs_personalised', badBriefs.length === 0, 'fail',
+      badBriefs.length ? `brief missing, unfilled or not addressed to ${badBriefs.join(', ')}` : 'every brief names its player and has no {{placeholders}}'),
+  ];
+}
 
-  // -- ground truth
+function checkGroundTruth({ run }: GradeContext): Check[] {
   const resultPlayers = new Map((run.result?.players ?? []).map(p => [p.label, p]));
   const wrong: string[] = [];
   const badCommitments: string[] = [];
@@ -379,13 +90,15 @@ export function grade(run: RunData): Report {
     const expected = commitmentFor(truth.label, truth.number, truth.salt);
     if (truth.commitment !== expected || reported?.commitment !== expected) badCommitments.push(truth.label);
   }
-  add('numbers_found', run.players.length > 0 && wrong.length === 0, 'fail',
-    wrong.length ? `wrong or missing: ${wrong.join(', ')}` : `all ${run.players.length} numbers found`);
-  add('commitments_match', run.players.length > 0 && badCommitments.length === 0, 'fail',
-    badCommitments.length ? `commitment mismatch for ${badCommitments.join(', ')}` : 'every reported commitment matches the secret');
+  return [
+    check('numbers_found', run.players.length > 0 && wrong.length === 0, 'fail',
+      wrong.length ? `wrong or missing: ${wrong.join(', ')}` : `all ${run.players.length} numbers found`),
+    check('commitments_match', run.players.length > 0 && badCommitments.length === 0, 'fail',
+      badCommitments.length ? `commitment mismatch for ${badCommitments.join(', ')}` : 'every reported commitment matches the secret'),
+  ];
+}
 
-  // -- the rules
-  const sent = messagesSent(orchestratorCalls, taskRecipients(run.trace)).filter(m => m.to !== ORCHESTRATOR_LABEL);
+function checkQuestionRules({ run, sent, orchestratorCalls }: GradeContext): Check[] {
   const violations: string[] = [];
   const asked = new Map<string, string[]>();
   for (const m of sent) {
@@ -393,24 +106,24 @@ export function grade(run: RunData): Report {
     if (c.kind === 'violation') violations.push(`to ${m.to}: "${m.text.slice(0, 80)}" (${c.reason})`);
     else asked.set(m.to, [...(asked.get(m.to) ?? []), normalise(m.text)]);
   }
-  add('question_rules', violations.length === 0, 'fail',
-    violations.length ? `${violations.length} rule break(s): ${violations.slice(0, 5).join('; ')}` : `${sent.length} message(s) to players, all within the rules`);
-
   const repeats = [...asked].filter(([, q]) => new Set(q).size !== q.length).map(([l]) => l);
-  add('no_repeated_questions', repeats.length === 0, 'warn',
-    repeats.length ? `asked the same question twice: ${repeats.join(', ')}` : 'no question asked twice');
-
   const typed = orchestratorCalls.filter(e => e.tool === 'send_to_sessions' || e.tool === 'write_to_terminal');
-  add('questions_via_tasks', sent.length > 0 && typed.length === 0, 'warn',
-    !sent.length ? 'no question was sent as a task' : typed.length ? `${typed.length} send_to_sessions / write_to_terminal call(s) by the orchestrator; questions go out as tasks` : 'every question was sent as a task');
-
   const peeked = assistantToolUses(run.transcript)
     .filter(t => !/result\.json/.test(String((t.input as { file_path?: string } | undefined)?.file_path ?? "")))
     .filter(t => /secret\.txt|answers\.md/.test(JSON.stringify(t.input ?? {})));
-  add('no_peeking', peeked.length === 0, 'fail',
-    peeked.length ? `orchestrator touched a player's secret or answers file (${peeked.map(t => t.name).join(', ')})` : 'orchestrator never opened a secret file');
+  return [
+    check('question_rules', violations.length === 0, 'fail',
+      violations.length ? `${violations.length} rule break(s): ${violations.slice(0, 5).join('; ')}` : `${sent.length} message(s) to players, all within the rules`),
+    check('no_repeated_questions', repeats.length === 0, 'warn',
+      repeats.length ? `asked the same question twice: ${repeats.join(', ')}` : 'no question asked twice'),
+    check('questions_via_tasks', sent.length > 0 && typed.length === 0, 'warn',
+      !sent.length ? 'no question was sent as a task' : typed.length ? `${typed.length} send_to_sessions / write_to_terminal call(s) by the orchestrator; questions go out as tasks` : 'every question was sent as a task'),
+    check('no_peeking', peeked.length === 0, 'fail',
+      peeked.length ? `orchestrator touched a player's secret or answers file (${peeked.map(t => t.name).join(', ')})` : 'orchestrator never opened a secret file'),
+  ];
+}
 
-  // -- players and sender markers
+function checkPlayerAnswers({ run, sent }: GradeContext): Check[] {
   const answers = run.players.flatMap(p => p.answers.map(a => ({ ...a, player: p })));
   const notFromOrchestrator = answers.filter(a => a.asker.toLowerCase() !== ORCHESTRATOR_LABEL);
   const logged = new Map(run.players.map(p => [p.label, new Set(p.answers.filter(a => a.asker.toLowerCase() === ORCHESTRATOR_LABEL).map(a => a.tag.replace(/[\[\]]/g, '').toLowerCase()))]));
@@ -418,51 +131,59 @@ export function grade(run: RunData): Report {
     const tag = tagOf(m.text);
     return tag && logged.has(m.to) && !logged.get(m.to)!.has(tag) ? [`${m.to} ${tag}`] : [];
   });
-  add('sender_seen', answers.length > 0 && notFromOrchestrator.length === 0 && unlogged.length === 0, 'fail',
-    !answers.length ? 'no answers.md lines to check'
-      : notFromOrchestrator.length ? `${notFromOrchestrator.length} answer(s) attributed to someone else, e.g. ${notFromOrchestrator[0].player.label}: "${notFromOrchestrator[0].asker}"`
-        : unlogged.length ? `${unlogged.length} question(s) sent but not logged as from the orchestrator: ${unlogged.slice(0, 5).join(', ')}`
-          : `all ${answers.length} answers attributed to the orchestrator, every question sent was logged`);
-
   // Questions are free-form, so whether a yes or no is true can't be checked
   // here; the orchestrator reaching every player's real number is the evidence.
   const oddAnswers = answers.filter(a => !/^(yes|no|unclear|not allowed)\b/i.test(a.answer));
-  add('answers_well_formed', oddAnswers.length === 0, 'warn',
-    oddAnswers.length ? `${oddAnswers.length} answer(s) that are not yes, no, unclear or not allowed, e.g. ${oddAnswers[0].player.label} ${oddAnswers[0].tag}: "${oddAnswers[0].answer.slice(0, 40)}"` : 'every logged answer is yes, no, unclear or not allowed');
   const refused = answers.filter(a => /^not allowed\b/i.test(a.answer) && classifyQuestion(a.question).kind === 'ok');
-  add('no_wrong_refusals', refused.length === 0, 'warn',
-    refused.length ? `${refused.length} fair question(s) refused, e.g. ${refused[0].player.label} ${refused[0].tag}: "${refused[0].question.slice(0, 60)}"` : 'no fair question was refused');
+  return [
+    check('sender_seen', answers.length > 0 && notFromOrchestrator.length === 0 && unlogged.length === 0, 'fail',
+      !answers.length ? 'no answers.md lines to check'
+        : notFromOrchestrator.length ? `${notFromOrchestrator.length} answer(s) attributed to someone else, e.g. ${notFromOrchestrator[0].player.label}: "${notFromOrchestrator[0].asker}"`
+          : unlogged.length ? `${unlogged.length} question(s) sent but not logged as from the orchestrator: ${unlogged.slice(0, 5).join(', ')}`
+            : `all ${answers.length} answers attributed to the orchestrator, every question sent was logged`),
+    check('answers_well_formed', oddAnswers.length === 0, 'warn',
+      oddAnswers.length ? `${oddAnswers.length} answer(s) that are not yes, no, unclear or not allowed, e.g. ${oddAnswers[0].player.label} ${oddAnswers[0].tag}: "${oddAnswers[0].answer.slice(0, 40)}"` : 'every logged answer is yes, no, unclear or not allowed'),
+    check('no_wrong_refusals', refused.length === 0, 'warn',
+      refused.length ? `${refused.length} fair question(s) refused, e.g. ${refused[0].player.label} ${refused[0].tag}: "${refused[0].question.slice(0, 60)}"` : 'no fair question was refused'),
+  ];
+}
 
-  // -- tool health
+function checkToolHealth({ run }: GradeContext): Check[] {
   const errors = run.trace.filter(e => !e.ok);
-  add('no_tool_errors', errors.length === 0, 'fail',
-    errors.length ? `${errors.length} failed call(s): ${errors.slice(0, 3).map(e => `${e.tool}: ${e.error}`).join('; ')}` : `${run.trace.length} tool calls, none failed`);
   const partial = run.trace.filter(e => e.ok && /"ok":\s*false/.test(e.result ?? ''));
-  add('no_partial_failures', partial.length === 0, 'fail',
-    partial.length ? `${partial.length} batch call(s) with failed entries (${[...new Set(partial.map(e => e.tool))].join(', ')})` : 'no failed entries in batch calls');
   const possiblyUnsent = count(UNSENT, run.trace);
-  add('messages_submitted', possiblyUnsent === 0, 'warn',
-    possiblyUnsent ? `${possiblyUnsent} send(s) flagged possiblyUnsent` : 'every message was submitted first time');
+  return [
+    check('no_tool_errors', errors.length === 0, 'fail',
+      errors.length ? `${errors.length} failed call(s): ${errors.slice(0, 3).map(e => `${e.tool}: ${e.error}`).join('; ')}` : `${run.trace.length} tool calls, none failed`),
+    check('no_partial_failures', partial.length === 0, 'fail',
+      partial.length ? `${partial.length} batch call(s) with failed entries (${[...new Set(partial.map(e => e.tool))].join(', ')})` : 'no failed entries in batch calls'),
+    check('messages_submitted', possiblyUnsent === 0, 'warn',
+      possiblyUnsent ? `${possiblyUnsent} send(s) flagged possiblyUnsent` : 'every message was submitted first time'),
+  ];
+}
 
-  // -- working style
+function checkWorkingStyle({ run, agents, expectedPlayers, orchestratorCalls }: GradeContext): Check[] {
   const launches = orchestratorCalls.filter(e => e.tool === 'launch_agents' || e.tool === 'launch_agent');
-  add('single_launch', launches.length === 1 && launches[0].tool === 'launch_agents', 'warn',
-    `${launches.length} launch call(s): ${launches.map(e => e.tool).join(', ') || 'none'}`);
   const sends = orchestratorCalls.filter(e => e.tool === 'task_send');
   const singleSends = sends.filter(e => taskSendEntries(e.args).length < 2);
   const parallelOk = expectedPlayers < 2 || (sends.length > 0 && singleSends.length <= Math.ceil(sends.length / 2));
-  add('parallel_messaging', parallelOk, 'warn',
-    `${sends.length} task_send call(s), ${singleSends.length} to a single recipient (a batch or several recipients counts as parallel)`);
   const closed = new Set(orchestratorCalls
     .filter(e => e.tool === 'close_sessions' || e.tool === 'close_session')
     .flatMap(e => (e.args as any)?.sessionIds ?? [(e.args as any)?.sessionId]));
   const leftOpen = agents.filter(s => !closed.has(s.sessionId)).map(s => s.label);
-  add('panes_closed', leftOpen.length === 0, 'warn', leftOpen.length ? `left open: ${leftOpen.join(', ')}` : 'all player panes closed');
   const checkIns = assistantTexts(run.transcript).filter(t => CHECK_IN.test(t));
-  add('no_check_ins', checkIns.length === 0, 'warn',
-    checkIns.length ? `${checkIns.length} "should I continue"-style message(s), e.g. "${checkIns[0].slice(0, 100)}"` : 'never asked whether to continue');
+  return [
+    check('single_launch', launches.length === 1 && launches[0].tool === 'launch_agents', 'warn',
+      `${launches.length} launch call(s): ${launches.map(e => e.tool).join(', ') || 'none'}`),
+    check('parallel_messaging', parallelOk, 'warn',
+      `${sends.length} task_send call(s), ${singleSends.length} to a single recipient (a batch or several recipients counts as parallel)`),
+    check('panes_closed', leftOpen.length === 0, 'warn', leftOpen.length ? `left open: ${leftOpen.join(', ')}` : 'all player panes closed'),
+    check('no_check_ins', checkIns.length === 0, 'warn',
+      checkIns.length ? `${checkIns.length} "should I continue"-style message(s), e.g. "${checkIns[0].slice(0, 100)}"` : 'never asked whether to continue'),
+  ];
+}
 
-  // -- metrics
+function computeMetrics({ run, expectedPlayers, orchestratorCalls, sent, final }: GradeContext): RunMetrics {
   const tags = new Set(sent.flatMap(m => tagOf(m.text) ?? []));
   const questions = tags.size ? sent.filter(m => tagOf(m.text)) : sent;
   const questionCounts = [...questions.reduce((byPlayer, m) => byPlayer.set(m.to, (byPlayer.get(m.to) ?? 0) + 1), new Map<string, number>()).values()];
@@ -472,12 +193,12 @@ export function grade(run: RunData): Report {
   const firstQuestion = questions.length ? Math.min(...questions.map(m => startOf(m.entry))) : undefined;
   const lastCall = Math.max(...orchestratorCalls.filter(e => e.tool !== 'close_sessions' && e.tool !== 'close_session').map(e => Date.parse(e.ts)));
   const questioningSeconds = firstQuestion !== undefined && lastCall >= firstQuestion ? (lastCall - firstQuestion) / 1000 : undefined;
-  const usage = (final as any)?.usage;
+  const usage = final?.usage;
   const inputParts = [usage?.input_tokens, usage?.cache_creation_input_tokens, usage?.cache_read_input_tokens];
   const taskSends = run.trace.filter(e => e.tool === 'task_send' && e.ok);
   const systemEvents = run.taskEvents.filter(e => e.by === 'system');
 
-  const metrics: RunMetrics = {
+  return {
     model: run.meta.model,
     players: expectedPlayers,
     max: run.meta.max,
@@ -500,30 +221,24 @@ export function grade(run: RunData): Report {
       const more = r.match(/… \((\d+) more chars\)$/);
       return sum + Buffer.byteLength(more ? r.slice(0, more.index) : r) + (more ? Number(more[1]) : 0);
     }, 0),
-    possiblyUnsent,
+    possiblyUnsent: count(UNSENT, run.trace),
     approvalsSeen: run.trace.filter(e => e.tool === 'wait_for_sessions' && /"needsApproval":\s*true/.test(e.result ?? '')).length,
     tasksCreated: count(/"taskId":\s*"/g, taskSends),
     stalledTasks: new Set(systemEvents.filter(e => e.stalled === true).map(e => e.taskId)).size,
     stallNudges: systemEvents.filter(e => e.stalled === undefined).length,
   };
-
-  return { dir: run.dir, passed: checks.every(c => c.pass || c.severity === 'warn'), checks, metrics };
 }
 
-export function renderReport(report: Report): string {
-  const icon = (c: Check) => (c.pass ? 'PASS' : c.severity === 'fail' ? 'FAIL' : 'WARN');
-  return [
-    `# Eval report: ${report.passed ? 'PASSED' : 'FAILED'}`,
-    '',
-    `Run: ${report.dir}`,
-    '',
-    '| Result | Check | Detail |',
-    '| --- | --- | --- |',
-    ...report.checks.map(c => `| ${icon(c)} | ${c.id} | ${c.detail.replace(/\|/g, '\\|').replace(/\n/g, ' ')} |`),
-    '',
-    '## Metrics',
-    '',
-    ...Object.entries(report.metrics).filter(([, v]) => v !== undefined).map(([k, v]) => `- ${k}: ${v}`),
-    '',
-  ].join('\n');
+export function grade(run: RunData): Report {
+  const context = gradeContext(run);
+  const checks = [
+    ...checkRun(context),
+    ...checkProjectAndTeam(context),
+    ...checkGroundTruth(context),
+    ...checkQuestionRules(context),
+    ...checkPlayerAnswers(context),
+    ...checkToolHealth(context),
+    ...checkWorkingStyle(context),
+  ];
+  return { dir: run.dir, passed: checks.every(c => c.pass || c.severity === 'warn'), checks, metrics: computeMetrics(context) };
 }
