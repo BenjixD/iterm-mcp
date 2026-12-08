@@ -1,8 +1,10 @@
-import { appendFileSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from '../projects/ProjectStore.js';
-import EventLog, { withProjectLock } from '../events/EventLog.js';
+import EventLog from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { withProjectLock } from '../shared/lock.js';
 import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
@@ -167,12 +169,8 @@ export default class TaskStore {
     }
   }
 
-  /** Atomic: readers see the old file or the new one, never half of it. */
   private write(projectId: string, task: Task): void {
-    const file = this.taskFile(projectId, task.id);
-    const tmp = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
-    writeFileSync(tmp, JSON.stringify(task, null, 2) + '\n');
-    renameSync(tmp, file);
+    writeFileAtomic(this.taskFile(projectId, task.id), JSON.stringify(task, null, 2) + '\n');
   }
 
   private nextId(projectId: string, prefix: 'T' | 'R'): string {

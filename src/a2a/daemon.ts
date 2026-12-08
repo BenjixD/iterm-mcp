@@ -1,12 +1,13 @@
 #!/usr/bin/env node
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ProjectStore, { defaultHome } from '../projects/ProjectStore.js';
 import TaskStore from '../tasks/TaskStore.js';
 import EventLog from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
 import TaskService from '../tasks/TaskService.js';
 import AgentPanes from '../terminal/AgentPanes.js';
 import { PaneRead, defaultRunner, readPanes } from '../terminal/ItermScript.js';
@@ -71,13 +72,6 @@ export class AlreadyRunningError extends Error {
   constructor(readonly info?: DaemonInfo) {
     super(info ? `An A2A daemon is already running (pid ${info.pid}, port ${info.port})` : 'Another A2A daemon is starting');
   }
-}
-
-function writePrivate(file: string, text: string): void {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
-  chmodSync(file, 0o600);
 }
 
 /** Homes with a daemon started in this process (the pid checks below can't tell that apart from a stale file). */
@@ -190,8 +184,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     }
 
     const info: DaemonInfo = { pid: process.pid, port, startedAt: new Date().toISOString(), adminToken };
-    writePrivate(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n');
-    writePrivate(join(dir, 'port'), `${port}\n`);
+    writeFileAtomic(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n', { mode: 0o600 });
+    writeFileAtomic(join(dir, 'port'), `${port}\n`, { mode: 0o600 });
 
     try {
       await gateway.resume();

@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http';
-import { withProjectLock } from '../events/EventLog.js';
+import { withProjectLock } from '../shared/lock.js';
 import type EventLog from '../events/EventLog.js';
 import type TaskStore from '../tasks/TaskStore.js';
 import type { TaskEventData } from '../tasks/TaskStore.js';

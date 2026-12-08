@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/ItermScript.js';
 import { PaneReading, readPane } from '../terminal/PaneState.js';
 import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
@@ -143,11 +144,7 @@ export default class WorkerMonitor {
   }
 
   private save(projectId: string, data: MonitorFile): void {
-    const file = stateFile(this.deps.log.home, projectId);
-    mkdirSync(join(this.deps.log.home, 'projects', projectId), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-    renameSync(tmp, file);
+    writeFileAtomic(stateFile(this.deps.log.home, projectId), JSON.stringify(data, null, 2) + '\n');
   }
 
   /** Looks at every live agent pane of the given projects (all if omitted) once. Returns the events written. */

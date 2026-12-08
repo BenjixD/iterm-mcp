@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
 import TaskStore, { summarize } from '../../../src/tasks/TaskStore.js';
-import EventLog, { withProjectLock } from '../../../src/events/EventLog.js';
+import EventLog from '../../../src/events/EventLog.js';
+import { withProjectLock } from '../../../src/shared/lock.js';
 import { TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../../src/a2a/types.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -414,7 +415,7 @@ describe('concurrent processes', () => {
   beforeAll(() => {
     // The children run plain node, so compile the few source files they need.
     build = mkdtempSync(join(tmpdir(), 'task-store-build-'));
-    for (const file of ['tasks/TaskStore', 'events/EventLog', 'projects/ProjectStore', 'projects/agentCard', 'a2a/types']) {
+    for (const file of ['tasks/TaskStore', 'events/EventLog', 'projects/ProjectStore', 'projects/agentCard', 'shared/atomicWrite', 'shared/lock', 'a2a/types']) {
       const src = readFileSync(join(process.cwd(), 'src', `${file}.ts`), 'utf8');
       const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
       mkdirSync(dirname(join(build, file)), { recursive: true });

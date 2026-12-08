@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { withProjectLock } from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { withProjectLock } from '../shared/lock.js';
 import ProjectStore, { ProjectSession, defaultHome } from '../projects/ProjectStore.js';
 
 /**
@@ -129,12 +130,7 @@ export class TokenStore {
   }
 
   private write(projectId: string, data: TokenFile): void {
-    const file = this.file(projectId);
-    mkdirSync(join(file, '..'), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, file);
-    chmodSync(file, 0o600);
+    writeFileAtomic(this.file(projectId), JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
   }
 
   /** An entry that was rotated out and whose grace window is over: it no longer exists. */
