@@ -6,12 +6,12 @@ import EventLog from '../EventLog.js';
 import ProjectStore from '../ProjectStore.js';
 import type { ProjectSession } from '../ProjectStore.js';
 import TaskStore from '../TaskStore.js';
-import { INTERRUPTED_STATES, TERMINAL_STATES, TEAM_EXTENSION_URI, itermMeta, messageText } from '../A2ATypes.js';
+import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from '../A2ATypes.js';
 import type { ItermTaskMeta, Message, Part, Task } from '../A2ATypes.js';
 import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
 import type { SendMessageResult } from './client.js';
-import type { CreateRemoteGateway, RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
-import { TaskFollower, TaskMirror, isTerminal, mapState } from './follower.js';
+import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
+import { TaskFollower, TaskMirror, mapState, usableParts } from './follower.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 
@@ -45,7 +45,7 @@ interface Entry {
   stalled: boolean;
 }
 
-const OPEN = (task: Task) => !TERMINAL_STATES.includes(task.status.state);
+const isOpen = (task: Task) => !isTerminalState(task.status.state);
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -168,7 +168,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     if (entry.failures < failureLimit || entry.stalled) return;
     entry.stalled = true;
     const current = store.get(projectId, task.id);
-    if (!current || !OPEN(current)) return;
+    if (!current || !isOpen(current)) return;
     try {
       store.update(projectId, task.id, { by: 'system', message: `Lost contact with ${label} after ${entry.failures} failed attempts: ${describe(error)}` });
       store.update(projectId, task.id, { by: 'system', stalled: true });
@@ -183,7 +183,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     if (!entry.stalled) return;
     entry.stalled = false;
     const task = store.get(projectId, taskId);
-    if (task && itermMeta(task).stalled && OPEN(task)) {
+    if (task && itermMeta(task).stalled && isOpen(task)) {
       try {
         store.update(projectId, taskId, { by: 'system', stalled: false });
       } catch {
@@ -270,11 +270,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
       const entry = entryFor(input.projectId, local, input.to);
       if (remoteTask) {
         entry.mirror.applyTask(remoteTask);
-        if (!isTerminal(mapState(remoteTask.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
+        if (!isTerminalState(mapState(remoteTask.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
       } else {
         // A plain Message answer: the remote agent did the work in one turn.
         const answer = remoteMessage!;
-        const valid = (answer.parts ?? []).filter(p => ['text', 'raw', 'url', 'data'].filter(f => (p as Record<string, unknown>)[f] !== undefined).length === 1);
+        const valid = usableParts(answer.parts);
         store.update(input.projectId, local.id, { by: input.to, state: 'TASK_STATE_COMPLETED', message: valid.length ? valid : [{ text: messageText(answer) || '(no content)' }] });
       }
       return { taskId: local.id, remoteTaskId };
@@ -282,7 +282,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
     async reply(input: RemoteReplyInput): Promise<void> {
       const { task, remote } = remoteOf(input.projectId, input.taskId);
-      if (!OPEN(task)) throw new Error(`UnsupportedOperationError: ${task.id} is already finished.`);
+      if (!isOpen(task)) throw new Error(`UnsupportedOperationError: ${task.id} is already finished.`);
       const entry = entryFor(input.projectId, task, remote.label);
       let result: SendMessageResult;
       try {
@@ -306,11 +306,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
       store.update(input.projectId, task.id, {
         by: input.from,
         message: input.message,
-        ...(INTERRUPTED_STATES.includes(task.status.state) ? { state: 'TASK_STATE_WORKING' as const } : {}),
+        ...(isInterruptedState(task.status.state) ? { state: 'TASK_STATE_WORKING' as const } : {}),
       });
       absorb(entry, result);
       const current = store.get(input.projectId, task.id)!;
-      if (OPEN(current)) {
+      if (isOpen(current)) {
         follow(input.projectId, current, remote);
         entry.follower?.wake();
       }
@@ -318,7 +318,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
     async cancel(input: RemoteCancelInput): Promise<void> {
       const { task, remote } = remoteOf(input.projectId, input.taskId);
-      if (!OPEN(task)) throw new Error(`TaskNotCancelableError: ${task.id} is already finished.`);
+      if (!isOpen(task)) throw new Error(`TaskNotCancelableError: ${task.id} is already finished.`);
       const entry = entryFor(input.projectId, task, remote.label);
       let canceled: Task;
       try {
@@ -341,17 +341,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
         if (input.reason) store.update(input.projectId, task.id, { by: input.from, message: input.reason });
         entry.mirror.applyTask(canceled);
         const current = store.get(input.projectId, task.id)!;
-        if (OPEN(current)) {
+        if (isOpen(current)) {
           follow(input.projectId, current, remote);
           entry.follower?.wake();
         }
       }
-    },
-
-    async refreshCard(projectId: string, label: string): Promise<void> {
-      remoteMember(projectId, label);
-      clients.delete(`${projectId}/${label}`);
-      await refreshCard(projects, projectId, label, { fetch: deps.fetch, now, force: true });
     },
 
     async resume(): Promise<void> {
@@ -359,7 +353,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
         if (!project.sessions.some(s => s.kind === 'remote')) continue;
         for (const task of store.list(project.id, { unordered: true })) {
           const remote = itermMeta(task)?.remote;
-          if (remote && OPEN(task)) follow(project.id, task, remote);
+          if (remote && isOpen(task)) follow(project.id, task, remote);
         }
       }
     },
@@ -378,6 +372,3 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
   };
   return gateway;
 }
-
-const _check: CreateRemoteGateway = createRemoteGateway;
-void _check;

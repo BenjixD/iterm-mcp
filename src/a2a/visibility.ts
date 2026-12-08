@@ -1,4 +1,4 @@
-import { Artifact, ITERM_META, Message, StreamResponse, Task, TaskStatus, itermMeta } from '../A2ATypes.js';
+import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus, itermMeta } from '../A2ATypes.js';
 
 /**
  * What a remote A2A caller may see (docs/a2a-phase2.md, section 2): only the
@@ -17,14 +17,14 @@ export function remoteCanSee(label: string, task: Task): boolean {
 
 function stripMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!metadata) return undefined;
-  const { [ITERM_META]: own, ...rest } = metadata;
+  const { [TEAM_EXTENSION_URI]: own, ...rest } = metadata;
   const kept: Record<string, unknown> = {};
   if (own && typeof own === 'object') {
     for (const key of KEPT) {
       if ((own as Record<string, unknown>)[key] !== undefined) kept[key] = (own as Record<string, unknown>)[key];
     }
   }
-  const out = { ...rest, ...(Object.keys(kept).length ? { [ITERM_META]: kept } : {}) };
+  const out = { ...rest, ...(Object.keys(kept).length ? { [TEAM_EXTENSION_URI]: kept } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 

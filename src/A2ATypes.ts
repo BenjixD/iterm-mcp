@@ -6,22 +6,25 @@
  *
  * Tasks are stored in exactly these shapes, so an A2A protocol binding
  * (JSON-RPC/HTTP) can serve them without conversion. Anything iterm-mcp
- * needs beyond the spec goes under `metadata[ITERM_META]`.
+ * needs beyond the spec goes under `metadata[TEAM_EXTENSION_URI]`.
  *
  * Change these types only to follow the spec.
  */
 
 export const A2A_PROTOCOL_VERSION = '1.0';
 
-export type TaskState =
-  | 'TASK_STATE_SUBMITTED'
-  | 'TASK_STATE_WORKING'
-  | 'TASK_STATE_INPUT_REQUIRED'
-  | 'TASK_STATE_AUTH_REQUIRED'
-  | 'TASK_STATE_COMPLETED'
-  | 'TASK_STATE_FAILED'
-  | 'TASK_STATE_CANCELED'
-  | 'TASK_STATE_REJECTED';
+export const TASK_STATES = [
+  'TASK_STATE_SUBMITTED',
+  'TASK_STATE_WORKING',
+  'TASK_STATE_INPUT_REQUIRED',
+  'TASK_STATE_AUTH_REQUIRED',
+  'TASK_STATE_COMPLETED',
+  'TASK_STATE_FAILED',
+  'TASK_STATE_CANCELED',
+  'TASK_STATE_REJECTED',
+] as const;
+
+export type TaskState = (typeof TASK_STATES)[number];
 
 export const TERMINAL_STATES: readonly TaskState[] = [
   'TASK_STATE_COMPLETED',
@@ -31,9 +34,18 @@ export const TERMINAL_STATES: readonly TaskState[] = [
 ];
 
 /** States where the task waits on the client (the sender) before it can go on. */
-export const INTERRUPTED_STATES: readonly TaskState[] = ['TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'];
+const INTERRUPTED_STATES: readonly TaskState[] = ['TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED'];
+
+/** Completed, failed, canceled or rejected: nothing more happens to the task. */
+export const isTerminalState = (state: TaskState | undefined): boolean => state !== undefined && TERMINAL_STATES.includes(state);
+
+/** Waiting on the client (the sender): input or auth required. */
+export const isInterruptedState = (state: TaskState): boolean => INTERRUPTED_STATES.includes(state);
 
 export type Role = 'ROLE_USER' | 'ROLE_AGENT';
+
+/** A Part has exactly one of these. */
+export const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
 
 /** Exactly one of text, raw, url, data. */
 export interface Part {
@@ -85,7 +97,7 @@ export interface Task {
   metadata?: Record<string, unknown>;
 }
 
-/** A2A 4.2.1. Not used yet: the phase 2 binding streams it (docs/a2a-design.md). */
+/** A2A 4.2.1 */
 export interface TaskStatusUpdateEvent {
   taskId: string;
   contextId: string;
@@ -93,7 +105,7 @@ export interface TaskStatusUpdateEvent {
   metadata?: Record<string, unknown>;
 }
 
-/** A2A 4.2.2. Not used yet: the phase 2 binding streams it (docs/a2a-design.md). */
+/** A2A 4.2.2 */
 export interface TaskArtifactUpdateEvent {
   taskId: string;
   contextId: string;
@@ -106,7 +118,7 @@ export interface TaskArtifactUpdateEvent {
 /**
  * The iterm-mcp team extension (A2A 4.6): declared in every member's Agent
  * Card, listed in `extensions` on every Message we write, and the key under
- * Task/Message metadata for iterm-mcp's own fields.
+ * Task/Message metadata for iterm-mcp's own fields (ItermTaskMeta, ItermMessageMeta).
  */
 export const TEAM_EXTENSION_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/extensions/team/v1';
 
@@ -124,7 +136,7 @@ export interface AgentInterface {
 }
 
 /** A2A 4.4.4 */
-export interface AgentExtension {
+interface AgentExtension {
   uri?: string;
   description?: string;
   required?: boolean;
@@ -132,7 +144,7 @@ export interface AgentExtension {
 }
 
 /** A2A 4.4.3 */
-export interface AgentCapabilities {
+interface AgentCapabilities {
   streaming?: boolean;
   pushNotifications?: boolean;
   extensions?: AgentExtension[];
@@ -151,7 +163,7 @@ export interface AgentSkill {
 }
 
 /** A2A 4.4.2 */
-export interface AgentProvider {
+interface AgentProvider {
   url: string;
   organization: string;
 }
@@ -178,7 +190,7 @@ export interface AgentCard {
 }
 
 /** A2A 4.5.3 */
-export interface HTTPAuthSecurityScheme {
+interface HTTPAuthSecurityScheme {
   /** e.g. "Bearer". */
   scheme: string;
   bearerFormat?: string;
@@ -186,7 +198,7 @@ export interface HTTPAuthSecurityScheme {
 }
 
 /** A2A 4.5.2 */
-export interface APIKeySecurityScheme {
+interface APIKeySecurityScheme {
   location: 'query' | 'header' | 'cookie';
   name: string;
   description?: string;
@@ -207,7 +219,7 @@ export interface SecurityRequirement {
 export const JSONRPC_BINDING = 'JSONRPC';
 
 /** A2A 3.2.2 */
-export interface SendMessageConfiguration {
+interface SendMessageConfiguration {
   acceptedOutputModes?: string[];
   historyLength?: number;
   /** Default false: wait until the task is terminal or interrupted. */
@@ -244,10 +256,7 @@ export const A2A_ERROR_CODES = {
 } as const;
 export type A2AErrorName = keyof typeof A2A_ERROR_CODES;
 
-/** Key under Task/Message metadata for iterm-mcp's own fields: the team extension's URI. */
-export const ITERM_META = TEAM_EXTENSION_URI;
-
-/** What iterm-mcp keeps in `task.metadata[ITERM_META]`. */
+/** What iterm-mcp keeps in `task.metadata[TEAM_EXTENSION_URI]`. */
 export interface ItermTaskMeta {
   projectId: string;
   /** Sender's member label ('orchestrator', 'p1', …). */
@@ -266,7 +275,7 @@ export interface ItermTaskMeta {
   remote?: { label: string; taskId: string; contextId?: string; cardUrl: string };
 }
 
-/** What iterm-mcp keeps in `message.metadata[ITERM_META]`. */
+/** What iterm-mcp keeps in `message.metadata[TEAM_EXTENSION_URI]`. */
 export interface ItermMessageMeta {
   /** Member label of the writer, or 'system' for the server's own notes. */
   from: string;
@@ -285,11 +294,13 @@ export function toShortState(s: TaskState): ShortState {
   return s.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as ShortState;
 }
 
+export const SHORT_STATES: readonly ShortState[] = TASK_STATES.map(toShortState);
+
 export function itermMeta(task: Task): ItermTaskMeta {
-  return task.metadata?.[ITERM_META] as ItermTaskMeta;
+  return task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta;
 }
 
 /** The text parts of a message, joined with newlines. */
-export function messageText(message: Message | undefined): string {
+export function messageText(message: Pick<Message, 'parts'> | undefined): string {
   return (message?.parts ?? []).filter(p => typeof p.text === 'string').map(p => p.text).join('\n');
 }

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import TaskStore, { summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
-import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../src/A2ATypes.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const P = 'proj';
@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 /** The iterm-mcp metadata of a task or message. */
-const meta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as Record<string, unknown>;
+const meta = (x: Task | Message | undefined) => x!.metadata![TEAM_EXTENSION_URI] as Record<string, unknown>;
 
 const brief = (text = 'Add retry to the billing client') => ({ from: 'orchestrator', to: 'p1', toSessionId: 'S1', message: text });
 const events = () => new EventLog(home).entries(P);

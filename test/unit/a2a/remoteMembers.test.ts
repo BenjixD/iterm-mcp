@@ -8,7 +8,7 @@ import EventLog from '../../../src/EventLog.js';
 import WorkerMonitor from '../../../src/WorkerMonitor.js';
 import { buildAgentCards, cardIsStale, refreshCard } from '../../../src/AgentCard.js';
 import { buildTraceEntry } from '../../../src/Trace.js';
-import { ITERM_META, type AgentCard } from '../../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, type AgentCard } from '../../../src/A2ATypes.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';
 
 let home: string;
@@ -171,7 +171,7 @@ describe('the monitor skips remote members', () => {
     expect(read).toContain('W1');
     expect(read).not.toContain('remote:helper');
     expect(sent).not.toContain('remote:helper');
-    expect((store.get('team', t.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled).toBeUndefined();
+    expect((store.get('team', t.id)!.metadata![TEAM_EXTENSION_URI] as { stalled?: boolean }).stalled).toBeUndefined();
     expect(log.entries('team').filter(e => e.name === 'worker.attention' && e.data.label === 'helper')).toEqual([]);
   });
 });

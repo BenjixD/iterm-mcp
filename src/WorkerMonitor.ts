@@ -6,7 +6,7 @@ import { PaneRead } from './ItermScript.js';
 import { PaneReading, readPane } from './PaneState.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import TaskStore from './TaskStore.js';
-import { ITERM_META, ItermTaskMeta, Task } from './A2ATypes.js';
+import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from './A2ATypes.js';
 
 /**
  * Watches the agent panes of projects and writes worker events to each
@@ -205,7 +205,7 @@ export default class WorkerMonitor {
       if (!openTasks) {
         openTasks = new Map();
         for (const task of this.tasks().list(project.id, { states: [...OPEN_STATES] })) {
-          const to = (task.metadata?.[ITERM_META] as ItermTaskMeta | undefined)?.to;
+          const to = (task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined)?.to;
           if (to !== undefined) openTasks.set(to, [...(openTasks.get(to) ?? []), task]);
         }
       }
@@ -231,7 +231,7 @@ export default class WorkerMonitor {
       };
       const hasOpenTask = () => {
         try {
-          return openFor(agent.label).some(t => ((t.metadata?.[ITERM_META] as ItermTaskMeta | undefined)?.toSessionId ?? agent.sessionId) === agent.sessionId);
+          return openFor(agent.label).some(t => ((t.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined)?.toSessionId ?? agent.sessionId) === agent.sessionId);
         } catch {
           return false;
         }
@@ -345,7 +345,7 @@ export default class WorkerMonitor {
     const store = this.tasks();
     const open = openFor(agent.label)
       .filter(t => {
-        const meta = t.metadata?.[ITERM_META] as ItermTaskMeta | undefined;
+        const meta = t.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined;
         return !meta?.toSessionId || meta.toSessionId === agent.sessionId;
       });
     const watch: NonNullable<PaneMemory['watch']> = {};
@@ -358,7 +358,7 @@ export default class WorkerMonitor {
 
     // Oldest update first.
     for (const task of [...open].reverse()) {
-      const meta = (task.metadata?.[ITERM_META] ?? {}) as Partial<ItermTaskMeta>;
+      const meta = (task.metadata?.[TEAM_EXTENSION_URI] ?? {}) as Partial<ItermTaskMeta>;
       if (meta.stalled) continue;
       const sig = watch[task.id].sig;
       if (meta.stallNudged) {

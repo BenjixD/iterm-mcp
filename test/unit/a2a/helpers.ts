@@ -34,7 +34,6 @@ export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: 
     send: async (input: unknown) => { gatewayCalls.push(['send', input]); throw new Error('UnsupportedOperationError: fake gateway'); },
     reply: async (input: unknown) => { gatewayCalls.push(['reply', input]); },
     cancel: async (input: unknown) => { gatewayCalls.push(['cancel', input]); },
-    refreshCard: async (...a: unknown[]) => { gatewayCalls.push(['refresh', a]); },
     resume: async () => {},
     following: () => 0,
     stop: async () => {},

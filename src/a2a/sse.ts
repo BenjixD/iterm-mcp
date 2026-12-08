@@ -3,7 +3,7 @@ import { withProjectLock } from '../EventLog.js';
 import type EventLog from '../EventLog.js';
 import type TaskStore from '../TaskStore.js';
 import type { TaskEventData } from '../TaskStore.js';
-import { INTERRUPTED_STATES, StreamResponse, TERMINAL_STATES, Task } from '../A2ATypes.js';
+import { StreamResponse, Task, isInterruptedState, isTerminalState } from '../A2ATypes.js';
 import { RpcId, rpcResult } from './jsonrpc.js';
 import { stripStreamResponse } from './visibility.js';
 
@@ -41,14 +41,12 @@ function snapshot(deps: Pick<StreamDeps, 'store' | 'events' | 'home'>, projectId
   return withProjectLock(`${deps.home}/projects/${projectId}`, () => ({ task: deps.store.get(projectId, taskId), seq: deps.events.lastSeq(projectId) }));
 }
 
-const isTerminal = (task: Task) => TERMINAL_STATES.includes(task.status.state);
-
 /** Polls until the task is terminal or interrupted, `holdMs` has passed or `signal` aborts. Returns the task as it is then. */
 export async function holdUntilSettled(deps: Pick<StreamDeps, 'store' | 'pollMs'>, projectId: string, taskId: string, holdMs: number, signal: AbortSignal): Promise<Task | undefined> {
   const deadline = Date.now() + holdMs;
   for (;;) {
     const task = deps.store.get(projectId, taskId);
-    if (!task || isTerminal(task) || INTERRUPTED_STATES.includes(task.status.state)) return task;
+    if (!task || isTerminalState(task.status.state) || isInterruptedState(task.status.state)) return task;
     const left = deadline - Date.now();
     if (left <= 0 || signal.aborted) return task;
     await sleep(Math.min(deps.pollMs, left), signal);
@@ -79,7 +77,7 @@ export async function streamTask(deps: StreamDeps, res: ServerResponse, rpcId: R
   if (!first.task) return;
   const task = first.task;
   write({ task: historyLength === undefined ? task : { ...task, history: historyLength === 0 ? [] : (task.history ?? []).slice(-historyLength) } });
-  if (isTerminal(task)) return;
+  if (isTerminalState(task.status.state)) return;
 
   let seen = first.seq;
   let historyCount = task.history?.length ?? 0;
@@ -118,7 +116,7 @@ export async function streamTask(deps: StreamDeps, res: ServerResponse, rpcId: R
         write({ statusUpdate: { taskId, contextId, status: { state: d.status.state, ...(message ? { message } : {}), timestamp: d.status.timestamp } } });
         lastStamp = d.status.timestamp;
       }
-      if (TERMINAL_STATES.includes(d.status.state)) finished = true;
+      if (isTerminalState(d.status.state)) finished = true;
     }
     lastBeat = Date.now();
     if (finished) return;

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
 import TaskStore from '../../../src/TaskStore.js';
 import EventLog from '../../../src/EventLog.js';
-import { A2A_ERROR_CODES, ITERM_META } from '../../../src/A2ATypes.js';
+import { A2A_ERROR_CODES, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import { memberExecutorUrl } from '../../../src/a2a/contracts.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 import { TokenStore, issueRemoteToken } from '../../../src/a2a/tokens.js';
@@ -35,7 +35,6 @@ const gateway = (): RemoteGateway => ({
   send: async () => { throw new Error('UnsupportedOperationError: fake gateway'); },
   reply: async () => {},
   cancel: async () => {},
-  refreshCard: async () => {},
   resume: async () => {},
   following: () => 0,
   stop: async () => {},
@@ -318,8 +317,8 @@ describe('local members on the A2A endpoint', () => {
   test("a local member's token is accepted, and the token decides the sender", async () => {
     const { status, body } = await send('web', 'Review the diff', 'api');
     expect(status).toBe(200);
-    expect(body.result.task.metadata[ITERM_META]).toEqual({ from: 'api', to: 'web' });
-    expect(store.get('team', 'T-1')!.metadata![ITERM_META]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
+    expect(body.result.task.metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'api', to: 'web' });
+    expect(store.get('team', 'T-1')!.metadata![TEAM_EXTENSION_URI]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
     expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get T-1)' }]);
   });
 

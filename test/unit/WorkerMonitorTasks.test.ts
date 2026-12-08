@@ -6,13 +6,13 @@ import ProjectStore from '../../src/ProjectStore.js';
 import EventLog from '../../src/EventLog.js';
 import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../src/WorkerMonitor.js';
 import TaskStore from '../../src/TaskStore.js';
-import { ITERM_META, type Task, type TaskState } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, type Task, type TaskState } from '../../src/A2ATypes.js';
 import type { TaskFilter, UpdateTaskInput } from '../../src/TaskStore.js';
 import type { PaneRead } from '../../src/ItermScript.js';
 
 /** The iterm-mcp metadata of a task. */
 type Meta = { to: string; stalled?: boolean; stallNudged?: boolean; [key: string]: unknown };
-const metaOf = (task: Task | undefined) => task!.metadata![ITERM_META] as Meta;
+const metaOf = (task: Task | undefined) => task!.metadata![TEAM_EXTENSION_URI] as Meta;
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
   ...body.map(l => `     ${l}`),
@@ -40,7 +40,7 @@ class FakeTasks {
   add(id: string, to: string, state: TaskState = 'TASK_STATE_WORKING', toSessionId?: string) {
     this.tasks.push({
       id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm', role: 'ROLE_USER', parts: [] }],
-      metadata: { [ITERM_META]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
+      metadata: { [TEAM_EXTENSION_URI]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
     });
   }
   list(_projectId: string, filter: TaskFilter = {}) {

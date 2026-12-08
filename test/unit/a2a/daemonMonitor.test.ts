@@ -6,7 +6,7 @@ import ProjectStore from '../../../src/ProjectStore.js';
 import TaskStore from '../../../src/TaskStore.js';
 import EventLog from '../../../src/EventLog.js';
 import WorkerMonitor, { stallNudgeText } from '../../../src/WorkerMonitor.js';
-import { ITERM_META } from '../../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -29,7 +29,7 @@ const approvalScreen = [
 ].join('\n');
 
 const noGateway = () => ({
-  send: async () => { throw new Error('fake'); }, reply: async () => {}, cancel: async () => {}, refreshCard: async () => {},
+  send: async () => { throw new Error('fake'); }, reply: async () => {}, cancel: async () => {},
   resume: async () => {}, following: () => 0, stop: async () => {},
 });
 
@@ -87,7 +87,7 @@ describe('the monitor in the daemon', () => {
       send: async (sessionId, text) => { typed.push({ sessionId, text }); return true; },
     }, { taskIdleMs: 30, stallMs: 60 });
     await start({ monitor, monitorPollMs: 10 });
-    const flagged = () => (store.get('team', task.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled === true;
+    const flagged = () => (store.get('team', task.id)!.metadata![TEAM_EXTENSION_URI] as { stalled?: boolean }).stalled === true;
     expect(await until(flagged)).toBe(true);
     expect(typed).toEqual([{ sessionId: 'W1', text: stallNudgeText(task.id) }]);
     expect(attention()).toEqual([expect.objectContaining({ kind: 'stalled', label: 'api', reason: task.id })]);

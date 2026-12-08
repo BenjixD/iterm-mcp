@@ -7,7 +7,7 @@ import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
 import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../src/WorkerMonitor.js';
 import type { PaneRead } from '../../src/ItermScript.js';
-import { ITERM_META } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI } from '../../src/A2ATypes.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -265,7 +265,7 @@ describe('WorkerMonitor', () => {
   test('an agent that stops working with its task still open is reported after stoppedMs', async () => {
     let t = 0;
     store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
-    const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [ITERM_META]: { to: 'api', toSessionId: 'W1' } } }];
+    const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [TEAM_EXTENSION_URI]: { to: 'api', toSessionId: 'W1' } } }];
     const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } as unknown as MonitorDeps['tasks'] });
     await m.poll(); await m.poll(); // W1 working
     screens.W1 = box(['I made the change.']);

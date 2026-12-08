@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 import EventLog, { withProjectLock } from './EventLog.js';
-import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
+import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from './A2ATypes.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
 
 /**
@@ -112,8 +112,6 @@ export function summarize(text: string, max = 120): string {
   return line.length > max ? `${line.slice(0, Math.max(0, max - 1)).trimEnd()}…` : line;
 }
 
-const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
-
 function toParts(content: MessageContent, what: string): Part[] {
   const parts: Part[] = typeof content === 'string' ? [{ text: content }] : content;
   if (!Array.isArray(parts) || parts.length === 0) throw new Error(`Invalid ${what}: at least one part is required`);
@@ -197,7 +195,7 @@ export default class TaskStore {
       taskId: task.id,
       role,
       parts: toParts(content, 'message'),
-      metadata: { [ITERM_META]: { from } satisfies ItermMessageMeta },
+      metadata: { [TEAM_EXTENSION_URI]: { from } satisfies ItermMessageMeta },
       extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
@@ -206,7 +204,7 @@ export default class TaskStore {
 
   /** The log line, the task.updated event; called with the lock held. */
   private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
-    const meta = task.metadata![ITERM_META] as ItermTaskMeta;
+    const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
     const who = arrowTo ? `${by} → ${arrowTo}` : by;
     const line = `${clock(now)}  ${pad(who, 17)}  ${task.id} ${pad(label, 14)}  ${text}`.trimEnd() + '\n';
     appendFileSync(this.logPath(meta.projectId), line);
@@ -246,7 +244,7 @@ export default class TaskStore {
         contextId,
         status: { state: 'TASK_STATE_SUBMITTED', timestamp: stamp },
         history: [brief],
-        metadata: { [ITERM_META]: meta },
+        metadata: { [TEAM_EXTENSION_URI]: meta },
       };
       this.write(projectId, task);
       const text = summarize(messageText(brief));
@@ -281,7 +279,7 @@ export default class TaskStore {
       } catch {
         continue; // replaced or removed while we listed
       }
-      const meta = task.metadata?.[ITERM_META] as ItermTaskMeta | undefined;
+      const meta = task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined;
       if (filter.from !== undefined && meta?.from !== filter.from) continue;
       if (filter.to !== undefined && meta?.to !== filter.to) continue;
       if (filter.states && !filter.states.includes(task.status.state)) continue;
@@ -317,9 +315,9 @@ export default class TaskStore {
     return withProjectLock(this.projectDir(projectId), () => {
       const task = this.read(projectId, taskId);
       if (!task) throw new Error(`TaskNotFoundError: task ${taskId} not found in project ${projectId}`);
-      const meta = task.metadata![ITERM_META] as ItermTaskMeta;
+      const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
       const hasContent = input.state !== undefined || input.message !== undefined || (input.artifacts?.length ?? 0) > 0;
-      if (hasContent && TERMINAL_STATES.includes(task.status.state)) {
+      if (hasContent && isTerminalState(task.status.state)) {
         throw new Error(`UnsupportedOperationError: task ${taskId} is ${toShortState(task.status.state)} and can't be changed`);
       }
       const flagsOnly = !hasContent && (input.stalled !== undefined || input.stallNudged !== undefined);
@@ -355,7 +353,7 @@ export default class TaskStore {
         if (input[key] === true) flags[key] = true;
         else if (input[key] === false) delete flags[key];
       }
-      task.metadata![ITERM_META] = flags;
+      task.metadata![TEAM_EXTENSION_URI] = flags;
 
       const fromSender = !isAssignee && input.by !== 'system';
       let label: string;

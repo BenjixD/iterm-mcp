@@ -7,7 +7,7 @@ import { buildAgentCard, cardRelativePath, ORCHESTRATOR_LABEL } from '../AgentCa
 import type TaskService from './TaskService.js';
 import type { Caller, NudgeResult } from './TaskService.js';
 import type { Project, ProjectSession } from '../ProjectStore.js';
-import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, A2AErrorName, AgentCard, Part, Task, TaskState, TERMINAL_STATES, toShortState } from '../A2ATypes.js';
+import { A2A_PROTOCOL_VERSION, AgentCard, PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toShortState } from '../A2ATypes.js';
 import type { RemoteGateway } from './contracts.js';
 import { RPC_CODES, RpcError, RpcId, RpcRequest, a2aError, invalidParams, parseRequest, rpcFailure, rpcResult, toRpcError } from './jsonrpc.js';
 import { StreamDeps, holdUntilSettled, openSse, streamTask } from './sse.js';
@@ -60,14 +60,15 @@ export interface A2AServer {
 }
 
 const MAX_BODY = 1024 * 1024;
-export const DEFAULT_HOLD_MS = 10 * 60 * 1000;
-export const DEFAULT_MAX_OPEN = 256;
+const DEFAULT_HOLD_MS = 10 * 60 * 1000;
+const DEFAULT_MAX_OPEN = 256;
 const HOST = '127.0.0.1';
 
 const PUSH_METHODS = ['CreateTaskPushNotificationConfig', 'GetTaskPushNotificationConfig', 'ListTaskPushNotificationConfigs', 'DeleteTaskPushNotificationConfig'];
-const STATES: readonly string[] = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED', 'TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED'];
 
 type Params = Record<string, unknown>;
+
+const isTaskState = (value: string): value is TaskState => (TASK_STATES as readonly string[]).includes(value);
 
 interface Ctx {
   project: Project;
@@ -131,8 +132,6 @@ function countParam(params: Params, name: string): number | undefined {
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) throw invalidParams(`${name} must be a whole number, 0 or more`);
   return value;
 }
-
-const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
 
 function readParts(value: unknown): Part[] {
   if (!Array.isArray(value) || value.length === 0) throw invalidParams('message.parts: at least one part is required');
@@ -402,17 +401,17 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
       const to = member(project, target);
       if (typeof to === 'object' && to.kind === 'remote') {
         if (!to.remote?.cardUrl || !deps.gateway) throw invalidParams(`${target} is a remote member that can't be given tasks`);
-        const text = parts.filter(p => typeof p.text === 'string').map(p => p.text).join('\n');
+        const text = messageText({ parts });
         if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');
         const sent = await deps.gateway.send({ projectId: project.id, from: caller.label, to: target, message: text, ...(contextId ? { contextId } : {}) });
         const mirrored = service.store.get(project.id, sent.taskId);
         if (!mirrored) throw new RpcError(RPC_CODES.InternalError, 'Internal error');
         task = mirrored;
       } else {
-        const sent = await service.sendOne(caller, target, parts, contextId);
-        if (!sent.task) throw invalidParams(sent.error ?? 'The task could not be created');
-        task = sent.task;
-        nudge = { nudged: sent.nudged, ...(sent.error ? { error: sent.error } : {}), ...(sent.warning ? { warning: sent.warning } : {}), ...(sent.reason ? { reason: sent.reason } : {}), ...(sent.exited ? { exited: sent.exited } : {}), ...(sent.delivered ? { delivered: sent.delivered, note: sent.note } : {}) };
+        const { task: created, ...sentNudge } = await service.sendOne(caller, target, parts, contextId);
+        if (!created) throw invalidParams(sentNudge.error ?? 'The task could not be created');
+        task = created;
+        nudge = sentNudge;
       }
     }
 
@@ -437,12 +436,12 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   function listTasks(ctx: Ctx): unknown {
     const { params } = ctx;
     const status = params.status;
-    if (status !== undefined && status !== null && status !== '' && status !== 'TASK_STATE_UNSPECIFIED' && (typeof status !== 'string' || !STATES.includes(status))) {
-      throw invalidParams(`status must be one of ${STATES.join(', ')}`);
+    if (status !== undefined && status !== null && status !== '' && status !== 'TASK_STATE_UNSPECIFIED' && (typeof status !== 'string' || !isTaskState(status))) {
+      throw invalidParams(`status must be one of ${TASK_STATES.join(', ')}`);
     }
     const args: Params = {};
     for (const key of ['contextId', 'statusTimestampAfter', 'pageToken', 'includeArtifacts']) if (params[key] !== undefined && params[key] !== null && params[key] !== '') args[key] = params[key];
-    if (typeof status === 'string' && STATES.includes(status)) args.state = toShortState(status as TaskState);
+    if (typeof status === 'string' && isTaskState(status)) args.state = toShortState(status);
     if (params.pageSize !== undefined && params.pageSize !== null && params.pageSize !== 0) args.pageSize = params.pageSize;
     const historyLength = countParam(params, 'historyLength');
     if (historyLength !== undefined) args.historyLength = historyLength;
@@ -470,7 +469,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   async function subscribe(ctx: Ctx): Promise<void> {
     const id = textParam(ctx.params, 'id');
     const task = visibleTask(ctx, id);
-    if (TERMINAL_STATES.includes(task.status.state)) {
+    if (isTerminalState(task.status.state)) {
       throw a2aError('UnsupportedOperationError', `Task ${id} is already ${toShortState(task.status.state)}; subscribe to a task that is still open`, { taskId: id });
     }
     openSse(ctx.res);
@@ -478,55 +477,15 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     ctx.res.end();
   }
 
-  async function admin(req: IncomingMessage, res: ServerResponse, path: string): Promise<void> {
+  /** The only admin endpoint is /_admin/ping, which daemonClient uses to check that the daemon in daemon.json is alive. */
+  function admin(req: IncomingMessage, res: ServerResponse, path: string): void {
     const given = bearer(req);
     if (!given || !sameSecret(given, deps.adminToken)) {
       return sendJson(res, 401, { error: 'Invalid admin token' }, { 'WWW-Authenticate': 'Bearer realm="a2a-admin"' });
     }
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'Use POST' }, { Allow: 'POST' });
-    let body: Params;
-    try {
-      const raw = (await readBody(req)).toString('utf8');
-      body = raw ? JSON.parse(raw) : {};
-      if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('not an object');
-    } catch (error) {
-      if ((error as { status?: number }).status) throw error;
-      return sendJson(res, 400, { error: 'Body must be a JSON object' });
-    }
-    const need = (...names: string[]) => {
-      for (const n of names) if (typeof body[n] !== 'string' || body[n] === '') throw new Error(`${n} is required`);
-    };
-    try {
-      if (path === '/_admin/ping') return sendJson(res, 200, { ok: true, pid: process.pid });
-      const gateway = deps.gateway;
-      if (!gateway) throw new Error('UnsupportedOperationError: this daemon has no remote gateway');
-      switch (path) {
-        case '/_admin/remote/send': {
-          need('projectId', 'from', 'to', 'message');
-          return sendJson(res, 200, await gateway.send(body as never));
-        }
-        case '/_admin/remote/reply':
-          need('projectId', 'from', 'taskId', 'message');
-          await gateway.reply(body as never);
-          return sendJson(res, 200, { ok: true });
-        case '/_admin/remote/cancel':
-          need('projectId', 'from', 'taskId');
-          await gateway.cancel(body as never);
-          return sendJson(res, 200, { ok: true });
-        case '/_admin/remote/refresh-card':
-          need('projectId', 'label');
-          await gateway.refreshCard(body.projectId as string, body.label as string);
-          return sendJson(res, 200, { ok: true });
-        default:
-          return sendJson(res, 404, { error: `Unknown admin endpoint ${path}` });
-      }
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      const named = /^(\w+Error): ([\s\S]*)$/.exec(message);
-      const a2a = named && named[1] in A2A_ERROR_CODES ? (named[1] as A2AErrorName) : undefined;
-      const invalid = /is required$/.test(message);
-      sendJson(res, a2a || invalid ? 400 : 500, { error: a2a ? named![2] : message, ...(a2a ? { a2aError: a2a } : {}) });
-    }
+    if (path !== '/_admin/ping') return sendJson(res, 404, { error: `Unknown admin endpoint ${path}` });
+    sendJson(res, 200, { ok: true, pid: process.pid });
   }
 
   return {

@@ -1,17 +1,19 @@
 /**
- * Shared interfaces for A2A phase 2 (docs/a2a-phase2.md): the daemon, which
- * serves the A2A JSON-RPC binding, and the remote gateway, which talks to
- * remote A2A agents as a client and keeps mirrored R-<n> tasks up to date.
- *
- * Ownership: a2a-server implements the daemon side (daemon.ts, server.ts,
- * daemonClient.ts, tokens.ts, visibility.ts, servedCard.ts); a2a-client
- * implements RemoteGateway (remote.ts, client.ts, follower.ts, keychain.ts).
- * Change this file only through the orchestrator.
+ * Shared interfaces of the A2A daemon (docs/a2a-phase2.md): daemon.json, the
+ * member URLs, the RemoteGateway (remote.ts) that talks to remote A2A agents
+ * and keeps mirrored R-<n> tasks up to date, and the executor API's methods
+ * and params.
  */
+
+import type { ShortState } from '../A2ATypes.js';
 
 /**
  * $ITERM_MCP_HOME/a2a/daemon.json, written by the daemon with mode 0600.
  * A process that finds it with a dead pid starts a new daemon.
+ *
+ * The one admin endpoint (loopback, `Authorization: Bearer <adminToken>`,
+ * used by daemonClient.ts to check that the daemon is alive):
+ * POST /_admin/ping -> { ok: true, pid }
  */
 export interface DaemonInfo {
   pid: number;
@@ -27,18 +29,6 @@ export function memberHttpUrl(port: number, projectId: string, label: string): s
   return `http://127.0.0.1:${port}/p/${encodeURIComponent(projectId)}/agents/${encodeURIComponent(label)}/`;
 }
 
-/**
- * Admin endpoints on the daemon (loopback, `Authorization: Bearer
- * <adminToken>`, JSON in and out). iterm-mcp processes call them through
- * daemonClient.ts; the daemon routes them to its RemoteGateway.
- *
- * POST /_admin/ping                -> { ok: true, pid }
- * POST /_admin/remote/send         RemoteSendInput   -> RemoteSendResult
- * POST /_admin/remote/reply        RemoteReplyInput  -> { ok: true }
- * POST /_admin/remote/cancel       RemoteCancelInput -> { ok: true }
- * POST /_admin/remote/refresh-card { projectId, label } -> { ok: true }
- * Errors: HTTP 4xx/5xx with { error: string, a2aError?: A2AErrorName }.
- */
 export interface RemoteSendInput {
   projectId: string;
   /** Sender's member label (resolved by the calling tool, never from the model). */
@@ -71,17 +61,15 @@ export interface RemoteCancelInput {
 }
 
 /**
- * Implemented by a2a-client (remote.ts, `createRemoteGateway`), hosted by the
- * daemon. It sends to remote agents, mirrors their tasks into the TaskStore
- * as R-<n> (writing every change with TaskStore.update so task.updated events
- * flow as for panes), and follows them (SSE if the card says streaming, else
- * polling).
+ * Implemented by remote.ts (`createRemoteGateway`), hosted by the daemon. It
+ * sends to remote agents, mirrors their tasks into the TaskStore as R-<n>
+ * (writing every change with TaskStore.update so task.updated events flow as
+ * for panes), and follows them (SSE if the card says streaming, else polling).
  */
 export interface RemoteGateway {
   send(input: RemoteSendInput): Promise<RemoteSendResult>;
   reply(input: RemoteReplyInput): Promise<void>;
   cancel(input: RemoteCancelInput): Promise<void>;
-  refreshCard(projectId: string, label: string): Promise<void>;
   /** Called at daemon start: resume following every open R-<n> task of every project. */
   resume(): Promise<void>;
   /** Number of tasks being followed (the daemon stays up while this is > 0). */
@@ -106,18 +94,20 @@ export function memberExecutorUrl(port: number, projectId: string, label: string
   return `http://127.0.0.1:${port}/_agent/p/${encodeURIComponent(projectId)}/${encodeURIComponent(label)}/`;
 }
 
+/** States an assignee may set with task_update. */
+export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+/** The longest a task_wait / agent/wait call blocks. */
+export const MAX_WAIT_SECONDS = 60;
+
 export const EXECUTOR_METHODS = ['agent/getTask', 'agent/listTasks', 'agent/updateTask', 'agent/wait'] as const;
 export type ExecutorMethod = (typeof EXECUTOR_METHODS)[number];
-
-/** Short state names, as the task_* tools use them. */
-type ExecutorState = 'submitted' | 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'canceled' | 'rejected';
 
 export interface ExecutorGetTaskParams { id: string; historyLength?: number }
 
 /** Same filters and paging as task_list (docs/a2a-binding.md). */
 export interface ExecutorListTasksParams {
   contextId?: string;
-  state?: ExecutorState;
+  state?: ShortState;
   from?: string;
   to?: string;
   statusTimestampAfter?: string;
@@ -129,7 +119,7 @@ export interface ExecutorListTasksParams {
 
 export interface ExecutorUpdateTaskParams {
   id: string;
-  state?: Extract<ExecutorState, 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'rejected'>;
+  state?: Extract<ShortState, 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'rejected'>;
   message?: string;
   artifacts?: Array<{ name: string; description?: string; text?: string; url?: string; data?: unknown }>;
 }

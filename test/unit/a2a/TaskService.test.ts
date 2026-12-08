@@ -8,7 +8,7 @@ import TaskStore, { summarize } from '../../../src/TaskStore.js';
 import TaskService, { toArtifactInput } from '../../../src/a2a/TaskService.js';
 import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import type { OutgoingMessage } from '../../../src/SessionIO.js';
-import { ITERM_META, TEAM_EXTENSION_URI, toShortState } from '../../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, toShortState } from '../../../src/A2ATypes.js';
 
 /** A tool result: JSON of whatever shape the tool returns. */
 type Result = any;
@@ -61,7 +61,7 @@ const setContextId = (id: string, contextId: string | undefined) => {
 };
 /** The stored task, and its iterm-mcp metadata. */
 const stored = (id: string) => store.get('team', id)!;
-const meta = (t: { metadata?: Record<string, unknown> }) => t.metadata![ITERM_META] as Record<string, unknown>;
+const meta = (t: { metadata?: Record<string, unknown> }) => t.metadata![TEAM_EXTENSION_URI] as Record<string, unknown>;
 const errorOf = async (promise: Promise<unknown>) => { try { await promise; } catch (e) { return (e as Error).message; } throw new Error('expected an error'); };
 
 beforeEach(() => {
