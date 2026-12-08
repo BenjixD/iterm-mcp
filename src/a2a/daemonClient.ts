@@ -8,10 +8,10 @@ import { DaemonInfo } from './contracts.js';
 /**
  * How an iterm-mcp process reaches the A2A daemon (docs/a2a-phase2.md,
  * section 1): find it through $ITERM_MCP_HOME/a2a/daemon.json, start it
- * detached when it is not running, and call its /_admin/* endpoints.
+ * detached when it is not running, and check it with /_admin/ping.
  */
 
-export interface DaemonClientOptions {
+interface DaemonClientOptions {
   home?: string;
   env?: NodeJS.ProcessEnv;
   /** How long to wait for a new daemon to answer. Default 10 s. */
@@ -94,26 +94,4 @@ export function ensureDaemon(options: DaemonClientOptions = {}): Promise<DaemonI
   })().finally(() => starting.delete(home));
   starting.set(home, promise);
   return promise;
-}
-
-/**
- * POSTs `body` as JSON to a daemon admin endpoint (contracts.ts) and returns
- * the JSON answer. A failure throws Error(`<a2aError or "Error">: <message>`).
- */
-export async function daemonRequest(path: string, body: unknown = {}, options: DaemonClientOptions = {}): Promise<any> {
-  const info = await ensureDaemon(options);
-  const res = await fetch(`http://127.0.0.1:${info.port}${path}`, {
-    method: 'POST',
-    headers: { Authorization: `Bearer ${info.adminToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
-  });
-  const text = await res.text();
-  let data: any;
-  try {
-    data = text ? JSON.parse(text) : {};
-  } catch {
-    data = { error: text.slice(0, 200) };
-  }
-  if (!res.ok) throw new Error(`${data?.a2aError ?? 'Error'}: ${data?.error ?? `HTTP ${res.status}`}`);
-  return data;
 }

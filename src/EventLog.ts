@@ -21,13 +21,12 @@ export interface LoggedEvent {
   data: Record<string, unknown>;
 }
 
-export interface LockOptions {
-  /** A lock directory older than this is taken as left by a crashed process. Default 10 s. */
-  staleMs?: number;
-  /** How long to wait for the lock before throwing. Default 15 s (longer than staleMs, so a stale lock is recovered). */
+interface LockOptions {
+  /** How long to wait for the lock before throwing. Default 15 s, longer than the 10 s after which a lock is stale, so a stale lock is recovered. Tests shorten it. */
   timeoutMs?: number;
 }
 
+/** A lock directory older than this is taken as left by a crashed process. */
 const LOCK_STALE_MS = 10_000;
 const LOCK_TIMEOUT_MS = 15_000;
 
@@ -41,8 +40,8 @@ function sleepSync(ms: number): void {
 /**
  * Runs `fn` while holding the project lock, `projectDir/tasks.lock/`, created
  * with mkdir so it is atomic across processes. The same process can take it
- * again from inside `fn`. A lock directory older than `staleMs` is removed and
- * taken over; waiting is bounded by `timeoutMs`, after which it throws.
+ * again from inside `fn`. A lock directory older than LOCK_STALE_MS is removed
+ * and taken over; waiting is bounded by `timeoutMs`, after which it throws.
  */
 export function withProjectLock<T>(projectDir: string, fn: () => T, options: LockOptions = {}): T {
   const lock = join(projectDir, 'tasks.lock');
@@ -55,7 +54,6 @@ export function withProjectLock<T>(projectDir: string, fn: () => T, options: Loc
       held.set(lock, (held.get(lock) ?? 1) - 1);
     }
   }
-  const staleMs = options.staleMs ?? LOCK_STALE_MS;
   const deadline = Date.now() + (options.timeoutMs ?? LOCK_TIMEOUT_MS);
   const token = `${process.pid}-${randomUUID()}`;
   const owner = join(lock, 'owner');
@@ -68,7 +66,7 @@ export function withProjectLock<T>(projectDir: string, fn: () => T, options: Loc
       if (e?.code !== 'EEXIST') throw e;
     }
     try {
-      if (Date.now() - statSync(lock).mtimeMs > staleMs) {
+      if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) {
         // Rename first: of several processes that find it stale, only one wins.
         const dead = `${lock}.stale-${token}`;
         renameSync(lock, dead);
@@ -237,11 +235,6 @@ export default class EventLog {
   /** The seq of the newest entry, or 0 if there is none. */
   lastSeq(projectId: string): number {
     return this.advance(projectId)?.tail.lastSeq ?? 0;
-  }
-
-  /** The seq of the oldest entry still kept, or undefined if the log is empty. */
-  firstSeq(projectId: string): number | undefined {
-    return this.entries(projectId)[0]?.seq;
   }
 
   /**

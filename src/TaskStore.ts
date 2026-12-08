@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from './ProjectStore.js';
 import EventLog, { withProjectLock } from './EventLog.js';
-import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, toShortState } from './A2ATypes.js';
+import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from './A2ATypes.js';
 import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from './A2ATypes.js';
 
 /**
@@ -11,14 +11,13 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * docs/a2a-design.md), stored as A2A v1.0 Task objects (src/A2ATypes.ts) so
  * an A2A protocol binding can serve them as they are.
  *
- * Every iterm-mcp process on the machine (one per Claude Code pane, one
- * shared by all opencode sessions) reads and writes the same files under
- * $ITERM_MCP_HOME/projects/<projectId>/:
+ * The A2A daemon (src/a2a/daemon.ts) is the only writer; other iterm-mcp
+ * processes may read. The files, under $ITERM_MCP_HOME/projects/<projectId>/:
  *
  * - tasks/<taskId>.json   one A2A Task per file, replaced atomically (tmp + rename)
  * - tasks.lock/           a mkdir lock (stale after ~10 s) around id allocation,
- *                         task writes and event-log appends, so concurrent
- *                         processes never collide on a task id or an event seq
+ *                         task writes and event-log appends, so writers never
+ *                         collide on a task id or an event seq
  * - a2a-log.md            the human-readable team log (one line per change),
  *                         for a `tail -f` pane
  * - events.jsonl          the existing EventLog: every change appends a
@@ -26,16 +25,14 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  *
  * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
  * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
- * metadata). Ids are opaque strings everywhere else. Message and artifact ids are UUIDs
- * (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
+ * metadata). Ids are opaque strings everywhere else. Message and artifact ids
+ * are UUIDs (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
  * lists TEAM_EXTENSION_URI in `extensions`.
  *
- * The store does not decide who may do what; the tools do (docs/a2a-design.md,
- * "Tools"). It does reject changes to a task in a terminal state, except the
- * monitor's stalled flags.
- *
- * The exported types and the methods below are what TaskTools, WorkerMonitor
- * and the tests use.
+ * The store does not decide who may do what; TaskService does (docs/a2a-local.md).
+ * It does reject changes to a task in a terminal state, except the monitor's
+ * stalled flags. TaskService, remote.ts (through follower.ts) and
+ * WorkerMonitor write tasks through it.
  */
 
 /** Content for a new message: plain text, or A2A parts. */
@@ -44,7 +41,7 @@ export type MessageContent = string | Part[];
 /** An artifact to attach. artifactId is generated if missing. */
 export type ArtifactInput = Omit<Artifact, 'artifactId'> & { artifactId?: string };
 
-export interface CreateTaskInput {
+interface CreateTaskInput {
   from: string;
   to: string;
   /** Absent for a remote (non-pane) member. */
@@ -80,7 +77,6 @@ export interface TaskFilter {
   from?: string;
   to?: string;
   states?: TaskState[];
-  ids?: string[];
   contextId?: string;
   /** Only tasks whose status.timestamp is at or after this (A2A ListTasks statusTimestampAfter). */
   statusTimestampAfter?: string;
@@ -111,8 +107,6 @@ export function summarize(text: string, max = 120): string {
   const line = text.trim().split(/\r?\n/, 1)[0].trim();
   return line.length > max ? `${line.slice(0, Math.max(0, max - 1)).trimEnd()}…` : line;
 }
-
-const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
 
 function toParts(content: MessageContent, what: string): Part[] {
   const parts: Part[] = typeof content === 'string' ? [{ text: content }] : content;
@@ -197,7 +191,7 @@ export default class TaskStore {
       taskId: task.id,
       role,
       parts: toParts(content, 'message'),
-      metadata: { [ITERM_META]: { from } satisfies ItermMessageMeta },
+      metadata: { [TEAM_EXTENSION_URI]: { from } satisfies ItermMessageMeta },
       extensions: [TEAM_EXTENSION_URI],
     };
     if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
@@ -206,7 +200,7 @@ export default class TaskStore {
 
   /** The log line, the task.updated event; called with the lock held. */
   private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
-    const meta = task.metadata![ITERM_META] as ItermTaskMeta;
+    const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
     const who = arrowTo ? `${by} → ${arrowTo}` : by;
     const line = `${clock(now)}  ${pad(who, 17)}  ${task.id} ${pad(label, 14)}  ${text}`.trimEnd() + '\n';
     appendFileSync(this.logPath(meta.projectId), line);
@@ -246,7 +240,7 @@ export default class TaskStore {
         contextId,
         status: { state: 'TASK_STATE_SUBMITTED', timestamp: stamp },
         history: [brief],
-        metadata: { [ITERM_META]: meta },
+        metadata: { [TEAM_EXTENSION_URI]: meta },
       };
       this.write(projectId, task);
       const text = summarize(messageText(brief));
@@ -281,11 +275,10 @@ export default class TaskStore {
       } catch {
         continue; // replaced or removed while we listed
       }
-      const meta = task.metadata?.[ITERM_META] as ItermTaskMeta | undefined;
+      const meta = task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined;
       if (filter.from !== undefined && meta?.from !== filter.from) continue;
       if (filter.to !== undefined && meta?.to !== filter.to) continue;
       if (filter.states && !filter.states.includes(task.status.state)) continue;
-      if (filter.ids && !filter.ids.includes(task.id)) continue;
       if (filter.contextId !== undefined && task.contextId !== filter.contextId) continue;
       if (after !== undefined && !(Date.parse(task.status.timestamp ?? '') >= after)) continue;
       let updated = 0;
@@ -317,9 +310,9 @@ export default class TaskStore {
     return withProjectLock(this.projectDir(projectId), () => {
       const task = this.read(projectId, taskId);
       if (!task) throw new Error(`TaskNotFoundError: task ${taskId} not found in project ${projectId}`);
-      const meta = task.metadata![ITERM_META] as ItermTaskMeta;
+      const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
       const hasContent = input.state !== undefined || input.message !== undefined || (input.artifacts?.length ?? 0) > 0;
-      if (hasContent && TERMINAL_STATES.includes(task.status.state)) {
+      if (hasContent && isTerminalState(task.status.state)) {
         throw new Error(`UnsupportedOperationError: task ${taskId} is ${toShortState(task.status.state)} and can't be changed`);
       }
       const flagsOnly = !hasContent && (input.stalled !== undefined || input.stallNudged !== undefined);
@@ -355,7 +348,7 @@ export default class TaskStore {
         if (input[key] === true) flags[key] = true;
         else if (input[key] === false) delete flags[key];
       }
-      task.metadata![ITERM_META] = flags;
+      task.metadata![TEAM_EXTENSION_URI] = flags;
 
       const fromSender = !isAssignee && input.by !== 'system';
       let label: string;

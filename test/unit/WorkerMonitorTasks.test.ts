@@ -6,13 +6,13 @@ import ProjectStore from '../../src/ProjectStore.js';
 import EventLog from '../../src/EventLog.js';
 import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../src/WorkerMonitor.js';
 import TaskStore from '../../src/TaskStore.js';
-import { ITERM_META, type Task, type TaskState } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, type Task, type TaskState } from '../../src/A2ATypes.js';
 import type { TaskFilter, UpdateTaskInput } from '../../src/TaskStore.js';
 import type { PaneRead } from '../../src/ItermScript.js';
 
 /** The iterm-mcp metadata of a task. */
 type Meta = { to: string; stalled?: boolean; stallNudged?: boolean; [key: string]: unknown };
-const metaOf = (task: Task | undefined) => task!.metadata![ITERM_META] as Meta;
+const metaOf = (task: Task | undefined) => task!.metadata![TEAM_EXTENSION_URI] as Meta;
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
   ...body.map(l => `     ${l}`),
@@ -40,7 +40,7 @@ class FakeTasks {
   add(id: string, to: string, state: TaskState = 'TASK_STATE_WORKING', toSessionId?: string) {
     this.tasks.push({
       id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm', role: 'ROLE_USER', parts: [] }],
-      metadata: { [ITERM_META]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
+      metadata: { [TEAM_EXTENSION_URI]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
     });
   }
   list(_projectId: string, filter: TaskFilter = {}) {
@@ -69,7 +69,6 @@ let home: string;
 let store: ProjectStore;
 let log: EventLog;
 let screens: Record<string, string>;
-let live: Set<string>;
 let tasks: FakeTasks;
 let taskStore: Pick<TaskStore, 'list' | 'update'>;
 let sent: Array<{ sessionId: string; text: string }>;
@@ -78,7 +77,6 @@ let sendOk: boolean;
 const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   store, log,
-  livePanes: async () => live,
   readScreens: fakeReads,
   now: () => t,
   tasks: taskStore,
@@ -95,7 +93,6 @@ beforeEach(() => {
   store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
   store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
   screens = { W1: box(['I read the files.']), W2: box(['Hi, on it.']) };
-  live = new Set(['W1', 'W2']);
   tasks = new FakeTasks();
   taskStore = tasks;
   sent = [];
@@ -139,9 +136,9 @@ describe('cost of a poll', () => {
     expect(tasks.listCalls).toBe(0);
   });
 
-  test('asks which panes are live only when a project has an agent session', async () => {
+  test('reads no panes when a project has no agent session', async () => {
     let asked = 0;
-    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreens: fakeReads, now: () => t, tasks }, {});
+    const m = new WorkerMonitor({ store, log, readScreens: async ids => { asked++; return fakeReads(ids); }, now: () => t, tasks }, {});
     store.removeSession('team', 'W1');
     store.removeSession('team', 'W2');
     store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
@@ -272,7 +269,6 @@ describe('stalled tasks', () => {
 
   test('the orchestrator is never nudged or flagged', async () => {
     store.addSession('team', { sessionId: 'O1', label: 'orchestrator', kind: 'agent' });
-    live.add('O1');
     screens.O1 = box(['Waiting.']);
     tasks.add('T-1', 'orchestrator');
     const m = monitor();

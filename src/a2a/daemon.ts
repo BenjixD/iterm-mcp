@@ -8,7 +8,6 @@ import ProjectStore, { defaultHome } from '../ProjectStore.js';
 import TaskStore from '../TaskStore.js';
 import EventLog from '../EventLog.js';
 import TaskService from './TaskService.js';
-import SessionIO from '../SessionIO.js';
 import AgentPanes from '../AgentPanes.js';
 import { PaneRead, defaultRunner, readPanes } from '../ItermScript.js';
 import SessionManager from '../SessionManager.js';
@@ -33,8 +32,8 @@ import type { OutgoingMessage, SendResult } from '../SessionIO.js';
  * (daemonClient.ts).
  */
 
-export const IDLE_MS = 30 * 60 * 1000;
-export const IDLE_CHECK_MS = 60 * 1000;
+const IDLE_MS = 30 * 60 * 1000;
+const IDLE_CHECK_MS = 60 * 1000;
 
 export interface DaemonOptions {
   home?: string;

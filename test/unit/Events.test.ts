@@ -7,7 +7,7 @@ import ProjectStore from '../../src/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../src/EventLog.js';
 import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../src/WorkerMonitor.js';
 import type { PaneRead } from '../../src/ItermScript.js';
-import { ITERM_META } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI } from '../../src/A2ATypes.js';
 import { EventHub, eventTypeList, serveStream } from '../../src/Events.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [
@@ -36,15 +36,13 @@ let home: string;
 let store: ProjectStore;
 let log: EventLog;
 let screens: Record<string, string>;
-let live: Set<string>;
 const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts: MonitorOptions & Partial<MonitorDeps> = {}) => new WorkerMonitor({
   store, log,
-  livePanes: async () => live,
   readScreens: fakeReads,
   now: opts.now,
   tasks: opts.tasks,
-  agentExited: opts.agentExited,
+  agentsExited: opts.agentsExited,
 }, opts);
 const names = (projectId = 'team') => log.entries(projectId).map(e => `${e.name}:${e.data.kind}`);
 
@@ -56,7 +54,6 @@ beforeEach(() => {
   store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
   store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
   screens = { W1: box(['Reading files'], { busy: true }), W2: box(['Hi, on it.']) };
-  live = new Set(['W1', 'W2']);
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
@@ -75,7 +72,7 @@ describe('EventLog', () => {
   test('resume reports a gap when events were trimmed, the log was reset, or they are older than maxAgeMs', () => {
     const small = new EventLog(home, { max: 5, keep: 3 });
     for (let i = 0; i < 6; i++) small.append('team', 'worker.attention', { i });
-    expect(small.firstSeq('team')).toBe(4);
+    expect(small.entries('team')[0]?.seq).toBe(4);
     expect(small.resume(['team'], { team: 1 })).toEqual({ start: { team: 3 }, truncated: true });
     expect(small.resume(['team'], { team: 5 })).toEqual({ start: { team: 5 }, truncated: false });
     // Behind the cursor (the log was reset): from the oldest entry kept.
@@ -118,7 +115,7 @@ describe('EventLog incremental reads', () => {
     for (let i = 0; i < 5; i++) writer.append('team', 'worker.attention', { i });
     expect(reader.after('team', 0).map(e => e.seq)).toEqual([1, 2, 3, 4, 5]);
     writer.append('team', 'worker.attention', { i: 5 }); // trims to seq 4..6
-    expect(writer.firstSeq('team')).toBe(4);
+    expect(writer.entries('team')[0]?.seq).toBe(4);
     expect(reader.after('team', 5).map(e => e.seq)).toEqual([6]);
     expect(reader.lastSeq('team')).toBe(6);
     writer.append('team', 'worker.attention', { i: 6 });
@@ -172,12 +169,12 @@ describe('WorkerMonitor', () => {
 
   test('one poll reads all of a project\'s agent panes with one call, last lines only', async () => {
     const calls: unknown[] = [];
-    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async (ids: string[], tail: number) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
+    const m = new WorkerMonitor({ store, log, readScreens: async (ids: string[], tail: number) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
     await m.poll();
     expect(calls).toEqual([[['W1', 'W2'], MONITOR_TAIL_LINES]]);
   });
 
-  test('one poll reads the agent panes of every project with one call, and needs no list of live panes', async () => {
+  test('one poll reads the agent panes of every project with one call', async () => {
     store.create({ name: 'Other' });
     store.addSession('other', { sessionId: 'W3', label: 'db', kind: 'agent' });
     screens.W3 = approvalScreen;
@@ -188,7 +185,7 @@ describe('WorkerMonitor', () => {
     expect(names('other')).toEqual(['worker.attention:approval']);
   });
 
-  test('a pane that is gone (reads as an error) is skipped, as if it were not live', async () => {
+  test('a pane that is gone (reads as an error) is skipped', async () => {
     delete screens.W1;
     screens.W2 = approvalScreen;
     const m = new WorkerMonitor({ store, log, readScreens: fakeReads }, {});
@@ -223,7 +220,7 @@ describe('WorkerMonitor', () => {
   test('a read that rejects as a whole writes nothing and is retried on the next poll', async () => {
     let fail = true;
     screens.W1 = approvalScreen;
-    const m = new WorkerMonitor({ store, log, livePanes: async () => live, readScreens: async ids => { if (fail) throw new Error('iTerm not running'); return fakeReads(ids); } }, {});
+    const m = new WorkerMonitor({ store, log, readScreens: async ids => { if (fail) throw new Error('iTerm not running'); return fakeReads(ids); } }, {});
     await m.poll(); await m.poll();
     expect(names()).toEqual([]);
     fail = false;
@@ -265,7 +262,7 @@ describe('WorkerMonitor', () => {
   test('an agent that stops working with its task still open is reported after stoppedMs', async () => {
     let t = 0;
     store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
-    const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [ITERM_META]: { to: 'api', toSessionId: 'W1' } } }];
+    const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [TEAM_EXTENSION_URI]: { to: 'api', toSessionId: 'W1' } } }];
     const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } as unknown as MonitorDeps['tasks'] });
     await m.poll(); await m.poll(); // W1 working
     screens.W1 = box(['I made the change.']);
@@ -290,7 +287,7 @@ describe('WorkerMonitor', () => {
   test('an agent that has exited (a shell runs in its pane) is attention once, and again after it came back and quit again', async () => {
     let exited = false;
     screens.W1 = '$ ls\nfile\n$ ';
-    const m = monitor({ agentExited: async id => id === 'W1' && exited });
+    const m = monitor({ agentsExited: async ids => new Set(ids.filter(id => id === 'W1' && exited)) });
     await m.poll(); await m.poll();
     expect(names()).toEqual([]);
     exited = true;
@@ -307,14 +304,6 @@ describe('WorkerMonitor', () => {
     screens.W1 = '$ ';
     await m.poll(); await m.poll();
     expect(names()).toEqual(['worker.attention:exited', 'worker.attention:exited']);
-  });
-
-  test('closed panes are skipped', async () => {
-    live = new Set();
-    screens.W1 = approvalScreen;
-    const m = monitor();
-    await m.poll(); await m.poll();
-    expect(names()).toEqual([]);
   });
 });
 

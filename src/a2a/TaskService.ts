@@ -4,17 +4,20 @@ import { markMessage } from '../Sender.js';
 import AgentPanes from '../AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../SessionIO.js';
 import TaskStore, { ArtifactInput, MessageContent, TaskEventData, summarize } from '../TaskStore.js';
+import { Args, str } from './args.js';
+import { MAX_WAIT_SECONDS, UPDATE_STATES } from './contracts.js';
 import type { RemoteGateway } from './contracts.js';
 import {
-  INTERRUPTED_STATES,
-  ITERM_META,
+  SHORT_STATES,
+  TEAM_EXTENSION_URI,
   ItermMessageMeta,
   Message,
   Part,
   ShortState,
   Task,
   TaskState,
-  TERMINAL_STATES,
+  isInterruptedState,
+  isTerminalState,
   itermMeta,
   messageText,
   toShortState,
@@ -32,21 +35,16 @@ import {
  * arguments of a call: the server maps the caller's token to it.
  */
 
-/** States an assignee may set with task_update. */
-export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
-/** States that need a message: the question, the result, the reason. */
+/** States that need a message (the question, the result, the reason), and whose change the sender must act on, so it gets a nudge if it is a worker. */
 const MESSAGE_STATES: readonly ShortState[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
-/** States whose change the sender must act on, so it gets a nudge if it is a worker. These are the same states that need a message; split this out if they ever differ. */
-const NUDGE_SENDER_STATES = MESSAGE_STATES;
 
-export const DEFAULT_PAGE_SIZE = 50;
-export const MAX_PAGE_SIZE = 100;
-export const DEFAULT_WAIT_SECONDS = 50;
-export const MAX_WAIT_SECONDS = 60;
+const DEFAULT_PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 100;
+const DEFAULT_WAIT_SECONDS = 50;
 const LAST_MESSAGE_MAX = 400;
 const ARTIFACT_VALUE_MAX = 200;
 
-export interface TaskServiceDeps {
+interface TaskServiceDeps {
   store?: TaskStore;
   projects?: ProjectStore;
   events?: EventLog;
@@ -85,31 +83,22 @@ export interface NudgeResult {
 }
 
 /** What task_send says when the recipient is the orchestrator, whose pane is never typed into. */
-export const ORCHESTRATOR_DELIVERY = {
+const ORCHESTRATOR_DELIVERY = {
   delivered: 'events' as const,
   note: 'Stored as submitted. The orchestrator is never typed into: it learns through task_wait and task.updated events. Not a failure; don\'t resend.',
 };
 
-export type Args = Record<string, unknown>;
-
-const SHORT_STATES: readonly ShortState[] = ['submitted', 'working', 'input-required', 'auth-required', 'completed', 'failed', 'canceled', 'rejected'];
-
-const isOpen = (state: TaskState) => !TERMINAL_STATES.includes(state);
-const needsClient = (state: TaskState) => INTERRUPTED_STATES.includes(state);
+const isOpen = (state: TaskState) => !isTerminalState(state);
 /** Done, or waiting on someone else: nothing more happens without them. */
-const settled = (state: TaskState) => !isOpen(state) || needsClient(state);
+const settled = (state: TaskState) => isTerminalState(state) || isInterruptedState(state);
+
+/** The text of a task_send message or an A2A message's parts. */
+function contentText(content: MessageContent): string {
+  return typeof content === 'string' ? content : messageText({ parts: content });
+}
 
 function cut(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
-function str(value: unknown, name: string, { required = false }: { required?: boolean } = {}): string | undefined {
-  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
-    if (required) throw new Error(`${name} is required`);
-    return undefined;
-  }
-  if (typeof value !== 'string') throw new Error(`${name} must be a string`);
-  return value;
 }
 
 /** A whole number, 0 or more, or undefined if not given. */
@@ -144,14 +133,14 @@ function lastMessageText(task: Task): string {
 }
 
 function writer(task: Task, message: Message): string {
-  const meta = message.metadata?.[ITERM_META] as Partial<ItermMessageMeta> | undefined;
+  const meta = message.metadata?.[TEAM_EXTENSION_URI] as Partial<ItermMessageMeta> | undefined;
   if (meta?.from) return meta.from;
   const t = itermMeta(task);
   return message.role === 'ROLE_AGENT' ? t.to : t.from;
 }
 
 /** The compact form task_wait returns per task: no history. */
-export function compactTask(task: Task) {
+function compactTask(task: Task) {
   const meta = itermMeta(task);
   return {
     id: task.id,
@@ -168,7 +157,7 @@ export function compactTask(task: Task) {
 }
 
 /** The whole task for task_get: state, history and artifacts, with short state names. */
-export function taskView(task: Task, historyLength?: number) {
+function taskView(task: Task, historyLength?: number) {
   const meta = itermMeta(task);
   let history = task.history ?? [];
   if (historyLength !== undefined) history = historyLength === 0 ? [] : history.slice(-historyLength);
@@ -293,7 +282,7 @@ export default class TaskService {
    * the orchestrator's pane (it learns through wait and events), and never
    * the caller's own.
    */
-  async nudge(caller: Caller, label: string, text: string): Promise<NudgeResult> {
+  private async nudge(caller: Caller, label: string, text: string): Promise<NudgeResult> {
     const sessionId = this.paneOf(caller.project, label);
     if (!sessionId || sessionId === this.paneOfCaller(caller)) return { nudged: false };
     if (this.agentExited && await this.agentExited(sessionId).catch(() => false)) {
@@ -315,7 +304,7 @@ export default class TaskService {
     }
   }
 
-  isRemote(project: Project, label: string): boolean {
+  private isRemote(project: Project, label: string): boolean {
     return project.sessions.some(s => s.label === label && s.kind === 'remote');
   }
 
@@ -327,7 +316,7 @@ export default class TaskService {
   }
 
   /** Remote members have no pane: the gateway sends the task and mirrors it as R-<n>. They are never nudged. */
-  async sendToRemote(caller: Caller, to: string, message: string, contextId: string | undefined) {
+  private async sendToRemote(caller: Caller, to: string, message: string, contextId: string | undefined) {
     try {
       const result = await this.gateway!.send({ projectId: caller.project.id, from: caller.label, to, message, ...(contextId ? { contextId } : {}) });
       return { taskId: result.taskId, to, nudged: false };
@@ -339,8 +328,7 @@ export default class TaskService {
   /** A reply on a mirrored R-<n> task goes to the remote agent through the gateway, which writes the store. Remote members have no pane, so nobody is nudged. */
   private async replyToRemote(caller: Caller, task: Task, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
     if (!this.gateway) throw new Error('UnsupportedOperationError: this daemon has no remote gateway');
-    const text = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message });
-    await this.gateway.reply({ projectId: caller.project.id, from: caller.label, taskId: task.id, message: text });
+    await this.gateway.reply({ projectId: caller.project.id, from: caller.label, taskId: task.id, message: contentText(message) });
     return { task: this.store.get(caller.project.id, task.id) ?? task, nudge: { nudged: false } };
   }
 
@@ -367,9 +355,8 @@ export default class TaskService {
       const problem = this.recipientProblem(caller, to);
       if (problem) return { to, nudged: false, error: problem };
       if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
-      const { task, nudged, error, warning, reason, exited, delivered, note } = await this.sendOne(caller, to, message, contextId);
-      if (!task) return { to, nudged: false, error };
-      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}), ...(delivered ? { delivered, note } : {}) };
+      const { task, ...nudge } = await this.sendOne(caller, to, message, contextId);
+      return task ? { taskId: task.id, to, ...nudge } : { to, ...nudge };
     }));
   }
 
@@ -396,8 +383,7 @@ export default class TaskService {
     } catch (error) {
       return { nudged: false, error: (error as Error).message };
     }
-    const brief = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
-    const n = await this.nudge(caller, to, `${task.id}: ${summarize(brief)} (task_get ${task.id})`);
+    const n = await this.nudge(caller, to, `${task.id}: ${summarize(contentText(message) || '(no text)')} (task_get ${task.id})`);
     return { task, ...n, ...(to === 'orchestrator' ? ORCHESTRATOR_DELIVERY : {}) };
   }
 
@@ -520,7 +506,7 @@ export default class TaskService {
     });
     const short = toShortState(updated.status.state);
     const result: Record<string, unknown> = { taskId, state: short };
-    if (state && NUDGE_SENDER_STATES.includes(state)) {
+    if (state && MESSAGE_STATES.includes(state)) {
       Object.assign(result, await this.nudge(caller, meta.from, `${taskId} ${state}: ${summarize(message!)}`));
     } else {
       result.nudged = false;
@@ -540,10 +526,9 @@ export default class TaskService {
     const updated = this.store.update(caller.project.id, taskId, {
       by: caller.label,
       message,
-      ...(needsClient(task.status.state) ? { state: toTaskState('working') } : {}),
+      ...(isInterruptedState(task.status.state) ? { state: toTaskState('working') } : {}),
     });
-    const text = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
-    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(text)} (task_get ${taskId})`) };
+    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(contentText(message) || '(no text)')} (task_get ${taskId})`) };
   }
 
   /** Cancels an open task as its sender or the orchestrator and tells the assignee to stop. The core of task_cancel, also used by the A2A server. */
@@ -578,10 +563,7 @@ export default class TaskService {
       if (!Array.isArray(args.taskIds)) throw new Error('taskIds must be an array of task ids');
       if (args.taskIds.length) {
         explicit = new Set(args.taskIds.map(String));
-        for (const id of explicit) {
-          const task = this.loadTask(caller, id);
-          if (!this.canSee(caller, task)) throw new Error(`Not allowed: ${id} is between ${itermMeta(task).from} and ${itermMeta(task).to}.`);
-        }
+        for (const id of explicit) this.readTask(caller, id);
       }
     }
 

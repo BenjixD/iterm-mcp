@@ -5,12 +5,14 @@ import { join } from 'node:path';
 import ProjectStore from '../../src/ProjectStore.js';
 import AgentLauncher from '../../src/AgentLauncher.js';
 import {
-  ORCHESTRATOR_LABEL, ORCHESTRATOR_ROLE, buildAgentCard, buildContextMessage, cardFolder, packageVersion, parseSkills, writeTeamArtifacts,
+  ORCHESTRATOR_LABEL, buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../src/AgentCard.js';
 import type { RunAppleScript } from '../../src/ItermScript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../src/A2ATypes.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';
+
+const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -264,7 +266,6 @@ describe('cards and context.json on disk', () => {
     const project = makeProject();
     store.addSession(project.id, { sessionId: 'PANE-3', label: '../evil/x', kind: 'agent' });
     store.addSession(project.id, { sessionId: 'PANE-4', label: '..', kind: 'agent' });
-    expect(cardFolder('..')).toBe('%2E%2E');
     expect(readdirSync(join(dir(project), 'agents')).sort()).toEqual(['%2E%2E', '..%2Fevil%2Fx', 'api', 'logs', 'orchestrator']);
     expect(existsSync(join(dir(project), 'evil'))).toBe(false);
     const context = readJson(dir(project), 'context.json');

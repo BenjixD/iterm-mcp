@@ -1,4 +1,4 @@
-import { TERMINAL_STATES, ITERM_META, messageText } from '../A2ATypes.js';
+import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText } from '../A2ATypes.js';
 import type { Artifact, ItermMessageMeta, Message, Part, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from '../A2ATypes.js';
 import type TaskStore from '../TaskStore.js';
 import type { A2AClient } from './client.js';
@@ -37,17 +37,11 @@ export function mapState(state: unknown): TaskState | undefined {
   return REMOTE_STATES[key];
 }
 
-export const isTerminal = (state: TaskState | undefined): boolean => state !== undefined && TERMINAL_STATES.includes(state);
-
-const PART_FIELDS = ['text', 'raw', 'url', 'data'] as const;
-
 /** The parts of a remote message that the store accepts (exactly one of text, raw, url, data each). */
-function usableParts(parts: unknown): Part[] {
+export function usableParts(parts: unknown): Part[] {
   if (!Array.isArray(parts)) return [];
   return parts.filter((p): p is Part => typeof p === 'object' && p !== null && PART_FIELDS.filter(f => (p as Part)[f] !== undefined).length === 1);
 }
-
-const textKey = (parts: Part[]) => messageText({ parts } as Message);
 
 export class TaskMirror {
   /** Remote message ids already in the local task. */
@@ -70,7 +64,7 @@ export class TaskMirror {
 
   localTerminal(): boolean {
     const task = this.local();
-    return !task || isTerminal(task.status.state);
+    return !task || isTerminalState(task.status.state);
   }
 
   /**
@@ -82,7 +76,7 @@ export class TaskMirror {
     this.primed = true;
     const counts = new Map<string, number>();
     for (const m of local.history ?? []) {
-      const from = (m.metadata?.[ITERM_META] as Partial<ItermMessageMeta> | undefined)?.from;
+      const from = (m.metadata?.[TEAM_EXTENSION_URI] as Partial<ItermMessageMeta> | undefined)?.from;
       if (from !== this.label) continue;
       const key = messageText(m);
       counts.set(key, (counts.get(key) ?? 0) + 1);
@@ -127,7 +121,7 @@ export class TaskMirror {
 
   applyMessage(message: Message): boolean {
     const local = this.local();
-    if (!local || isTerminal(local.status.state) || message.role !== 'ROLE_AGENT') return false;
+    if (!local || isTerminalState(local.status.state) || message.role !== 'ROLE_AGENT') return false;
     this.prime(local, [message]);
     return this.message(message);
   }
@@ -165,7 +159,7 @@ export class TaskMirror {
 
   private apply(delta: { history?: Message[]; status?: TaskStatus; artifacts?: Artifact[] }): boolean {
     const local = this.local();
-    if (!local || isTerminal(local.status.state)) return false;
+    if (!local || isTerminalState(local.status.state)) return false;
     const statusMessage = delta.status?.message && delta.status.message.role === 'ROLE_AGENT' ? delta.status.message : undefined;
     const agentMessages = (delta.history ?? []).filter(m => m.role === 'ROLE_AGENT');
     this.prime(local, statusMessage ? [...agentMessages, statusMessage] : agentMessages);
@@ -273,7 +267,7 @@ export class TaskFollower {
           const task = await client.getTask(remoteTaskId);
           changed = mirror.applyTask(task);
           this.options.onSuccess();
-          if (isTerminal(mapState(task.status.state)) || mirror.localTerminal()) break;
+          if (isTerminalState(mapState(task.status.state)) || mirror.localTerminal()) break;
           if (client.streaming && !this.noStream && !this.stopped) {
             changed = (await this.stream(client)) || changed;
             if (mirror.localTerminal()) break;

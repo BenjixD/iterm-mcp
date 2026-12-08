@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import ts from 'typescript';
 import TaskStore, { summarize } from '../../src/TaskStore.js';
 import EventLog, { withProjectLock } from '../../src/EventLog.js';
-import { ITERM_META, TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../src/A2ATypes.js';
+import { TEAM_EXTENSION_URI, TERMINAL_STATES, messageText, type Message, type Task } from '../../src/A2ATypes.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const P = 'proj';
@@ -21,7 +21,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 /** The iterm-mcp metadata of a task or message. */
-const meta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as Record<string, unknown>;
+const meta = (x: Task | Message | undefined) => x!.metadata![TEAM_EXTENSION_URI] as Record<string, unknown>;
 
 const brief = (text = 'Add retry to the billing client') => ({ from: 'orchestrator', to: 'p1', toSessionId: 'S1', message: text });
 const events = () => new EventLog(home).entries(P);
@@ -247,10 +247,8 @@ describe('list', () => {
     expect(store.list(P, { to: 'orchestrator' }).map(t => t.id)).toEqual(['T-3']);
     expect(store.list(P, { states: ['TASK_STATE_WORKING'] }).map(t => t.id)).toEqual(['T-1']);
     expect(store.list(P, { states: ['TASK_STATE_WORKING', 'TASK_STATE_SUBMITTED'] })).toHaveLength(3);
-    expect(store.list(P, { ids: ['T-3', 'T-2'] }).map(t => t.id)).toEqual(['T-2', 'T-3']);
     expect(store.list(P, { contextId: 'c1' }).map(t => t.id)).toEqual(['T-1', 'T-3']);
     expect(store.list(P, { from: 'orchestrator', states: ['TASK_STATE_SUBMITTED'] }).map(t => t.id)).toEqual(['T-2']);
-    expect(store.list(P, { ids: ['T-404'] })).toEqual([]);
     expect(store.list('nothing')).toEqual([]);
 
     const working = store.get(P, 'T-1')!.status.timestamp!;

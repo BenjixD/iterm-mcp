@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/ProjectStore.js';
 import TaskTools from '../../../src/TaskTools.js';
 import { ensureMemberToken } from '../../../src/a2a/members.js';
-import { type RemoteTokenOptions, TokenStore, hashToken, isTokenTool, issueRemoteToken, revokeRemoteToken, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/a2a/tokens.js';
+import { type RemoteTokenOptions, TokenStore, hashToken, issueRemoteToken, revokeRemoteToken } from '../../../src/a2a/tokens.js';
+import { isTokenTool, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/a2a/tokenTools.js';
 
 /** Tool results are plain JSON; the tests check what they need. */
 type Json = Record<string, any>;
@@ -221,7 +222,6 @@ describe('expiry and rotation', () => {
     now += 1;
     expect(clocked.lookup('team', issued.token)).toEqual({ status: 'expired', label: 'guest' });
     expect(clocked.resolve('team', issued.token)).toBeUndefined();
-    expect(clocked.verify('team', 'guest', issued.token)).toBe(false);
     expect(clocked.lookup('team', 'itm_nope')).toEqual({ status: 'unknown' });
   });
 

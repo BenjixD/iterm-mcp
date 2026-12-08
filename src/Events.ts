@@ -3,8 +3,7 @@ import { z } from 'zod';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from './ProjectStore.js';
-import type { WorkerEventName } from './WorkerMonitor.js';
-import { toShortState, type TaskState } from './A2ATypes.js';
+import { SHORT_STATES, TASK_STATES, toShortState, type TaskState } from './A2ATypes.js';
 
 /**
  * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
@@ -19,8 +18,8 @@ import { toShortState, type TaskState } from './A2ATypes.js';
  * after a restart gets what it missed. This process only tails the logs.
  */
 
-export const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
-export const SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId';
+const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';
+const SUBSCRIPTION_ID_KEY = 'io.modelcontextprotocol/subscriptionId';
 
 const NOT_FOUND = -32023;
 const INVALID_PARAMS = -32602;
@@ -39,13 +38,6 @@ const workerPayloadSchema = {
   required: ['projectId', 'label', 'sessionId', 'kind', 'state', 'confidence'],
 };
 
-const TASK_STATES: TaskState[] = [
-  'TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING', 'TASK_STATE_INPUT_REQUIRED', 'TASK_STATE_AUTH_REQUIRED',
-  'TASK_STATE_COMPLETED', 'TASK_STATE_FAILED', 'TASK_STATE_CANCELED', 'TASK_STATE_REJECTED',
-];
-
-const SHORT_STATES = TASK_STATES.map(toShortState);
-
 /** Matches TaskEventData (src/TaskStore.ts). */
 const taskPayloadSchema = {
   type: 'object',
@@ -57,7 +49,7 @@ const taskPayloadSchema = {
       type: 'object',
       description: 'The task\'s status after the change.',
       properties: {
-        state: { type: 'string', enum: TASK_STATES },
+        state: { type: 'string', enum: [...TASK_STATES] },
         timestamp: { type: 'string', description: 'ISO 8601 UTC.' },
       },
       required: ['state', 'timestamp'],
@@ -94,14 +86,12 @@ const taskInputSchema = {
   },
 };
 
-export type EventName = WorkerEventName | 'task.updated';
-
-export const EVENT_TYPES: Array<{ name: EventName; description: string; inputSchema: object; payloadSchema: object }> = [
+const EVENT_TYPES: Array<{ name: 'worker.attention' | 'task.updated'; description: string; inputSchema: object; payloadSchema: object }> = [
   { name: 'worker.attention', description: 'A worker needs someone to act: it is waiting on a permission or trust prompt, can\'t use its model, its agent has exited (the pane shows a shell), it stopped for 10 minutes with a task still open, or it went quiet on a task without updating it (stalled).', inputSchema, payloadSchema: workerPayloadSchema },
   { name: 'task.updated', description: 'A task between members of a project was created or changed: new task, state change, reply, artifact, or flagged stalled..', inputSchema: taskInputSchema, payloadSchema: taskPayloadSchema },
 ];
 
-export interface HubOptions {
+interface HubOptions {
   /** How often a stream checks the logs for new events. Default 1000. */
   tailMs?: number;
   /** How often a stream without a projectId looks for new projects. Default 5000. */
@@ -146,7 +136,7 @@ const StreamParams = z.object({
 
 type Notify = (notification: { method: string; params: Record<string, unknown> }) => Promise<void>;
 
-export interface StreamContext {
+interface StreamContext {
   id: string | number;
   signal: AbortSignal;
   notify: Notify;
@@ -162,7 +152,7 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
   if (projectId && !hub.store.get(projectId)) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown project: ${projectId}` });
   const labels = params.arguments?.labels;
   const states = params.arguments?.states?.map(s => s.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
-  const badState = states?.find(s => !(SHORT_STATES as string[]).includes(s));
+  const badState = states?.find(s => !(SHORT_STATES as readonly string[]).includes(s));
   if (badState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${badState}. Use one of ${SHORT_STATES.join(', ')}.` });
   const withMessage = params.arguments?.withMessage === true;
 

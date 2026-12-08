@@ -2,9 +2,11 @@ import { randomUUID } from 'node:crypto';
 import ProjectStore, { Project } from './ProjectStore.js';
 import { ownSessionId } from './ItermScript.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, ShortState, Task, toShortState } from './A2ATypes.js';
+import { Args, str } from './a2a/args.js';
 import { errorNameFor } from './a2a/client.js';
 import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from './a2a/contracts.js';
 import type { ExecutorMethod } from './a2a/contracts.js';
+import type { NudgeResult } from './a2a/TaskService.js';
 import { ensureDaemon } from './a2a/daemonClient.js';
 import { ensureMemberToken } from './a2a/members.js';
 
@@ -25,11 +27,10 @@ export function isTaskTool(name: string): name is TaskToolName {
   return (TASK_TOOL_NAMES as readonly string[]).includes(name);
 }
 
-/** For the tool schemas in index.ts; the daemon enforces them. */
-export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
-export const MAX_WAIT_SECONDS = 60;
+/** For the tool schemas (toolSchemas.ts); the daemon enforces them. */
+export { MAX_WAIT_SECONDS, UPDATE_STATES } from './a2a/contracts.js';
 
-export interface TaskToolsDeps {
+interface TaskToolsDeps {
   projects?: ProjectStore;
   /** The caller's pane. Default: ownSessionId(). */
   self?: () => string | undefined;
@@ -45,17 +46,7 @@ export interface Caller {
   pane: string;
 }
 
-type Args = Record<string, unknown>;
 type Json = Record<string, any>;
-
-function str(value: unknown, name: string, { required = false }: { required?: boolean } = {}): string | undefined {
-  if (value === undefined || value === null || (typeof value === 'string' && value.trim() === '')) {
-    if (required) throw new Error(`${name} is required`);
-    return undefined;
-  }
-  if (typeof value !== 'string') throw new Error(`${name} must be a string`);
-  return value;
-}
 
 /** Without the arguments that are not the daemon's: projectId, and unset values. */
 function params(args: Args, rename: Record<string, string> = {}): Json {
@@ -241,8 +232,7 @@ export default class TaskTools {
         const result = await this.send(port, caller.project.id, token, to, message, { contextId });
         const task = result.task as Task | undefined;
         if (!task?.id) throw new Error(`The A2A daemon did not return a task for ${to}.`);
-        const { nudged, error, warning, reason, exited, delivered, note } = nudgeOf(result);
-        return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}), ...(delivered ? { delivered, note } : {}) };
+        return { taskId: task.id, to, ...nudgeOf(result) };
       } catch (error) {
         return { to, nudged: false, error: (error as Error).message };
       }
@@ -289,7 +279,7 @@ function updateView(result: Json): Json {
 }
 
 /** The nudge outcome the daemon reports next to a task. */
-function nudgeOf(result: Json): { nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true; delivered?: 'events'; note?: string } {
+function nudgeOf(result: Json): NudgeResult {
   const nudge = (result.nudge ?? {}) as Json;
   return {
     nudged: nudge.nudged === true,

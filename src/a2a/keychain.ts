@@ -18,7 +18,7 @@ interface RunResult {
 }
 
 /** Runs `security` with these arguments, writing `input` to its stdin if given. Tests inject a fake. */
-export type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
+type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
 
 const runSecurity: SecurityRunner = (args, input) =>
   new Promise(resolve => {

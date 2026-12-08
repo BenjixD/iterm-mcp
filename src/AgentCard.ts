@@ -26,7 +26,7 @@ import { slugify } from './ProjectStore.js';
  */
 
 export const ORCHESTRATOR_LABEL = 'orchestrator';
-export const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
+const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
 
 const MODES = ['text/plain', 'application/json'];
 
@@ -47,7 +47,7 @@ export function packageVersion(): string {
 }
 
 /** Folder name for a member's card: its label, made safe as one path segment. */
-export function cardFolder(label: string): string {
+function cardFolder(label: string): string {
   const encoded = encodeURIComponent(label);
   return /^\.+$/.test(encoded) ? encoded.replace(/\./g, '%2E') : encoded;
 }
@@ -114,7 +114,7 @@ export function writeRemoteCard(dir: string, label: string, card: AgentCard): vo
 }
 
 /** The stored card of a remote member, or undefined if there is none yet. */
-export function readRemoteCard(dir: string, label: string): AgentCard | undefined {
+function readRemoteCard(dir: string, label: string): AgentCard | undefined {
   try {
     const card = JSON.parse(readFileSync(join(dir, cardRelativePath(label)), 'utf8'));
     return card && typeof card === 'object' && Array.isArray(card.supportedInterfaces) ? card as AgentCard : undefined;
@@ -244,21 +244,18 @@ export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{
 const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** True if a remote member's card was never fetched or is older than a day. */
-export function cardIsStale(member: ProjectSession, now: number = Date.now()): boolean {
+function cardIsStale(member: ProjectSession, now: number = Date.now()): boolean {
   const fetched = Date.parse(member.remote?.cardFetchedAt ?? '');
   return !(now - fetched < CARD_MAX_AGE_MS);
 }
 
-export interface RefreshCardOptions {
+interface RefreshCardOptions {
   fetch?: typeof fetch;
   now?: () => number;
-  /** Re-fetch even if the stored card is fresh. */
-  force?: boolean;
 }
 
 /**
- * Re-fetches a remote member's card if it is older than a day (or `force`)
- * and stores it. Returns the card in use. If the fetch fails the stored card
+ * Re-fetches a remote member's card if it is older than a day and stores it. Returns the card in use. If the fetch fails the stored card
  * stays, and the error is thrown only when there is none.
  */
 export async function refreshCard(projects: ProjectStore, projectId: string, label: string, options: RefreshCardOptions = {}): Promise<AgentCard | undefined> {
@@ -267,8 +264,9 @@ export async function refreshCard(projects: ProjectStore, projectId: string, lab
   const now = options.now?.() ?? Date.now();
   const dir = join(projects.home, 'projects', projectId);
   const stored = readRemoteCard(dir, label);
-  if (stored && !options.force && !cardIsStale(member, now)) return stored;
+  if (stored && !cardIsStale(member, now)) return stored;
   try {
+    // Loaded here so the card builders above don't pull in the HTTP client.
     const { fetchAgentCard } = await import('./a2a/client.js');
     const card = await fetchAgentCard(member.remote.cardUrl, { fetch: options.fetch });
     projects.setRemoteCard(projectId, label, card, new Date(now).toISOString());
