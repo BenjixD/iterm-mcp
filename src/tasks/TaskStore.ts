@@ -112,8 +112,39 @@ function checkProjectId(projectId: string): void {
   if (!safeId(projectId)) throw new Error(`Invalid project id: ${JSON.stringify(projectId)}`);
 }
 
-const pad = (s: string, n: number) => s.padEnd(n);
-const clock = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+const clockTime = (date: Date) => [date.getHours(), date.getMinutes(), date.getSeconds()].map(part => String(part).padStart(2, '0')).join(':');
+
+/** The artifacts of `inputs` as stored ones, with ids that are new in `task`. */
+function newArtifacts(task: Task, inputs: ArtifactInput[]): Artifact[] {
+  const known = new Set((task.artifacts ?? []).map(artifact => artifact.artifactId));
+  return inputs.map(input => {
+    const artifactId = input.artifactId ?? randomUUID();
+    if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${task.id}`);
+    known.add(artifactId);
+    return { ...input, artifactId, parts: toParts(input.parts, 'artifact') };
+  });
+}
+
+/** The task's iterm metadata after an update: any update clears the stalled flags unless it only sets flags (the monitor). */
+function flagsAfter(meta: ItermTaskMeta, input: UpdateTaskInput, flagsOnly: boolean): ItermTaskMeta {
+  const flags: ItermTaskMeta = { ...meta };
+  if (!flagsOnly) {
+    delete flags.stalled;
+    delete flags.stallNudged;
+  }
+  for (const key of ['stalled', 'stallNudged'] as const) {
+    if (input[key] === true) flags[key] = true;
+    else if (input[key] === false) delete flags[key];
+  }
+  return flags;
+}
+
+/** The short word the team log shows for a change. */
+function changeLabel(input: UpdateTaskInput, hasMessage: boolean, flagsOnly: boolean, fromSender: boolean): string {
+  if (flagsOnly) return input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
+  if (input.state !== undefined) return fromSender && hasMessage && input.state === 'TASK_STATE_WORKING' ? 'reply' : toTaskStateName(input.state);
+  return hasMessage && fromSender ? 'reply' : 'update';
+}
 
 export default class TaskStore {
   private readonly home: string;
@@ -183,7 +214,7 @@ export default class TaskStore {
   private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
     const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
     const who = arrowTo ? `${by} → ${arrowTo}` : by;
-    const line = `${clock(now)}  ${pad(who, 17)}  ${task.id} ${pad(label, 14)}  ${text}`.trimEnd() + '\n';
+    const line = `${clockTime(now)}  ${who.padEnd(17)}  ${task.id} ${label.padEnd(14)}  ${text}`.trimEnd() + '\n';
     appendFileSync(this.logPath(meta.projectId), line);
     const data: TaskEventData = {
       projectId: meta.projectId,
@@ -278,14 +309,10 @@ export default class TaskStore {
   }
 
   /**
-   * Applies the change under the project lock, sets status.timestamp when the
-   * state changes, clears stalled/stallNudged unless the input sets them,
-   * writes the log line and a task.updated event. Throws if the task doesn't
-   * exist, or is terminal and the change is more than the stalled flags.
-   *
-   * Naming a state, even the current one, is a new status: it gets a new
-   * timestamp and the message as status.message. An input that only sets
-   * stalled or stallNudged (the monitor) leaves the other flag as it is.
+   * Applies the change under the project lock and writes the log line and a
+   * task.updated event. Naming a state, even the current one, is a new status:
+   * new timestamp, and the message becomes status.message. Throws if the task
+   * doesn't exist, or is terminal and the change is more than the stalled flags.
    */
   update(projectId: string, taskId: string, input: UpdateTaskInput): Task {
     return withProjectLock(this.projectDir(projectId), () => {
@@ -305,14 +332,7 @@ export default class TaskStore {
         ? undefined
         : this.message(task, isAssignee ? 'ROLE_AGENT' : 'ROLE_USER', input.by, input.message);
 
-      const added: Artifact[] = [];
-      const known = new Set((task.artifacts ?? []).map(a => a.artifactId));
-      for (const a of input.artifacts ?? []) {
-        const artifactId = a.artifactId ?? randomUUID();
-        if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${taskId}`);
-        known.add(artifactId);
-        added.push({ ...a, artifactId, parts: toParts(a.parts, 'artifact') });
-      }
+      const added = newArtifacts(task, input.artifacts ?? []);
 
       if (message) task.history = [...(task.history ?? []), message];
       if (added.length) task.artifacts = [...(task.artifacts ?? []), ...added];
@@ -320,23 +340,11 @@ export default class TaskStore {
         task.status = { state: input.state, ...(message ? { message } : {}), timestamp: stamp };
       }
 
-      const flags: Record<string, unknown> = { ...meta };
-      if (!flagsOnly) {
-        delete flags.stalled;
-        delete flags.stallNudged;
-      }
-      for (const key of ['stalled', 'stallNudged'] as const) {
-        if (input[key] === true) flags[key] = true;
-        else if (input[key] === false) delete flags[key];
-      }
+      const flags = flagsAfter(meta, input, flagsOnly);
       task.metadata![TEAM_EXTENSION_URI] = flags;
 
       const fromSender = !isAssignee && input.by !== 'system';
-      let label: string;
-      if (flagsOnly) label = input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
-      else if (input.state !== undefined) {
-        label = fromSender && message && input.state === 'TASK_STATE_WORKING' ? 'reply' : toTaskStateName(input.state);
-      } else label = message && fromSender ? 'reply' : 'update';
+      const label = changeLabel(input, Boolean(message), flagsOnly, fromSender);
 
       // The arrow marks a change addressed to the other side: a question, a reply, a cancel.
       const directed = ['input-required', 'auth-required', 'reply'].includes(label) || (label === 'canceled' && fromSender);
