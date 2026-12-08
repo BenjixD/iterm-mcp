@@ -11,7 +11,7 @@ import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from "../../a2a/remote.js";
 import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../../agents/fanout.js";
 import { optionalString, parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
-import { agentPaneIds, markOtherTabs } from "./panes.js";
+import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";
 
@@ -56,7 +56,7 @@ export const launchAgents: Handler = async (args) => {
     wait: async ids => {
       const results = await new SessionIO().wait({
         sessionIds: ids, ...HEALTH_CHECK, returnOnApproval: true,
-        waitThroughApprovals: false, returnWhen: "all", newOnly: true, agentPanes: agentPaneIds(),
+        waitThroughApprovals: false, returnWhen: "all", newOnly: true, agentPanes: sessionIdsOfAgents(),
       });
       await markOtherTabs(results);
       return results;

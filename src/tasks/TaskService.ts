@@ -1,4 +1,5 @@
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../events/EventLog.js';
+import { findMemberByLabel } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { markMessage } from './sender.js';
@@ -248,7 +249,7 @@ export default class TaskService {
   /** The caller `label` in a project. Throws if the project or the member doesn't exist. */
   caller(projectId: string, label: string): Caller {
     const project = this.projects.requireProject(projectId);
-    if (label !== ORCHESTRATOR_LABEL && !project.sessions.some(s => s.label === label)) {
+    if (!findMemberByLabel(project, label)) {
       throw new Error(`${label} is not a member of project ${projectId}.`);
     }
     return { project, label };
@@ -257,7 +258,7 @@ export default class TaskService {
   /** The pane a caller works in, if it has one. */
   private paneOfCaller(caller: Caller): string | undefined {
     const { project, label } = caller;
-    return label === ORCHESTRATOR_LABEL ? project.orchestratorSessionId : project.sessions.find(s => s.label === label)?.sessionId;
+    return findMemberByLabel(project, label)?.sessionId || undefined;
   }
 
   private loadTask(caller: Caller, taskId: string): Task {
@@ -275,8 +276,8 @@ export default class TaskService {
   /** The agent pane of a member, or undefined for the orchestrator, shells and unknown labels. */
   private paneOf(project: Project, label: string): string | undefined {
     if (label === ORCHESTRATOR_LABEL) return undefined;
-    const member = project.sessions.find(s => s.label === label && s.kind === 'agent');
-    if (!member || member.sessionId === project.orchestratorSessionId) return undefined;
+    const member = findMemberByLabel(project, label);
+    if (member?.kind !== 'agent' || member.sessionId === project.orchestratorSessionId) return undefined;
     return member.sessionId;
   }
 
@@ -308,7 +309,7 @@ export default class TaskService {
   }
 
   private isRemote(project: Project, label: string): boolean {
-    return project.sessions.some(s => s.label === label && s.kind === 'remote');
+    return findMemberByLabel(project, label)?.kind === 'remote';
   }
 
   /** Why a remote member can't be given a task, if it can't. */
@@ -394,7 +395,7 @@ export default class TaskService {
   recipientProblem(caller: Caller, to: string): string | undefined {
     if (to === caller.label) return `You can't send a task to yourself (${to}).`;
     if (to === ORCHESTRATOR_LABEL) return undefined;
-    const member = caller.project.sessions.find(s => s.label === to);
+    const member = findMemberByLabel(caller.project, to);
     if (!member) return `${to} is not a member of project ${caller.project.id}.`;
     if (member.kind === 'remote') return this.remoteProblem(member);
     if (member.kind !== 'agent') return `${to} is a shell pane, not an agent; tasks go to agents.`;

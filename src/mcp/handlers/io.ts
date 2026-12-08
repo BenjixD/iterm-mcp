@@ -4,6 +4,7 @@ import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
+import { workersOf } from "../../projects/members.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { markMessage, senderMarkFor } from "../../tasks/sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
@@ -11,7 +12,7 @@ import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";
 import { formatWaitResults } from "../../terminal/waitFormat.js";
 import { clamp, optionalString, requireSessionId } from "./args.js";
-import { agentPaneIds, markOtherTabs } from "./panes.js";
+import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
 export const writeToTerminal: Handler = async (args) => {
@@ -22,7 +23,7 @@ export const writeToTerminal: Handler = async (args) => {
     sessionId ? senderMarkFor(sessionId) : null
   );
   if (sessionId) {
-    const agent = new ProjectStore().findMemberBySessionId(sessionId)?.session;
+    const agent = new ProjectStore().findMembership(sessionId)?.member;
     if (agent?.kind === "agent" && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
   }
   const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
@@ -55,7 +56,7 @@ export const sendToSessions: Handler = async (args) => {
       if (mark) marks.set(sessionId, mark.sender);
       return { sessionId, text: markMessage(String(m?.text ?? ""), mark) };
     }),
-    { collapseNewlines: args.collapseNewlines !== false, agentPanes: agentPaneIds(store) }
+    { collapseNewlines: args.collapseNewlines !== false, agentPanes: sessionIdsOfAgents(store) }
   );
   const sent = results.filter(r => r.ok).length;
   const unsent = results.filter(r => r.possiblyUnsent).map(r => r.sessionId);
@@ -86,7 +87,7 @@ export const waitForSessions: Handler = async (args) => {
     maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
     returnWhen: args.returnWhen === "any" ? "any" : "all",
     newOnly: args.newOnly !== false,
-    agentPanes: agentPaneIds(),
+    agentPanes: sessionIdsOfAgents(),
   });
   await markOtherTabs(results);
   return text(formatWaitResults(results, "wait_for_sessions"));
@@ -105,8 +106,8 @@ export const watchProject: Handler = async (args) => {
   const self = ownSessionId();
   const labels = new Map<string, string>();
   for (const p of projects) {
-    for (const s of p.sessions) {
-      if (s.kind === "agent" && live.has(s.sessionId) && s.sessionId !== self) labels.set(s.sessionId, projects.length > 1 ? `${p.id}/${s.label}` : s.label);
+    for (const worker of workersOf(p)) {
+      if (live.has(worker.sessionId) && worker.sessionId !== self) labels.set(worker.sessionId, projects.length > 1 ? `${p.id}/${worker.label}` : worker.label);
     }
   }
   for (const id of extra) if (!labels.has(id) && id !== self) labels.set(id, id);
@@ -118,7 +119,7 @@ export const watchProject: Handler = async (args) => {
     waitThroughApprovals: args.waitThroughApprovals === true,
     maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,
     returnWhen: "any",
-    agentPanes: agentPaneIds(store),
+    agentPanes: sessionIdsOfAgents(store),
   });
   await markOtherTabs(results);
   return text(formatWaitResults(results, "watch_project", labels));

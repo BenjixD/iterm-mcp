@@ -1,7 +1,6 @@
+import { findMemberBySessionId, workersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
 import { ownSessionId } from '../terminal/caller.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Works out who is sending a message, so the receiving agent can tell the
@@ -23,15 +22,6 @@ export interface SenderMark {
   sender: string;
 }
 
-function findMembership(projects: Project[], sessionId: string): { project: Project; label: string } | undefined {
-  for (const project of projects) {
-    if (project.orchestratorSessionId === sessionId) return { project, label: ORCHESTRATOR_LABEL };
-    const member = project.sessions.find(s => s.sessionId === sessionId);
-    if (member) return { project, label: member.label };
-  }
-  return undefined;
-}
-
 /**
  * The marker to put in front of a message to `targetSessionId`, or null if
  * the target isn't an agent in a project (a shell pane must get its text
@@ -43,23 +33,16 @@ export function senderMarkFor(
   self: string | undefined = ownSessionId()
 ): SenderMark | null {
   const projects = store.list();
-  const targetProject = projects.find(p => p.sessions.some(s => s.sessionId === targetSessionId && s.kind === 'agent'));
+  const targetProject = projects.find(p => workersOf(p).some(worker => worker.sessionId === targetSessionId));
   if (!targetProject) return null;
 
   // Prefer the sender's role in the target's own project.
   let sender = 'unregistered session';
   if (self) {
-    if (targetProject.orchestratorSessionId === self) {
-      sender = ORCHESTRATOR_LABEL;
-    } else {
-      const member = targetProject.sessions.find(s => s.sessionId === self);
-      if (member) {
-        sender = member.label;
-      } else {
-        const elsewhere = findMembership(projects, self);
-        if (elsewhere) sender = `${elsewhere.label} of project ${elsewhere.project.id}`;
-      }
-    }
+    const here = findMemberBySessionId(targetProject, self);
+    const elsewhere = here ? undefined : store.findMembership(self);
+    if (here) sender = here.label;
+    else if (elsewhere) sender = `${elsewhere.member.label} of project ${elsewhere.project.id}`;
   }
   return { sender, prefix: `[from ${sender}] ` };
 }

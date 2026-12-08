@@ -1,13 +1,14 @@
 // Handler helpers that look at live panes and the project registry together: which panes hold agents, which show the wrong tab, which were closed.
 import { checkOpencodeTab, type TabCheck } from "../../agents/opencodeCaller.js";
 import { dropMemberToken } from "../../auth/members.js";
+import { workersOf } from "../../projects/members.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import type { WaitResult } from "../../terminal/PaneWaiter.js";
 
-/** The panes registered as agents in any project: checked for an agent that has quit. */
-export function agentPaneIds(store = new ProjectStore()): string[] {
-  return store.list().flatMap(project => project.sessions.filter(s => s.kind === "agent").map(s => s.sessionId));
+/** The panes of every project's workers, to check whether an agent has quit. */
+export function sessionIdsOfAgents(store = new ProjectStore()): string[] {
+  return store.list().flatMap(project => workersOf(project).map(worker => worker.sessionId));
 }
 
 /** Each pane to the opencode session its agent was launched on. */
@@ -53,8 +54,8 @@ export function forgetClosedPanes(paneIds: string[]): void {
   store.forgetAgentPanes(paneIds);
   const closed = new Set(paneIds);
   for (const project of store.list()) {
-    for (const session of project.sessions) {
-      if (session.kind === "agent" && closed.has(session.sessionId)) dropMemberToken(project.id, session.label, store.home);
+    for (const worker of workersOf(project)) {
+      if (closed.has(worker.sessionId)) dropMemberToken(project.id, worker.label, store.home);
     }
   }
 }

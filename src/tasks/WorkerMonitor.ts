@@ -2,8 +2,9 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
 import type { WorkerEventData } from '../events/types.js';
+import { workersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
+import type { Member, Project } from '../projects/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/paneReads.js';
 import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
@@ -136,10 +137,10 @@ export default class WorkerMonitor {
 
   /** Looks at every live agent pane of the given projects (all if omitted) once. Returns the events written. */
   async poll(projectIds?: string[]): Promise<number> {
-    const projects = this.deps.store.list().filter(p => (!projectIds || projectIds.includes(p.id)) && p.sessions.some(s => s.kind === 'agent'));
+    const projects = this.deps.store.list().filter(p => (!projectIds || projectIds.includes(p.id)) && workersOf(p).length > 0);
     if (projects.length === 0) return 0;
     // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
-    const agentsOf = new Map(projects.map(p => [p.id, p.sessions.filter(s => s.kind === 'agent')]));
+    const agentsOf = new Map(projects.map(p => [p.id, workersOf(p)]));
     const ids = [...new Set([...agentsOf.values()].flatMap(agents => agents.map(a => a.sessionId)))];
     if (ids.length === 0) return 0;
     // One read for every project. Panes that are gone come back as errors and are skipped.
@@ -290,7 +291,7 @@ export default class WorkerMonitor {
    */
   private async checkTasks(
     project: Project,
-    agent: Project['sessions'][number],
+    agent: Member,
     reading: PaneReading,
     approval: string | null,
     pane: PaneMemory,

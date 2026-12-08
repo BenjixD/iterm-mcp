@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import type { Project, Member } from '../projects/types.js';
+import { findMemberByLabel } from '../projects/members.js';
+import type { Project } from '../projects/types.js';
 import type TaskService from '../tasks/TaskService.js';
 import type { Caller, NudgeResult } from '../tasks/TaskService.js';
 import { PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toShortState } from './types.js';
@@ -43,11 +43,6 @@ export interface MethodDeps {
   streamDeps: StreamDeps;
   /** How long SendMessage holds a request until the task settles. */
   holdMs: number;
-}
-
-/** The member `label` of the project: the orchestrator (a string) or a session. */
-export function findMember(project: Project, label: string): Member | typeof ORCHESTRATOR_LABEL | undefined {
-  return label === ORCHESTRATOR_LABEL ? ORCHESTRATOR_LABEL : project.sessions.find(s => s.label === label);
 }
 
 function textParam(params: Params, name: string): string {
@@ -130,8 +125,8 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
       if (contextId && known.contextId && contextId !== known.contextId) throw invalidParams(`message.contextId ${contextId} does not match the task's context`);
       ({ task, nudge } = await service.replyTo(caller, message.taskId, parts));
     } else {
-      const to = findMember(project, target);
-      if (typeof to === 'object' && to.kind === 'remote') {
+      const to = findMemberByLabel(project, target);
+      if (to?.kind === 'remote') {
         if (!to.remote?.cardUrl || !gateway) throw invalidParams(`${target} is a remote member that can't be given tasks`);
         const text = messageText({ parts });
         if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');

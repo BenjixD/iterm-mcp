@@ -7,6 +7,7 @@ import {
 } from '../a2a/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { ORCHESTRATOR_LABEL, slugify } from '../shared/ids.js';
+import { membersOf } from './members.js';
 import type { Project, Member, ProjectSkill } from './types.js';
 
 /**
@@ -26,7 +27,6 @@ import type { Project, Member, ProjectSkill } from './types.js';
  * src/a2a/remoteCards.ts).
  */
 
-const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
 
 const MODES = ['text/plain', 'application/json'];
 
@@ -80,15 +80,16 @@ export function parseSkills(value: unknown): ProjectSkill[] | undefined {
   });
 }
 
-function memberDescription(member: Member | typeof ORCHESTRATOR_LABEL): string {
-  if (typeof member === 'string') return ORCHESTRATOR_ROLE;
+const teamRole = (member: Member) => (member.label === ORCHESTRATOR_LABEL ? 'orchestrator' : 'worker');
+
+function memberDescription(member: Member): string {
   return member.role?.trim() || member.notes?.trim() || (member.kind === 'shell' ? 'Shell pane' : member.kind === 'remote' ? 'Remote A2A agent' : 'Agent worker');
 }
 
-function skillsFor(project: Project, member: Member | typeof ORCHESTRATOR_LABEL, label: string, description: string): AgentSkill[] {
-  const given = typeof member === 'string' ? [] : member.skills ?? [];
+function skillsFor(project: Project, member: Member, description: string): AgentSkill[] {
+  const given = member.skills ?? [];
   if (!given.length) {
-    return [{ id: label, name: label, description, tags: [project.id, typeof member === 'string' ? 'orchestrator' : 'worker'] }];
+    return [{ id: member.label, name: member.label, description, tags: [project.id, teamRole(member)] }];
   }
   const used = new Set<string>();
   return given.map(s => {
@@ -124,13 +125,12 @@ export function readRemoteCard(dir: string, label: string): AgentCard | undefine
 }
 
 /**
- * The Agent Card of one member: a project session, or "orchestrator" for the
- * orchestrator's. `stored` is the card a remote member published; it is used
- * as it is.
+ * The Agent Card of one member. `stored` is the card a remote member
+ * published; it is used as it is.
  */
-export function buildAgentCard(project: Project, member: Member | typeof ORCHESTRATOR_LABEL, stored?: AgentCard): AgentCard {
-  if (stored && typeof member !== 'string' && member.kind === 'remote') return stored;
-  const label = typeof member === 'string' ? member : member.label;
+export function buildAgentCard(project: Project, member: Member, stored?: AgentCard): AgentCard {
+  if (stored && member.kind === 'remote') return stored;
+  const { label } = member;
   const description = memberDescription(member);
   return {
     name: label,
@@ -149,24 +149,21 @@ export function buildAgentCard(project: Project, member: Member | typeof ORCHEST
         uri: TEAM_EXTENSION_URI,
         description: 'iterm-mcp team membership: project, and orchestrator or worker.',
         required: false,
-        params: { projectId: project.id, member: typeof member === 'string' ? 'orchestrator' : 'worker' },
+        params: { projectId: project.id, member: teamRole(member) },
       }],
     },
     defaultInputModes: [...MODES],
     defaultOutputModes: [...MODES],
-    skills: skillsFor(project, member, label, description),
+    skills: skillsFor(project, member, description),
   };
 }
 
 /** Every member's card, the orchestrator's first. Pass the project folder `dir` to use the stored cards of remote members. */
 export function buildAgentCards(project: Project, dir?: string): Array<{ label: string; card: AgentCard }> {
-  return [
-    { label: ORCHESTRATOR_LABEL, card: buildAgentCard(project, ORCHESTRATOR_LABEL) },
-    ...project.sessions.map(s => ({
-      label: s.label,
-      card: buildAgentCard(project, s, dir && s.kind === 'remote' ? readRemoteCard(dir, s.label) : undefined),
-    })),
-  ];
+  return membersOf(project).map(member => ({
+    label: member.label,
+    card: buildAgentCard(project, member, dir && member.kind === 'remote' ? readRemoteCard(dir, member.label) : undefined),
+  }));
 }
 
 /** The shared context as an A2A Message: the context markdown, then the project and its members as data. Pass `cards` if you have built them already. */

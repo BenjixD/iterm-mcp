@@ -1,5 +1,6 @@
 // The task_* MCP tools: thin clients of the A2A daemon, acting as the member whose pane makes the call.
 import { randomUUID } from 'node:crypto';
+import { findMemberBySessionId } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { ownSessionId } from '../terminal/caller.js';
@@ -121,11 +122,7 @@ export default class TaskTools {
     const memberships: Caller[] = [];
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
-      if (project.orchestratorSessionId === pane) {
-        memberships.push({ project, label: ORCHESTRATOR_LABEL, pane });
-        continue;
-      }
-      const member = project.sessions.find(s => s.sessionId === pane);
+      const member = findMemberBySessionId(project, pane);
       if (member) memberships.push({ project, label: member.label, pane });
     }
     if (projectId !== undefined) {

@@ -7,6 +7,7 @@ import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import {
   buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../../src/projects/agentCard.js';
+import { findMemberByLabel, membersOf } from '../../../src/projects/members.js';
 import { ORCHESTRATOR_LABEL } from '../../../src/shared/ids.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../../src/a2a/types.js';
@@ -86,7 +87,7 @@ function makeProject() {
 describe('buildAgentCard', () => {
   test('the orchestrator card', () => {
     const project = makeProject();
-    const card = buildAgentCard(project, ORCHESTRATOR_LABEL);
+    const card = buildAgentCard(project, findMemberByLabel(project, ORCHESTRATOR_LABEL)!);
     expectValidCard(card);
     expect(card).toMatchObject({
       name: 'orchestrator',
@@ -149,12 +150,12 @@ describe('buildAgentCard', () => {
   test('version is the package.json version', () => {
     const pkg = JSON.parse(readFileSync(join(process.cwd(), 'package.json'), 'utf8'));
     expect(packageVersion()).toBe(pkg.version);
-    expect(buildAgentCard(makeProject(), ORCHESTRATOR_LABEL).version).toBe(pkg.version);
+    expect(buildAgentCard(makeProject(), findMemberByLabel(makeProject(), ORCHESTRATOR_LABEL)!).version).toBe(pkg.version);
   });
 
   test('has no pane ids, paths or other local data', () => {
     const project = makeProject();
-    for (const member of [ORCHESTRATOR_LABEL, ...project.sessions] as const) {
+    for (const member of membersOf(project)) {
       const json = JSON.stringify(buildAgentCard(project, member));
       expect(json).not.toMatch(/PANE-|ORCH-PANE|sessionId|workingDirectory|briefPath|\/Users\/|\/d\/billing/);
     }

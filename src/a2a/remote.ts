@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { buildContextMessage } from '../projects/agentCard.js';
 import EventLog from '../events/EventLog.js';
 import type { WorkerEventData } from '../events/types.js';
+import { findMemberByLabel } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Member } from '../projects/types.js';
 import TaskStore from '../tasks/TaskStore.js';
@@ -82,11 +83,11 @@ export async function addRemoteAgent(input: AddRemoteAgentInput, deps: AddRemote
   if (!label) throw new Error('label is required');
   if (label === ORCHESTRATOR_LABEL) throw new Error('"orchestrator" is reserved; pick another label.');
   const project = projects.requireProject(input.projectId);
-  const clash = project.sessions.find(s => s.label === label && s.kind !== 'remote');
-  if (clash) throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);
+  const clash = findMemberByLabel(project, label);
+  if (clash && clash.kind !== 'remote') throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);
 
   const card = await fetchAgentCard(input.cardUrl, { fetch: deps.fetch });
-  const existing = project.sessions.find(s => s.label === label)?.remote?.credentialRef;
+  const existing = findMemberByLabel(project, label)?.remote?.credentialRef;
   let credentialRef = existing;
   if (input.credential) {
     credentialRef = credentialRefFor(project.id, label);
@@ -127,7 +128,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
   const key = (projectId: string, localId: string) => `${projectId}/${localId}`;
 
   function remoteMember(projectId: string, label: string): Member & { remote: { cardUrl: string } } {
-    const member = projects.requireProject(projectId).sessions.find(s => s.label === label);
+    const member = findMemberByLabel(projects.requireProject(projectId), label);
     if (!member) throw new Error(`${label} is not a member of project ${projectId}.`);
     if (member.kind !== 'remote' || !member.remote?.cardUrl) throw new Error(`${label} is not a remote agent with a card URL; add it with add_remote_agent.`);
     return member as Member & { remote: { cardUrl: string } };
@@ -355,7 +356,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
     async resume(): Promise<void> {
       for (const project of projects.list()) {
-        if (!project.sessions.some(s => s.kind === 'remote')) continue;
+        if (!project.sessions.some(member => member.kind === 'remote')) continue;
         for (const task of store.list(project.id, { unordered: true })) {
           const remote = itermMeta(task)?.remote;
           if (remote && isOpen(task)) follow(project.id, task, remote);

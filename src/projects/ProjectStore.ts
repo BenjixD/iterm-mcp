@@ -6,6 +6,7 @@ import type { AgentCard } from '../a2a/types.js';
 import { defaultHome } from '../shared/paths.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { findMemberBySessionId } from './members.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';
 import type { AgentRecord, Project, Member, RemoteInfo, MemberKind } from './types.js';
@@ -50,11 +51,11 @@ export default class ProjectStore {
     return this.read().projects.find(p => p.id === projectId);
   }
 
-  /** The project and member a pane is registered as, if it is in one. */
-  findMemberBySessionId(sessionId: string): { project: Project; session: Member } | undefined {
+  /** The project and member a pane belongs to, if it is in a project. */
+  findMembership(sessionId: string): { project: Project; member: Member } | undefined {
     for (const project of this.list()) {
-      const session = project.sessions.find(s => s.sessionId === sessionId);
-      if (session) return { project, session };
+      const member = findMemberBySessionId(project, sessionId);
+      if (member) return { project, member };
     }
     return undefined;
   }
@@ -266,7 +267,7 @@ export default class ProjectStore {
 
   /** The opencode session id of the agent in a pane: from its project entry, else from the launch record. */
   agentSessionIdOf(sessionId: string): string | undefined {
-    return this.findMemberBySessionId(sessionId)?.session.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
+    return this.findMembership(sessionId)?.member.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
   }
 
   findAgent(agentSessionId: string): AgentRecord | undefined {

@@ -2,6 +2,7 @@
 import TaskTools from './TaskTools.js';
 import { memberHttpUrl } from '../a2a/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
+import { membersOf } from '../projects/members.js';
 import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/TokenStore.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
@@ -61,7 +62,7 @@ export async function runTokenTool(name: TokenToolName, args: Record<string, unk
     const template = memberHttpUrl(port, projectId, 'MEMBER').replace('MEMBER', '<member>');
     result.agentUrlTemplate = template;
     result.cardUrlTemplate = `${template}.well-known/agent-card.json`;
-    result.members = [ORCHESTRATOR_LABEL, ...tasks.projects.requireProject(projectId).sessions.filter(s => s.kind === 'agent').map(s => s.label)];
+    result.members = membersOf(tasks.projects.requireProject(projectId)).filter(member => member.kind === 'agent').map(member => member.label);
   } catch (error) {
     result.warning = `The token is issued, but the A2A daemon could not be started: ${(error as Error).message}`;
   }

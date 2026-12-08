@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
 import { ownSessionId } from '../terminal/caller.js';
+import { findMemberBySessionId, membersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, Member, ProjectSkill } from '../projects/types.js';
 import { slugify } from '../shared/ids.js';
@@ -313,8 +314,8 @@ export default class AgentLauncher {
    */
   async relaunch(options: RelaunchAgentOptions): Promise<RelaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
-    const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findMemberBySessionId(options.sessionId)?.project;
-    const entry = project?.sessions.find(s => s.sessionId === options.sessionId);
+    const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findMembership(options.sessionId)?.project;
+    const entry = project && findMemberBySessionId(project, options.sessionId);
     if (options.projectId && !entry) throw new Error(`Session ${options.sessionId} is not in project ${options.projectId}.`);
     const workingDirectory = options.workingDirectory ?? entry?.workingDirectory;
     if (!workingDirectory) throw new Error(`Session ${options.sessionId} is not registered in a project, so pass workingDirectory (and promptFile, label, role) to relaunch it.`);
@@ -482,7 +483,7 @@ export default class AgentLauncher {
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
     const label = this.labelFor(options, workingDirectory);
     // Briefs are named after the label, so labels must be unique in a project.
-    const clash = project?.sessions.find(s => slugify(s.label) === slugify(label) && s.sessionId !== options.sessionId);
+    const clash = project && membersOf(project).find(m => slugify(m.label) === slugify(label) && m.sessionId !== options.sessionId);
     if (clash) {
       throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
     }

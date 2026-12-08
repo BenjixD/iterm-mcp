@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
+import { findMemberByLabel } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Member } from '../projects/types.js';
 import { defaultHome } from '../shared/paths.js';
@@ -269,7 +270,7 @@ export function issueRemoteToken(projects: ProjectStore, tokens: TokenStore, pro
   const ttlDays = checkNumber(options.ttlDays, 'ttlDays', 1 / 1440, MAX_TOKEN_TTL_DAYS, REMOTE_TOKEN_TTL_DAYS, `a number of days, more than 0 and at most ${MAX_TOKEN_TTL_DAYS}`);
   const graceMinutes = checkNumber(options.graceMinutes, 'graceMinutes', 0, MAX_GRACE_MINUTES, DEFAULT_GRACE_MINUTES, `a number of minutes, 0 to ${MAX_GRACE_MINUTES}`);
   const project = projects.requireProject(projectId);
-  const existing = project.sessions.find(s => s.label === label);
+  const existing = findMemberByLabel(project, label);
   if (existing && existing.kind !== 'remote') throw new Error(`${label} is already taken by a ${existing.kind} member of project ${projectId}; pick another label.`);
   const member = projects.addMember(projectId, {
     sessionId: remoteSessionId(label),
@@ -290,5 +291,5 @@ export function revokeRemoteToken(projects: ProjectStore, tokens: TokenStore, pr
 /** The labels of a project with their token dates, for a2a_list_tokens. Legacy entries without a kind take it from the roster. */
 export function listTokens(projects: ProjectStore, tokens: TokenStore, projectId: string): TokenInfo[] {
   const project = projects.requireProject(projectId);
-  return tokens.list(projectId).map(info => ({ ...info, kind: info.kind ?? (project.sessions.find(s => s.label === info.label)?.kind === 'remote' ? 'remote' : 'member') }));
+  return tokens.list(projectId).map(info => ({ ...info, kind: info.kind ?? (findMemberByLabel(project, info.label)?.kind === 'remote' ? 'remote' : 'member') }));
 }

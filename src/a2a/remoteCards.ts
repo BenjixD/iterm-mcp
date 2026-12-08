@@ -1,6 +1,7 @@
 import { join } from 'node:path';
 import { readRemoteCard } from '../projects/agentCard.js';
-import ProjectStore from '../projects/ProjectStore.js';
+import { findMemberByLabel } from '../projects/members.js';
+import type ProjectStore from '../projects/ProjectStore.js';
 import type { Member } from '../projects/types.js';
 import type { AgentCard } from './types.js';
 import { fetchAgentCard } from './A2AClient.js';
@@ -23,8 +24,8 @@ interface RefreshCardOptions {
  * stays, and the error is thrown only when there is none.
  */
 export async function refreshCard(projects: ProjectStore, projectId: string, label: string, options: RefreshCardOptions = {}): Promise<AgentCard | undefined> {
-  const member = projects.requireProject(projectId).sessions.find(s => s.label === label && s.kind === 'remote');
-  if (!member?.remote?.cardUrl) throw new Error(`${label} is not a remote member of project ${projectId} with a card URL.`);
+  const member = findMemberByLabel(projects.requireProject(projectId), label);
+  if (member?.kind !== 'remote' || !member.remote?.cardUrl) throw new Error(`${label} is not a remote member of project ${projectId} with a card URL.`);
   const now = options.now?.() ?? Date.now();
   const dir = join(projects.home, 'projects', projectId);
   const stored = readRemoteCard(dir, label);

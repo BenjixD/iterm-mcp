@@ -1,4 +1,5 @@
 // Resolves who is calling: maps an opencode session id to its iTerm pane, and checks claimed panes and tabs.
+import { membersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionManager from '../terminal/SessionManager.js';
 import { ttyRunsOpencode } from './agentKind.js';
@@ -89,8 +90,7 @@ function registeredPane(agentSessionId: string, store: ProjectStore): string | u
   const agent = store.findAgent(agentSessionId);
   if (agent) return agent.sessionId;
   for (const project of store.list()) {
-    if (project.orchestratorAgentSessionId === agentSessionId && project.orchestratorSessionId) return project.orchestratorSessionId;
-    const member = project.sessions.find(s => s.agentSessionId === agentSessionId);
+    const member = membersOf(project).find(m => m.agentSessionId === agentSessionId && m.sessionId);
     if (member) return member.sessionId;
   }
   return undefined;
@@ -115,8 +115,7 @@ async function guess(agentSessionId: string, deps: CallerDeps): Promise<Resolved
   // Panes that belong to other known opencode sessions can't be this one.
   const claimed = new Set<string>(deps.store.agents().map(a => a.sessionId));
   for (const project of deps.store.list()) {
-    if (project.orchestratorAgentSessionId && project.orchestratorSessionId) claimed.add(project.orchestratorSessionId);
-    for (const s of project.sessions) if (s.agentSessionId) claimed.add(s.sessionId);
+    for (const member of membersOf(project)) if (member.agentSessionId && member.sessionId) claimed.add(member.sessionId);
   }
 
   let panes: PaneInfo[];

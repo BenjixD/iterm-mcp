@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AddressInfo } from 'node:net';
 import { buildAgentCard, cardRelativePath } from '../projects/agentCard.js';
+import { findMemberByLabel } from '../projects/members.js';
 import type TaskService from '../tasks/TaskService.js';
 import { TokenStore } from '../auth/TokenStore.js';
 import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING } from './types.js';
@@ -11,7 +12,7 @@ import type { RemoteGateway } from './contracts.js';
 import { isExecutorMethod, runExecutor } from './executor.js';
 import { bearerToken, readBody, sameSecret, sendJson, sendUnauthorized } from './http.js';
 import { RPC_CODES, RpcError, RpcId, RpcRequest, a2aError, parseRequest, rpcFailure, rpcResult, toRpcError } from './jsonrpc.js';
-import { MethodContext, createMethods, findMember } from './methods.js';
+import { MethodContext, createMethods } from './methods.js';
 import { OpenRequest, OpenRequests } from './OpenRequests.js';
 import { StreamDeps } from './sse.js';
 
@@ -153,7 +154,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
   function card(req: IncomingMessage, res: ServerResponse, projectId: string, label: string): void {
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'Use GET' }, { Allow: 'GET, HEAD' });
     const project = service.projects.get(projectId);
-    const member = project && findMember(project, label);
+    const member = project && findMemberByLabel(project, label);
     if (!project || !member) return sendJson(res, 404, { error: `No agent ${label} in project ${projectId}` });
     let stored: AgentCard;
     try {
@@ -173,10 +174,10 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
     const check = token && project ? tokens.lookup(project.id, token) : undefined;
     if (check?.status === 'expired') return sendUnauthorized(res, token, true);
     const sender = check?.status === 'valid' ? check.label : undefined;
-    const senderMember = sender && project ? findMember(project, sender) : undefined;
+    const senderMember = sender && project ? findMemberByLabel(project, sender) : undefined;
     if (!project || !sender || !senderMember) return sendUnauthorized(res, token);
-    if (!findMember(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
-    const local = typeof senderMember === 'string' || senderMember.kind !== 'remote';
+    if (!findMemberByLabel(project, target)) return sendJson(res, 404, { error: `No agent ${target} in project ${projectId}` });
+    const local = senderMember.kind !== 'remote';
 
     return serveRpc(req, res, { projectId: project.id, token: token! }, async (request, signal) => {
       const context: MethodContext = { project, caller: { project, label: sender }, local, target, request, params: request.params ?? {}, res, signal };
@@ -190,7 +191,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
 
     const token = bearerToken(req);
     const project = service.projects.get(projectId);
-    if (!project || !token || !findMember(project, label)) return sendUnauthorized(res, token);
+    if (!project || !token || !findMemberByLabel(project, label)) return sendUnauthorized(res, token);
     const check = tokens.lookup(project.id, token);
     if (check.status === 'expired') return sendUnauthorized(res, token, true);
     if (check.status !== 'valid') return sendUnauthorized(res, token);

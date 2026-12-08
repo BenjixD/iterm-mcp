@@ -4,6 +4,7 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { membersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import { defaultHome } from '../shared/paths.js';
 import TaskStore from '../tasks/TaskStore.js';
@@ -98,7 +99,7 @@ function claim(dir: string): void {
 }
 
 async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
-  const wanted = new Set(projects.list().flatMap(p => [p.orchestratorSessionId, ...p.sessions.filter(s => s.kind === 'agent').map(s => s.sessionId)]).filter((id): id is string => Boolean(id)));
+  const wanted = new Set(projects.list().flatMap(p => membersOf(p).filter(m => m.kind === 'agent').map(m => m.sessionId)).filter(Boolean));
   if (wanted.size === 0) return false;
   try {
     return (await new SessionManager().listSessions()).some(s => wanted.has(s.sessionId));
