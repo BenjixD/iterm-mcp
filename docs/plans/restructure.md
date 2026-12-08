@@ -2,6 +2,33 @@
 
 Proposal from audit-hygiene for the single phase-2 worker. It is based on the import graph of `src/` at the start of phase 1 (`npx madge --extensions ts src`: 57 files, ~12.7k lines). Phase 1 moves no files, so this plan maps today's paths. Delete this file when phase 2 has landed.
 
+## Status
+
+**Round 2 (done, commit "Move files into the layered folder layout"):** every whole-file move below, plus the matching test moves, with import paths rewritten by a codemod. No content changes beyond import paths, `AgentCard`'s `../../package.json`, the `EventsE2E` repo-root path, `measure-tokens.mjs` build paths, and the `TaskStore` concurrency test (which transpiles source files into a temp folder; it now mirrors the folder layout, so each file the child process needs is listed as `folder/name`). 824 tests pass in 44 suites. Differences from the tables below:
+
+- `a2a/args.ts` (new in round 1) moved to `shared/args.ts`: `TaskService`, `executor` and `taskTools` all use it, and `tasks` may not import `a2a`.
+- `a2a/tokenTools.ts` (split from `tokens.ts` in round 1) is now `mcp/tokenTools.ts`; `a2a/tokens.ts` and `a2a/members.ts` are in `auth/`.
+- The files that round 3 will split or merge sit whole at the path of their main part: `terminal/ItermScript.ts`, `projects/ProjectStore.ts`, `tasks/WorkerMonitor.ts`, `terminal/WriteResult.ts`, `mcp/ToolError.ts`, `a2a/servedCard.ts`. Their tests moved with them (`terminal/ItermScript.test.ts`, `projects/ProjectStore.test.ts`, `tasks/WorkerMonitor.test.ts`, `terminal/WriteResult.test.ts`, `mcp/ToolError.test.ts`).
+- Test helpers: `test/helpers/{paneRunner,a2a,fakeRemoteAgent}.ts`.
+
+**madge after round 2:** one cycle left, `projects/ProjectStore.ts <-> projects/agentCard.ts`. The tokens/members/TaskTools cycle was already gone after round 1.
+
+**Layer check after round 2** (layers as in "Target layout"; `a2a/types.ts` and `a2a/contracts.ts` are exempt; `src/index.ts` is the entry). Two upward imports remain, both for round 3:
+
+- `agents/ModelSwitcher.ts -> mcp/taskTools.ts`
+- `projects/agentCard.ts -> a2a/client.ts`
+
+## Left for round 3, by owner
+
+| Owner | Work |
+| --- | --- |
+| terminal-io (`terminal/`, `shared/`) | Split `terminal/ItermScript.ts` into `applescript.ts`, `paneReads.ts`, `caller.ts` (and the test file the same way). Merge `terminal/WriteResult.ts` (and its test) into `terminal/CommandExecutor.ts`. `shared/spawns.ts`, `shared/args.ts` are theirs to tidy if needed. |
+| agents-mcp (`projects/`, `shared/`, `mcp/`, `agents/`) | Split `projects/ProjectStore.ts` into `ProjectStore.ts`, `types.ts`, `teamFile.ts`, plus `shared/paths.ts` (`defaultHome`) and `shared/ids.ts` (`slugify`); break the `ProjectStore <-> agentCard` cycle and the `projects -> a2a/client` import; update `TaskStore.test.ts`'s transpile list for the new files (it is owned by a2a-tasks: tell them). Merge `mcp/ToolError.ts` into `mcp/handlers/shared.ts` (and its test into `Handlers.test.ts`). Remove `agents/ModelSwitcher.ts -> mcp/taskTools.ts` by passing the task sender in as a dependency. |
+| a2a-tasks (`a2a/`, `auth/`, `tasks/`, `events/`) | Split `tasks/WorkerMonitor.ts`: `WorkerEventName`, `WorkerEventData`, `AttentionKind` to `events/types.ts`, so `events/Events.ts` stops importing the monitor. Merge `a2a/servedCard.ts` into `a2a/server.ts`. Optionally `withProjectLock` out of `events/EventLog.ts` into `shared/lock.ts`. Keep the `TaskStore` concurrency test's transpile list in step with whoever splits `ProjectStore`. |
+| everyone | The import-layer test (round 3 per the team file): the layer order and the two leaf exemptions above. |
+
+The tables below are the original proposal and still describe the final target.
+
 ## Problems in today's layout
 
 - `src/` has 36 files at the top level for five unrelated concerns (terminal I/O, agents, projects, tasks, events), next to `a2a/` and `handlers/`. The layers can't be told apart.
