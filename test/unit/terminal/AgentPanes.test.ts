@@ -31,6 +31,22 @@ describe('AgentPanes.exited', () => {
   });
 });
 
+describe('AgentPanes.ttyOf', () => {
+  test('reads the tty once and remembers it; a pane that is not found has none', async () => {
+    const run = ttys({ A: '/dev/ttys004' });
+    const panes = new AgentPanes(run, asTracker(manyTracker([])));
+    expect(await panes.ttyOf('A')).toBe('/dev/ttys004');
+    expect(await panes.ttyOf('A')).toBe('/dev/ttys004');
+    expect(await panes.ttyOf('GONE')).toBeUndefined();
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('rejects when iTerm can not be asked', async () => {
+    const panes = new AgentPanes(async () => { throw new Error('iTerm is not running'); }, asTracker(manyTracker([])));
+    await expect(panes.ttyOf('A')).rejects.toThrow('not running');
+  });
+});
+
 describe('AgentPanes.exitedMany', () => {
   test('reads the unknown ttys with one script and the process lists with one ps, and remembers the ttys', async () => {
     const run = ttys({ A: '/dev/ttys001', B: '/dev/ttys002', C: '/dev/ttys003' });

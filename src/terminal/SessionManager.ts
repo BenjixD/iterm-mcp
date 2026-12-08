@@ -528,8 +528,8 @@ end tell`;
     await retryTransient(() => this.run(script));
   }
 
-  /** Sets the name shown in a pane's title bar / tab. */
-  async setSessionName(sessionId: string, name: string): Promise<void> {
-    await retryTransient(() => this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(name)}"`)));
+  /** Sets the title shown in a pane's title bar and tab. */
+  async renamePane(sessionId: string, title: string): Promise<void> {
+    await retryTransient(() => this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(title)}"`)));
   }
 }

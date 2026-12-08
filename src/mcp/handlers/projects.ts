@@ -143,7 +143,7 @@ export const addSessionToProject: Handler = async (args) => {
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
   if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
   try {
-    await new SessionManager().setSessionName(sessionId, `${project.name} · ${entry.label}`);
+    await new SessionManager().renamePane(sessionId, `${project.name} · ${entry.label}`);
   } catch {
     // Naming the pane is cosmetic; keep the registration even if it fails.
   }

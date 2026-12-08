@@ -209,6 +209,15 @@ describe('SessionManager.listSessions / closeSession', () => {
   });
 });
 
+describe('SessionManager.renamePane', () => {
+  test('sets the pane title, escaping quotes', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    await new SessionManager(runner).renamePane('ABC-1', 'Team "A" · worker');
+    expect(runner.mock.calls[0][0]).toContain('is "ABC-1" then');
+    expect(runner.mock.calls[0][0]).toContain('set name to "Team \\"A\\" · worker"');
+  });
+});
+
 describe('SessionManager batch operations', () => {
   test('closeSessions closes concurrently, de-duplicates, and reports failures', async () => {
     let inFlight = 0;

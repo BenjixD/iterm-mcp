@@ -119,6 +119,26 @@ describe('SessionIO.send', () => {
   });
 });
 
+describe('SessionIO.typeLine', () => {
+  test('types the text, then Return, into one pane', async () => {
+    const runner = jest.fn(async (_script: string) => '');
+    await new SessionIO(runner).typeLine('A-1', 'cd "/tmp" && claude');
+    expect(runner).toHaveBeenCalledTimes(1);
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('is "A-1" then');
+    expect(script).toContain('write text "cd \\"/tmp\\" && claude" newline NO');
+    expect(script).toContain('write text (ASCII character 13) newline NO');
+  });
+
+  test('rejects its own pane and bad ids, typing nothing', async () => {
+    process.env.ITERM_SESSION_ID = 'w0t0p0:OWN';
+    const runner = jest.fn(async (_script: string) => '');
+    await expect(new SessionIO(runner).typeLine('OWN', 'ls')).rejects.toThrow('your own pane');
+    await expect(new SessionIO(runner).typeLine('bad"id', 'ls')).rejects.toThrow('Invalid session id');
+    expect(runner).not.toHaveBeenCalled();
+  });
+});
+
 describe('SessionIO.sendKeys', () => {
   test('maps named keys and printable characters, without Return', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');

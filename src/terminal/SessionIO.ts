@@ -124,21 +124,36 @@ export default class SessionIO {
     return sent.map(({ result }) => result);
   }
 
+  /** Types `text` into one pane and presses Return, without verifying or waiting. Rejects on failure. */
+  async typeLine(sessionId: string, text: string): Promise<void> {
+    await this.submit(this.pane(sessionId, 'type into'), text);
+  }
+
   private async typeMessage({ sessionId, text }: OutgoingMessage, collapseNewlines: boolean, agentPanes: string[]): Promise<TypedMessage> {
     const raw = String(text ?? '');
     const typed = collapseNewlines ? raw.replace(/\s*[\r\n]+\s*/g, ' ').trim() : raw;
     try {
-      const id = validateSessionId(String(sessionId ?? ''));
-      if (id === callerSessionId()) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
+      const id = this.pane(sessionId, 'type into');
       if (agentPanes.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
-      const textToType = typed === '' ? undefined : textExpression(typed);
-      await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(textToType))));
-      recordSend(id, this.now());
+      await this.submit(id, typed);
       const collapsed = collapseNewlines && /[\r\n]/.test(raw);
       return { result: { sessionId: id, ok: true, ...(collapsed ? { collapsed: true } : {}) }, typed };
     } catch (error) {
       return { result: { sessionId: String(sessionId), ok: false, error: conciseError(error) }, typed };
     }
+  }
+
+  private async submit(sessionId: string, text: string): Promise<void> {
+    const textToType = text === '' ? undefined : textExpression(text);
+    await retryTransient(() => this.run(withSession(sessionId, typeAndSubmitBody(textToType))));
+    recordSend(sessionId, this.now());
+  }
+
+  /** A valid session id that is not this server's own pane, which must never be typed into. */
+  private pane(sessionId: unknown, action: 'type into' | 'send keys to'): string {
+    const id = validateSessionId(String(sessionId ?? ''));
+    if (id === callerSessionId()) throw new Error(`Refusing to ${action} the session this MCP server is running in (your own pane)`);
+    return id;
   }
 
   /** Sets possiblyUnsent on the result when the typed text still shows in the pane's input box. Best effort. */
@@ -159,8 +174,7 @@ export default class SessionIO {
    * ["Down", "Enter"] to pick a menu option.
    */
   async sendKeys(sessionId: string, keys: string[]): Promise<void> {
-    const id = validateSessionId(sessionId);
-    if (id === callerSessionId()) throw new Error('Refusing to send keys to the session this MCP server is running in (your own pane)');
+    const id = this.pane(sessionId, 'send keys to');
     if (!Array.isArray(keys) || keys.length === 0) throw new Error('keys must be a non-empty array');
     const body = keys
       .map(k => `write text ${keyExpression(String(k))} newline NO`)
