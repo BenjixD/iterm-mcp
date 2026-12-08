@@ -30,7 +30,7 @@ export function isTaskTool(name: string): name is TaskToolName {
 /** For the tool schemas (toolSchemas.ts); the daemon enforces them. */
 export { MAX_WAIT_SECONDS, UPDATE_STATES } from './a2a/contracts.js';
 
-export interface TaskToolsDeps {
+interface TaskToolsDeps {
   projects?: ProjectStore;
   /** The caller's pane. Default: ownSessionId(). */
   self?: () => string | undefined;
