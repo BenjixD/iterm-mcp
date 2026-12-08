@@ -81,6 +81,35 @@ function readParts(value: unknown): Part[] {
   });
 }
 
+/** The checked fields of a SendMessage request. */
+interface SendRequest {
+  parts: Part[];
+  /** The task the message continues; absent for a new task. */
+  taskId?: string;
+  contextId?: string;
+  historyLength?: number;
+  returnImmediately: boolean;
+}
+
+function parseSendRequest(params: Params): SendRequest {
+  const message = params.message as Params | undefined;
+  if (!message || typeof message !== 'object' || Array.isArray(message)) throw invalidParams('message is required');
+  if (typeof message.messageId !== 'string' || message.messageId === '') throw invalidParams('message.messageId is required');
+  if (message.role !== 'ROLE_USER') throw invalidParams('message.role must be ROLE_USER');
+  const parts = readParts(message.parts);
+  const config = (params.configuration ?? {}) as Params;
+  if (typeof config !== 'object' || Array.isArray(config)) throw invalidParams('configuration must be an object');
+  const historyLength = countParam(config, 'historyLength');
+  if (config.returnImmediately !== undefined && typeof config.returnImmediately !== 'boolean') throw invalidParams('configuration.returnImmediately must be true or false');
+  return {
+    parts,
+    taskId: typeof message.taskId === 'string' && message.taskId !== '' ? message.taskId : undefined,
+    contextId: typeof message.contextId === 'string' && message.contextId !== '' ? message.contextId : undefined,
+    historyLength,
+    returnImmediately: config.returnImmediately === true,
+  };
+}
+
 /** Runs the method of `ctx.request` and answers it on `ctx.res`. */
 export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise<void> {
   const { service, gateway, streamDeps, holdMs } = deps;
@@ -110,43 +139,35 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
     return task;
   }
 
-  async function sendMessage(ctx: MethodContext, streaming: boolean): Promise<unknown> {
-    const { params, caller, assignee, project, signal } = ctx;
-    const message = params.message as Params | undefined;
-    if (!message || typeof message !== 'object' || Array.isArray(message)) throw invalidParams('message is required');
-    if (typeof message.messageId !== 'string' || message.messageId === '') throw invalidParams('message.messageId is required');
-    if (message.role !== 'ROLE_USER') throw invalidParams('message.role must be ROLE_USER');
-    const parts = readParts(message.parts);
-    const config = (params.configuration ?? {}) as Params;
-    if (typeof config !== 'object' || Array.isArray(config)) throw invalidParams('configuration must be an object');
-    const historyLength = countParam(config, 'historyLength');
-    if (config.returnImmediately !== undefined && typeof config.returnImmediately !== 'boolean') throw invalidParams('configuration.returnImmediately must be true or false');
-    const returnImmediately = config.returnImmediately === true;
-    const contextId = typeof message.contextId === 'string' && message.contextId !== '' ? message.contextId : undefined;
-
-    let task: Task;
-    let nudge: NudgeResult = { nudged: false };
-    if (typeof message.taskId === 'string' && message.taskId !== '') {
-      const known = visibleTask(ctx, message.taskId);
+  /** Gives the message to the assignee as a new task, or adds it to the task it names. */
+  async function submit(ctx: MethodContext, request: SendRequest): Promise<{ task: Task; nudge: NudgeResult }> {
+    const { caller, assignee, project } = ctx;
+    const { parts, contextId, taskId } = request;
+    if (taskId) {
+      const known = visibleTask(ctx, taskId);
       if (contextId && known.contextId && contextId !== known.contextId) throw invalidParams(`message.contextId ${contextId} does not match the task's context`);
-      ({ task, nudge } = await service.replyTo(caller, message.taskId, parts));
-    } else {
-      const member = findMember(project, assignee);
-      if (typeof member === 'object' && member.kind === 'remote') {
-        if (!member.remote?.cardUrl || !gateway) throw invalidParams(`${assignee} is a remote member that can't be given tasks`);
-        const text = messageText({ parts });
-        if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');
-        const sent = await gateway.send({ projectId: project.id, from: caller.label, to: assignee, message: text, ...(contextId ? { contextId } : {}) });
-        const mirrored = service.store.get(project.id, sent.taskId);
-        if (!mirrored) throw new RpcError(RPC_CODES.InternalError, 'Internal error');
-        task = mirrored;
-      } else {
-        const { task: created, ...sentNudge } = await service.sendOne(caller, assignee, parts, contextId);
-        if (!created) throw invalidParams(sentNudge.error ?? 'The task could not be created');
-        task = created;
-        nudge = sentNudge;
-      }
+      return service.replyTo(caller, taskId, parts);
     }
+    const member = findMember(project, assignee);
+    if (typeof member === 'object' && member.kind === 'remote') {
+      if (!member.remote?.cardUrl || !gateway) throw invalidParams(`${assignee} is a remote member that can't be given tasks`);
+      const text = messageText({ parts });
+      if (!text) throw invalidParams('Only text parts can be forwarded to a remote member');
+      const sent = await gateway.send({ projectId: project.id, from: caller.label, to: assignee, message: text, ...(contextId ? { contextId } : {}) });
+      const mirrored = service.store.get(project.id, sent.taskId);
+      if (!mirrored) throw new RpcError(RPC_CODES.InternalError, 'Internal error');
+      return { task: mirrored, nudge: { nudged: false } };
+    }
+    const { task, ...nudge } = await service.sendOne(caller, assignee, parts, contextId);
+    if (!task) throw invalidParams(nudge.error ?? 'The task could not be created');
+    return { task, nudge };
+  }
+
+  async function sendMessage(ctx: MethodContext, streaming: boolean): Promise<unknown> {
+    const request = parseSendRequest(ctx.params);
+    const { historyLength } = request;
+    const { project, signal } = ctx;
+    let { task, nudge } = await submit(ctx, request);
 
     if (streaming) {
       openSse(ctx.res);
@@ -154,7 +175,7 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
       ctx.res.end();
       return undefined;
     }
-    if (!returnImmediately) {
+    if (!request.returnImmediately) {
       const settled = await holdUntilSettled(streamDeps, project.id, task.id, holdMs, signal);
       if (settled) task = settled;
     }

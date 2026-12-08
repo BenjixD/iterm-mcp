@@ -189,6 +189,17 @@ function startIdleWatch(isBusy: () => Promise<boolean>, stop: () => Promise<void
   return timer;
 }
 
+/** Listens on the preferred port, or on any free one if that one is taken and was not asked for explicitly. */
+async function listen(server: A2AServer, home: string, options: DaemonOptions): Promise<number> {
+  const { port: wanted, explicit } = preferredPort(home, options);
+  try {
+    return await server.listen(wanted);
+  } catch (error) {
+    if (explicit || wanted === 0 || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
+    return server.listen(0);
+  }
+}
+
 /** Starts the daemon in this process. Throws AlreadyRunningError if another one is up. */
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const home = options.home ?? defaultHome();
@@ -217,24 +228,13 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const adminToken = randomBytes(24).toString('hex');
     server = createA2AServer({ home, service, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
 
-    const { port: wanted, explicit } = preferredPort(home, options);
-    let port: number;
-    try {
-      port = await server.listen(wanted);
-    } catch (error) {
-      if (explicit || wanted === 0 || (error as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw error;
-      port = await server.listen(0);
-    }
+    const port = await listen(server, home, options);
 
     const info: DaemonInfo = { pid: process.pid, port, startedAt: new Date().toISOString(), adminToken };
     writeFileAtomic(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n', { mode: 0o600 });
     writeFileAtomic(join(dir, 'port'), `${port}\n`, { mode: 0o600 });
 
-    try {
-      await gateway.resume();
-    } catch (error) {
-      console.error(`[iterm-mcp-a2a] could not resume followed tasks: ${(error as Error).message}`);
-    }
+    await gateway.resume().catch(error => console.error(`[iterm-mcp-a2a] could not resume followed tasks: ${(error as Error).message}`));
 
     const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
     const idleMs = options.idleMs ?? IDLE_MS;
