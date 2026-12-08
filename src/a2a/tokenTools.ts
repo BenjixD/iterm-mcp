@@ -10,7 +10,7 @@ import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from './t
  */
 
 export const TOKEN_TOOL_NAMES = ['a2a_issue_token', 'a2a_revoke_token', 'a2a_list_tokens'] as const;
-export type TokenToolName = (typeof TOKEN_TOOL_NAMES)[number];
+type TokenToolName = (typeof TOKEN_TOOL_NAMES)[number];
 
 export function isTokenTool(name: string): name is TokenToolName {
   return (TOKEN_TOOL_NAMES as readonly string[]).includes(name);

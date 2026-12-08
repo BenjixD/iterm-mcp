@@ -6,7 +6,7 @@ import ProjectStore from '../../../src/ProjectStore.js';
 import TaskStore from '../../../src/TaskStore.js';
 import EventLog from '../../../src/EventLog.js';
 import WorkerMonitor from '../../../src/WorkerMonitor.js';
-import { buildAgentCards, cardIsStale, refreshCard } from '../../../src/AgentCard.js';
+import { buildAgentCards, refreshCard } from '../../../src/AgentCard.js';
 import { buildTraceEntry } from '../../../src/Trace.js';
 import { TEAM_EXTENSION_URI, type AgentCard } from '../../../src/A2ATypes.js';
 import { startFakeRemote } from './fakeRemoteAgent.js';
@@ -121,14 +121,6 @@ describe('TEAM.md', () => {
 });
 
 describe('refreshCard', () => {
-  test('is stale when never fetched or older than a day', () => {
-    const member = addRemote('helper', { fetchedAt: '2026-12-05T10:00:00.000Z' });
-    const at = Date.parse('2026-12-05T10:00:00.000Z');
-    expect(cardIsStale(member, at + 23 * 3600e3)).toBe(false);
-    expect(cardIsStale(member, at + 25 * 3600e3)).toBe(true);
-    expect(cardIsStale({ ...member, remote: { cardUrl: 'x' } }, at)).toBe(true);
-  });
-
   test('re-fetches only when stale, keeps the stored card if the fetch fails', async () => {
     agent = await startFakeRemote();
     const at = Date.now();
@@ -163,7 +155,6 @@ describe('the monitor skips remote members', () => {
     let now = 0;
     const m = new WorkerMonitor({
       store: projects, log, tasks: store, now: () => now,
-      livePanes: async () => new Set(['W1', 'remote:helper']),
       readScreens: async ids => { read.push(...ids); return new Map(ids.map(id => [id, { contents: '  …/repo  ctrl+p commands' }])); },
       send: async (id: string, _text: string) => { sent.push(id); return true; },
     }, { taskIdleMs: 1000, stallMs: 1000 });

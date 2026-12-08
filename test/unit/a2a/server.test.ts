@@ -4,7 +4,7 @@ import { issueRemoteToken } from '../../../src/a2a/tokens.js';
 import { join } from 'node:path';
 import { A2A_ERROR_CODES, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
 import type { UpdateTaskInput } from '../../../src/TaskStore.js';
-import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
+import { API, client, makeWorld, userMessage } from './helpers.js';
 
 /** JSON-RPC bodies and results: the shape is what each test checks. */
 type Json = Record<string, any>;

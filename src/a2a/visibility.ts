@@ -1,19 +1,13 @@
-import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus, itermMeta } from '../A2ATypes.js';
+import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus } from '../A2ATypes.js';
 
 /**
- * What a remote A2A caller may see (docs/a2a-phase2.md, section 2): only the
- * tasks it sent or was assigned, and Tasks and Messages without local-only
- * data. Under metadata[TEAM_EXTENSION_URI] only `from` and `to` are kept: no
- * pane ids, stalled flags, project ids or remote-mirroring details.
+ * What a remote A2A caller may see (docs/a2a-phase2.md, section 2): Tasks and
+ * Messages without local-only data. Which tasks it may see is TaskService.canSee.
+ * Under metadata[TEAM_EXTENSION_URI] only `from` and `to` are kept: no pane
+ * ids, stalled flags, project ids or remote-mirroring details.
  */
 
 const KEPT = ['from', 'to'] as const;
-
-/** True if `label` sent the task or is its assignee. */
-export function remoteCanSee(label: string, task: Task): boolean {
-  const meta = itermMeta(task);
-  return Boolean(meta) && (meta.from === label || meta.to === label);
-}
 
 function stripMetadata(metadata: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
   if (!metadata) return undefined;
@@ -28,7 +22,7 @@ function stripMetadata(metadata: Record<string, unknown> | undefined): Record<st
   return Object.keys(out).length ? out : undefined;
 }
 
-export function stripMessage(message: Message): Message {
+function stripMessage(message: Message): Message {
   const { metadata, ...rest } = message;
   const stripped = stripMetadata(metadata);
   return { ...rest, ...(stripped ? { metadata: stripped } : {}) };

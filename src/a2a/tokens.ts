@@ -14,8 +14,8 @@ import ProjectStore, { ProjectSession, defaultHome } from '../ProjectStore.js';
  * rotated on every launch instead. A remote label that is issued a token again
  * keeps its old token for a grace window, so a caller can switch without
  * downtime.
- * Callers use only issue, resolve, lookup, revoke and list; how a token is
- * made and checked stays inside this class.
+ * Callers use only issue, resolve, lookup, revoke, has and list; how a token
+ * is made and checked stays inside this class.
  */
 
 type TokenKind = 'member' | 'remote';
@@ -38,7 +38,7 @@ interface TokenFile {
   tokens: TokenEntry[];
 }
 
-export interface IssueOptions {
+interface IssueOptions {
   kind?: TokenKind;
   /** Lifetime in days. Default: none for a member (it never expires), 30 for a remote. */
   ttlDays?: number;
@@ -46,7 +46,7 @@ export interface IssueOptions {
   graceMinutes?: number;
 }
 
-export interface IssuedToken {
+interface IssuedToken {
   token: string;
   createdAt: string;
   /** Null: never. */
@@ -61,7 +61,7 @@ export type TokenCheck =
   | { status: 'unknown' };
 
 /** What a2a_list_tokens shows about a label. Never the token or its hash. */
-export interface TokenInfo {
+interface TokenInfo {
   label: string;
   kind?: TokenKind;
   createdAt: string;
@@ -209,11 +209,6 @@ export class TokenStore {
   resolve(projectId: string, token: string): string | undefined {
     const check = this.lookup(projectId, token);
     return check.status === 'valid' ? check.label : undefined;
-  }
-
-  /** True if `token` was issued for `label` in this project and is still valid. */
-  verify(projectId: string, label: string, token: string): boolean {
-    return this.resolve(projectId, token) === label;
   }
 
   has(projectId: string, label: string): boolean {

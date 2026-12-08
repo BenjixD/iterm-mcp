@@ -60,7 +60,7 @@ export interface AddRemoteAgentInput {
   credential?: string;
 }
 
-export interface AddRemoteAgentDeps {
+interface AddRemoteAgentDeps {
   projects?: ProjectStore;
   keychain?: Keychain;
   fetch?: typeof fetch;

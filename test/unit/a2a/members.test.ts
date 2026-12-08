@@ -21,12 +21,6 @@ afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 const tokensFile = () => join(home, 'projects', 'team', 'a2a', 'tokens.json');
 
-const setExpiry = (label: string, expiresAt: string | undefined) => {
-  const data = JSON.parse(readFileSync(tokensFile(), 'utf8'));
-  for (const t of data.tokens) if (t.label === label) t.expiresAt = expiresAt;
-  writeFileSync(tokensFile(), JSON.stringify(data));
-};
-
 describe('member token lifetime', () => {
   test('has no expiry, and ensureMemberToken keeps it however old it is', () => {
     const token = ensureMemberToken('team', 'api', home);

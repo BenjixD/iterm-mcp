@@ -5,6 +5,7 @@ import {
 import type {
   A2AErrorName, AgentCard, AgentInterface, Message, SecurityRequirement, SecurityScheme, SendMessageRequest, StreamResponse, Task,
 } from '../A2ATypes.js';
+import { RPC_CODES } from './jsonrpc.js';
 
 /**
  * A minimal outbound A2A client for the JSON-RPC binding (spec sections 3, 5,
@@ -13,16 +14,7 @@ import type {
  * Credentials are given by the caller, never kept in or logged by this module.
  */
 
-/** Names of the standard JSON-RPC errors, which A2A_ERROR_CODES does not hold. */
-const JSONRPC_ERROR_CODES = {
-  ParseError: -32700,
-  InvalidRequestError: -32600,
-  MethodNotFoundError: -32601,
-  InvalidParamsError: -32602,
-  InternalError: -32603,
-} as const;
-
-export type ClientErrorName = A2AErrorName | keyof typeof JSONRPC_ERROR_CODES | 'AuthenticationError' | 'HttpError' | 'NetworkError' | 'AgentCardError' | 'InvalidResponseError';
+type ClientErrorName = A2AErrorName | 'ParseError' | 'InvalidRequestError' | 'MethodNotFoundError' | 'InvalidParamsError' | 'InternalError' | 'AuthenticationError' | 'HttpError' | 'NetworkError' | 'AgentCardError' | 'InvalidResponseError';
 
 /** An error from the remote agent or on the way to it. `name` is the A2A error name where there is one. */
 export class A2AClientError extends Error {
@@ -36,11 +28,19 @@ export class A2AClientError extends Error {
   }
 }
 
-/** A2A error name for a JSON-RPC error code, if it has one. */
+/** The standard JSON-RPC codes (jsonrpc.ts) by the name this client gives them; A2A's own are in A2A_ERROR_CODES. */
+const STANDARD_ERROR_NAMES: Record<number, ClientErrorName> = {
+  [RPC_CODES.ParseError]: 'ParseError',
+  [RPC_CODES.InvalidRequest]: 'InvalidRequestError',
+  [RPC_CODES.MethodNotFound]: 'MethodNotFoundError',
+  [RPC_CODES.InvalidParams]: 'InvalidParamsError',
+  [RPC_CODES.InternalError]: 'InternalError',
+};
+
+/** The error name for a JSON-RPC error code, if it has one. */
 export function errorNameFor(code: number): ClientErrorName | undefined {
   for (const [name, value] of Object.entries(A2A_ERROR_CODES)) if (value === code) return name as A2AErrorName;
-  for (const [name, value] of Object.entries(JSONRPC_ERROR_CODES)) if (value === code) return name as ClientErrorName;
-  return undefined;
+  return STANDARD_ERROR_NAMES[code];
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -100,7 +100,7 @@ export function validateCard(raw: unknown): AgentCard {
   return card;
 }
 
-export interface FetchOptions {
+interface FetchOptions {
   fetch?: typeof fetch;
   /** Milliseconds before a non-streaming request is given up. Default 30000. */
   timeoutMs?: number;
@@ -136,7 +136,7 @@ export async function fetchAgentCard(cardUrl: string, options: FetchOptions = {}
   return validateCard(body);
 }
 
-export interface AuthParts {
+interface AuthParts {
   headers: Record<string, string>;
   query: Record<string, string>;
 }
@@ -172,7 +172,7 @@ export function authFor(card: AgentCard, credential: string | undefined): AuthPa
   return out;
 }
 
-export interface A2AClientOptions extends FetchOptions {
+interface A2AClientOptions extends FetchOptions {
   card: AgentCard;
   /** Where the card was fetched, to resolve a relative interface URL. */
   cardUrl?: string;

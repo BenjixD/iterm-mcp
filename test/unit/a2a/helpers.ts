@@ -13,7 +13,7 @@ import type { OutgoingMessage } from '../../../src/SessionIO.js';
 
 export const ORCH = 'ORCH-PANE';
 export const API = 'API-PANE';
-export const WEB = 'WEB-PANE';
+const WEB = 'WEB-PANE';
 
 /** A temp ITERM_MCP_HOME with project "team": orchestrator, agents api and web (tokens in `local`), and remote members guest and other with tokens. */
 export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: number; maxOpen?: number } = {}) {
@@ -75,7 +75,7 @@ export function client(world: World, port: number) {
 }
 
 /** next(): the next SSE data event, or undefined when the stream ended. Times out after 3 s. */
-export function sseReader(res: Response) {
+function sseReader(res: Response) {
   if (!res.body) return { next: async () => undefined as any, all: async () => [] as any[], cancel: async () => undefined };
   const reader = res.body.getReader();
   const decoder = new TextDecoder();

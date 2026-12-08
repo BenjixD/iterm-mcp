@@ -69,7 +69,6 @@ let home: string;
 let store: ProjectStore;
 let log: EventLog;
 let screens: Record<string, string>;
-let live: Set<string>;
 let tasks: FakeTasks;
 let taskStore: Pick<TaskStore, 'list' | 'update'>;
 let sent: Array<{ sessionId: string; text: string }>;
@@ -78,7 +77,6 @@ let sendOk: boolean;
 const fakeReads = async (ids: string[]) => new Map<string, PaneRead>(ids.map(id => [id, screens[id] === undefined ? { error: 'not found' } : { contents: screens[id] }]));
 const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   store, log,
-  livePanes: async () => live,
   readScreens: fakeReads,
   now: () => t,
   tasks: taskStore,
@@ -95,7 +93,6 @@ beforeEach(() => {
   store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
   store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
   screens = { W1: box(['I read the files.']), W2: box(['Hi, on it.']) };
-  live = new Set(['W1', 'W2']);
   tasks = new FakeTasks();
   taskStore = tasks;
   sent = [];
@@ -139,9 +136,9 @@ describe('cost of a poll', () => {
     expect(tasks.listCalls).toBe(0);
   });
 
-  test('asks which panes are live only when a project has an agent session', async () => {
+  test('reads no panes when a project has no agent session', async () => {
     let asked = 0;
-    const m = new WorkerMonitor({ store, log, livePanes: async () => { asked++; return live; }, readScreens: fakeReads, now: () => t, tasks }, {});
+    const m = new WorkerMonitor({ store, log, readScreens: async ids => { asked++; return fakeReads(ids); }, now: () => t, tasks }, {});
     store.removeSession('team', 'W1');
     store.removeSession('team', 'W2');
     store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
@@ -272,7 +269,6 @@ describe('stalled tasks', () => {
 
   test('the orchestrator is never nudged or flagged', async () => {
     store.addSession('team', { sessionId: 'O1', label: 'orchestrator', kind: 'agent' });
-    live.add('O1');
     screens.O1 = box(['Waiting.']);
     tasks.add('T-1', 'orchestrator');
     const m = monitor();

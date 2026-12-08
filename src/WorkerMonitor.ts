@@ -30,12 +30,9 @@ import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from './A2ATypes.js';
  * down.
  */
 
-export const WORKER_EVENTS = ['worker.attention'] as const;
-export type WorkerEventName = (typeof WORKER_EVENTS)[number];
+type AttentionKind = 'approval' | 'model-unavailable' | 'exited' | 'stopped' | 'stalled';
 
-export type AttentionKind = 'approval' | 'model-unavailable' | 'exited' | 'stopped' | 'stalled';
-
-export interface WorkerEventData {
+interface WorkerEventData {
   projectId: string;
   label: string;
   sessionId: string;
@@ -62,6 +59,9 @@ interface PaneMemory {
   nudge?: { taskId: string; at: number; sig: string };
 }
 
+/** Writes a worker.attention event for the pane being looked at. */
+type Emit = (data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => void;
+
 interface MonitorFile {
   panes: Record<string, PaneMemory>;
 }
@@ -70,15 +70,9 @@ export interface MonitorDeps {
   store: ProjectStore;
   log: EventLog;
   /**
-   * Ids of the panes that are open. Optional: without it, a pane that
-   * readScreens reports as not found is not open, which saves listing every
-   * session on every poll.
-   */
-  livePanes?: () => Promise<Set<string>>;
-  /**
    * Reads the last `tailLines` lines of each pane, ideally with one
-   * AppleScript (readPanes). A pane that can't be read gets an error entry and
-   * doesn't affect the others; reject only if nothing could be read.
+   * AppleScript (readPanes). A pane that can't be read (it is gone) gets an
+   * error entry and is skipped; reject only if nothing could be read.
    */
   readScreens: (sessionIds: string[], tailLines: number) => Promise<Map<string, PaneRead>>;
   now?: () => number;
@@ -86,9 +80,7 @@ export interface MonitorDeps {
   tasks?: Pick<TaskStore, 'list' | 'update'>;
   /** Types text into a pane; false if it could not. Default: SessionIO. */
   send?: (sessionId: string, text: string) => Promise<boolean>;
-  /** Has the agent in this pane quit (a shell runs in it)? Default: never. */
-  agentExited?: (sessionId: string) => Promise<boolean>;
-  /** agentExited for many panes at once (one process listing instead of one each); the ones that quit. Preferred over agentExited. */
+  /** Of these panes, the ones whose agent has quit (a shell runs in them). Default: none. */
   agentsExited?: (sessionIds: string[]) => Promise<Set<string>>;
 }
 
@@ -162,9 +154,8 @@ export default class WorkerMonitor {
   async poll(projectIds?: string[]): Promise<number> {
     const projects = this.deps.store.list().filter(p => (!projectIds || projectIds.includes(p.id)) && p.sessions.some(s => s.kind === 'agent'));
     if (projects.length === 0) return 0;
-    const live = await this.deps.livePanes?.();
     // Remote members (kind 'remote') have no pane: the remote gateway follows their tasks.
-    const agentsOf = new Map(projects.map(p => [p.id, p.sessions.filter(s => s.kind === 'agent' && (!live || live.has(s.sessionId)))]));
+    const agentsOf = new Map(projects.map(p => [p.id, p.sessions.filter(s => s.kind === 'agent')]));
     const ids = [...new Set([...agentsOf.values()].flatMap(agents => agents.map(a => a.sessionId)))];
     if (ids.length === 0) return 0;
     // One read for every project. Panes that are gone come back as errors and are skipped.
@@ -178,20 +169,10 @@ export default class WorkerMonitor {
       const read = reads.get(id);
       return read && !('error' in read);
     });
-    const exited = await this.exitedAmong(readable);
+    const exited = readable.length ? await this.deps.agentsExited?.(readable).catch(() => new Set<string>()) : undefined;
     let written = 0;
-    for (const project of projects) written += await this.pollProject(project, agentsOf.get(project.id) ?? [], reads, exited);
+    for (const project of projects) written += await this.pollProject(project, agentsOf.get(project.id) ?? [], reads, exited ?? new Set());
     return written;
-  }
-
-  /** The panes among `ids` whose agent has quit. */
-  private async exitedAmong(ids: string[]): Promise<Set<string>> {
-    const { agentsExited, agentExited } = this.deps;
-    if (ids.length === 0) return new Set();
-    if (agentsExited) return agentsExited(ids).catch(() => new Set<string>());
-    if (!agentExited) return new Set();
-    const exited = await Promise.all(ids.map(async id => ((await agentExited(id).catch(() => false)) === true ? id : undefined)));
-    return new Set(exited.filter((id): id is string => id !== undefined));
   }
 
   private async pollProject(project: Project, agents: Project['sessions'], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
@@ -225,8 +206,8 @@ export default class WorkerMonitor {
 
       const pane = memory.panes[agent.sessionId] ?? {};
       const before = JSON.stringify(pane);
-      const emit = (name: WorkerEventName, data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => {
-        this.deps.log.append(project.id, name, { projectId: project.id, label: agent.label, sessionId: agent.sessionId, confidence: 'confirmed', ...stripUndefined(data) });
+      const emit: Emit = data => {
+        this.deps.log.append(project.id, 'worker.attention', { projectId: project.id, label: agent.label, sessionId: agent.sessionId, confidence: 'confirmed', ...stripUndefined(data) });
         written++;
       };
       const hasOpenTask = () => {
@@ -253,7 +234,7 @@ export default class WorkerMonitor {
     reading: PaneReading,
     approval: string | null,
     pane: PaneMemory,
-    emit: (name: WorkerEventName, data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => void,
+    emit: Emit,
     hasOpenTask: () => boolean,
   ): void {
     const now = this.now();
@@ -271,7 +252,7 @@ export default class WorkerMonitor {
     if (state === 'exited') {
       if (pane.attentionKey !== 'exited') {
         pane.attentionKey = 'exited';
-        emit('worker.attention', { kind: 'exited', state, reason: reading.reason });
+        emit({ kind: 'exited', state, reason: reading.reason });
       }
       return;
     }
@@ -281,7 +262,7 @@ export default class WorkerMonitor {
       const key = `approval:${prompt.split('\n')[0]}`;
       if (pane.attentionKey !== key) {
         pane.attentionKey = key;
-        emit('worker.attention', { kind: 'approval', state, reason: prompt.slice(0, 600) });
+        emit({ kind: 'approval', state, reason: prompt.slice(0, 600) });
       }
       return;
     }
@@ -290,7 +271,7 @@ export default class WorkerMonitor {
       const key = 'model-unavailable';
       if (pane.attentionKey !== key) {
         pane.attentionKey = key;
-        emit('worker.attention', { kind: 'model-unavailable', state, reason: reading.reason });
+        emit({ kind: 'model-unavailable', state, reason: reading.reason });
       }
       return;
     }
@@ -300,7 +281,7 @@ export default class WorkerMonitor {
       pane.idleSince ??= now;
       if (now - pane.idleSince >= this.stoppedMs && pane.attentionKey !== 'stopped') {
         pane.attentionKey = 'stopped';
-        emit('worker.attention', { kind: 'stopped', state, reason: `The agent stopped working ${Math.round((now - pane.idleSince) / 60_000)} minutes ago and its task is still open.` });
+        emit({ kind: 'stopped', state, reason: `The agent stopped working ${Math.round((now - pane.idleSince) / 60_000)} minutes ago and its task is still open.` });
       }
     } else if (state === 'idle') {
       pane.idleSince = undefined;
@@ -329,7 +310,7 @@ export default class WorkerMonitor {
     reading: PaneReading,
     approval: string | null,
     pane: PaneMemory,
-    emit: (name: WorkerEventName, data: Omit<WorkerEventData, 'projectId' | 'label' | 'sessionId' | 'confidence'>) => void,
+    emit: Emit,
     openFor: (label: string) => Task[],
   ): Promise<void> {
     if (agent.label === 'orchestrator' || agent.sessionId === project.orchestratorSessionId) return;
@@ -367,7 +348,7 @@ export default class WorkerMonitor {
         if (now - pane.nudge.at < this.stallMs) continue;
         store.update(project.id, task.id, { by: 'system', stalled: true, stallNudged: true });
         pane.nudge = undefined;
-        emit('worker.attention', { kind: 'stalled', state, reason: task.id });
+        emit({ kind: 'stalled', state, reason: task.id });
         return;
       }
       if (pane.nudge?.taskId === task.id && pane.nudge.sig === sig) {

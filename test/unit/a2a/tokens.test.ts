@@ -222,7 +222,6 @@ describe('expiry and rotation', () => {
     now += 1;
     expect(clocked.lookup('team', issued.token)).toEqual({ status: 'expired', label: 'guest' });
     expect(clocked.resolve('team', issued.token)).toBeUndefined();
-    expect(clocked.verify('team', 'guest', issued.token)).toBe(false);
     expect(clocked.lookup('team', 'itm_nope')).toEqual({ status: 'unknown' });
   });
 

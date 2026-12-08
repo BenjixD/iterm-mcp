@@ -32,7 +32,7 @@ import { stripTask } from './visibility.js';
  * pane, is held to the same rules.
  */
 
-export interface A2AServerDeps {
+interface A2AServerDeps {
   /** $ITERM_MCP_HOME */
   home: string;
   service: TaskService;

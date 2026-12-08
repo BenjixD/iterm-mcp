@@ -44,7 +44,7 @@ const DEFAULT_WAIT_SECONDS = 50;
 const LAST_MESSAGE_MAX = 400;
 const ARTIFACT_VALUE_MAX = 200;
 
-export interface TaskServiceDeps {
+interface TaskServiceDeps {
   store?: TaskStore;
   projects?: ProjectStore;
   events?: EventLog;

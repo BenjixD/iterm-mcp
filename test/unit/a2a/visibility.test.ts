@@ -1,6 +1,6 @@
 import { describe, expect, test } from '@jest/globals';
 import { TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
-import { remoteCanSee, stripMessage, stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
+import { stripStreamResponse, stripTask } from '../../../src/a2a/visibility.js';
 import { servedCard } from '../../../src/a2a/servedCard.js';
 import { buildAgentCard } from '../../../src/AgentCard.js';
 import type { Message, Task } from '../../../src/A2ATypes.js';
@@ -39,7 +39,7 @@ describe('stripping', () => {
   });
 
   test('a task or message with no metadata stays without', () => {
-    expect(stripMessage({ messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'x' }] }).metadata).toBeUndefined();
+    expect(stripStreamResponse({ message: { messageId: 'm', role: 'ROLE_USER', parts: [{ text: 'x' }] } }).message!.metadata).toBeUndefined();
     expect(stripTask({ id: 'T', status: { state: 'TASK_STATE_WORKING' } })).toEqual({ id: 'T', status: { state: 'TASK_STATE_WORKING' } });
   });
 
@@ -55,13 +55,6 @@ describe('stripping', () => {
     const a = stripStreamResponse({ artifactUpdate: { taskId: 'T-1', contextId: 'c', artifact: task().artifacts![0] } });
     expect(a.artifactUpdate!.artifact.metadata).toBeUndefined();
     expect(meta(stripStreamResponse({ task: task() }).task)).toEqual({ from: 'guest', to: 'api' });
-  });
-
-  test('only the sender and the assignee see a task', () => {
-    expect(remoteCanSee('guest', task())).toBe(true);
-    expect(remoteCanSee('api', task())).toBe(true);
-    expect(remoteCanSee('other', task())).toBe(false);
-    expect(remoteCanSee('orchestrator', task())).toBe(false);
   });
 });
 

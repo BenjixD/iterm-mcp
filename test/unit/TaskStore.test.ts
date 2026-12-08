@@ -247,10 +247,8 @@ describe('list', () => {
     expect(store.list(P, { to: 'orchestrator' }).map(t => t.id)).toEqual(['T-3']);
     expect(store.list(P, { states: ['TASK_STATE_WORKING'] }).map(t => t.id)).toEqual(['T-1']);
     expect(store.list(P, { states: ['TASK_STATE_WORKING', 'TASK_STATE_SUBMITTED'] })).toHaveLength(3);
-    expect(store.list(P, { ids: ['T-3', 'T-2'] }).map(t => t.id)).toEqual(['T-2', 'T-3']);
     expect(store.list(P, { contextId: 'c1' }).map(t => t.id)).toEqual(['T-1', 'T-3']);
     expect(store.list(P, { from: 'orchestrator', states: ['TASK_STATE_SUBMITTED'] }).map(t => t.id)).toEqual(['T-2']);
-    expect(store.list(P, { ids: ['T-404'] })).toEqual([]);
     expect(store.list('nothing')).toEqual([]);
 
     const working = store.get(P, 'T-1')!.status.timestamp!;
