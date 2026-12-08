@@ -1,7 +1,7 @@
 // Which agent CLI (Claude Code or opencode) a command, process or the server's parent is, and how model names map onto each CLI.
 import { basename } from 'node:path';
-import { defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/applescript.js';
 import type { RunAppleScript } from '../terminal/applescript.js';
+import AgentPanes from '../terminal/AgentPanes.js';
 import ProcessTracker, { type ProcessEntry, processAncestors } from '../terminal/ProcessTracker.js';
 
 /** Agent CLIs that launch_agent knows how to start and hand a brief to. */
@@ -141,14 +141,8 @@ export function detectOrchestratorAgent(
 }
 
 /** Is Claude Code or opencode running in this iTerm pane? Undefined if the pane is gone. */
-export async function paneRunsAgent(sessionId: string, run: RunAppleScript = defaultRunner, processes = new ProcessTracker()): Promise<boolean | undefined> {
-  let tty: string;
-  try {
-    tty = (await retryTransient(() => run(withSession(validateSessionId(sessionId), 'return tty')))).trim();
-  } catch (error) {
-    if (/iTerm session not found/.test(String((error as Error)?.message))) return undefined;
-    throw error;
-  }
+export async function paneRunsAgent(sessionId: string, run?: RunAppleScript, processes = new ProcessTracker()): Promise<boolean | undefined> {
+  const tty = await new AgentPanes(run).ttyOf(sessionId);
   if (!tty) return undefined;
   const commandLines = await processes.commandsOnTty(tty, 'args');
   return commandLines.some(line => agentKindOfProcess(line.split(/\s+/)[0], line) !== undefined);

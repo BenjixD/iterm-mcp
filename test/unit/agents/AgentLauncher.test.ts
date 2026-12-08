@@ -75,10 +75,11 @@ describe('AgentLauncher', () => {
       `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
-    const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (item si of sessionIds) is "ABC-1" then');
-    expect(script).toContain('set name to "Big Thing · API Auth"');
-    expect(script).toContain('write text (ASCII character 13) newline NO');
+    const [rename, typeCommand] = runner.mock.calls.map(call => call[0]);
+    expect(rename).toContain('if (item si of sessionIds) is "ABC-1" then');
+    expect(rename).toContain('set name to "Big Thing · API Auth"');
+    expect(typeCommand).toContain('write text (ASCII character 13) newline NO');
+    const script = `${rename}\n${typeCommand}`;
     // The brief is not on the command line; it is typed once the agent is ready.
     expect(script).not.toContain('$(cat');
 
@@ -316,7 +317,7 @@ describe('AgentLauncher.launchMany', () => {
     expect(errOf(results[0])).toContain('label "api" appears more than once');
     expect(errOf(results[2])).toContain('same sessionId appears more than once');
     expect(errOf(results[5])).toContain('does not exist');
-    expect(runner).toHaveBeenCalledTimes(1);
+    expect(runner).toHaveBeenCalledTimes(2); // rename and type, for the one agent that launched
   });
 
   test('rejects a label already used by another session in the project', async () => {

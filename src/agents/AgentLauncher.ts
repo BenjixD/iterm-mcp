@@ -2,7 +2,7 @@
 // BriefWatcher watches the start.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { RunAppleScript, conciseError } from '../terminal/applescript.js';
 import { sleep } from '../shared/sleep.js';
 import { callerSessionId } from '../terminal/caller.js';
 import { findMemberBySessionId, membersOf } from '../projects/members.js';
@@ -11,7 +11,9 @@ import type { Project, Member, ProjectSkill } from '../projects/types.js';
 import { expandHome } from '../shared/paths.js';
 import { slugify } from '../shared/ids.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/memberTokens.js';
+import ControlCharacterSender from '../terminal/ControlCharacterSender.js';
 import SessionIO from '../terminal/SessionIO.js';
+import SessionManager from '../terminal/SessionManager.js';
 import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -131,9 +133,10 @@ export type LaunchOutcome =
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
 export default class AgentLauncher {
-  private run: RunAppleScript;
   private store: ProjectStore;
   private io: SessionIO;
+  private panes: SessionManager;
+  private controlCharacters: ControlCharacterSender;
   private timing: LaunchTiming;
   private watcher: BriefWatcher;
   private opencode: OpencodeOps;
@@ -152,8 +155,9 @@ export default class AgentLauncher {
     opencode: Partial<OpencodeOps> = {},
   ) {
     this.store = store;
-    this.run = runner || defaultRunner;
     this.io = new SessionIO(runner);
+    this.panes = new SessionManager(runner);
+    this.controlCharacters = new ControlCharacterSender(runner);
     this.timing = timing;
     this.watcher = new BriefWatcher(this.io, timing);
     this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
@@ -229,7 +233,7 @@ export default class AgentLauncher {
         await sleep(pollMs);
       } while (Date.now() - start < waitMs);
       if (i === attempts) break;
-      await retryTransient(() => this.run(withSession(sessionId, 'write text (ASCII character 3) newline NO')));
+      await this.controlCharacters.send('C', sessionId);
     }
     return false;
   }
@@ -457,9 +461,9 @@ export default class AgentLauncher {
       this.store.recordAgent({ agentSessionId, sessionId: options.sessionId, label, projectId: project?.id });
     }
 
-    // Name the pane, then type the command. No waiting: the agent is interactive.
-    await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneTitle)}"
-    ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
+    // No waiting after typing: the agent is interactive.
+    await this.panes.renamePane(options.sessionId, paneTitle);
+    await this.io.typeLine(options.sessionId, commandLine);
 
     const member = project && this.registerWorker(project, options, label, workingDirectory, briefPath, agentSessionId);
 
