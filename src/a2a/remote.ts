@@ -1,22 +1,21 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildContextMessage, refreshCard } from '../AgentCard.js';
-import EventLog from '../EventLog.js';
-import ProjectStore from '../ProjectStore.js';
-import type { ProjectSession } from '../ProjectStore.js';
-import TaskStore from '../TaskStore.js';
-import { INTERRUPTED_STATES, TERMINAL_STATES, TEAM_EXTENSION_URI, itermMeta, messageText } from '../A2ATypes.js';
-import type { ItermTaskMeta, Message, Part, Task } from '../A2ATypes.js';
-import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
-import type { SendMessageResult } from './client.js';
-import type { CreateRemoteGateway, RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
-import { TaskFollower, TaskMirror, isTerminal, mapState } from './follower.js';
+import { buildContextMessage, findMemberByLabel, type Member, ProjectStore } from '../projects/index.js';
+import { EventLog, type WorkerEventData } from '../events/index.js';
+import { TaskStore } from '../tasks/index.js';
+import { isInterruptedState, isTerminalState, itermMeta, type ItermTaskMeta, type Message, messageText, type Part, type RemoteCancelInput, type RemoteGateway, type RemoteGatewayDeps, type RemoteReplyInput, type RemoteSendInput, type RemoteSendResult, type SendMessageRequest, type Task, TEAM_EXTENSION_URI } from '../protocol/index.js';
+import { A2AClient, A2AClientError, fetchAgentCard } from './A2AClient.js';
+import type { SendMessageResult } from './A2AClient.js';
+import { TaskFollower } from './TaskFollower.js';
+import { TaskMirror, mapState, usableParts } from './TaskMirror.js';
+import { refreshCard } from './remoteCards.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 
 /**
- * Remote A2A agents as assignees (docs/a2a-phase2.md, section 4): the
+ * Remote A2A agents as assignees: the
  * RemoteGateway the daemon hosts. A task sent to a remote member is posted
  * with SendMessage (returnImmediately), mirrored into the TaskStore as R-<n>,
  * and followed until it is terminal. Every change goes through
@@ -45,7 +44,7 @@ interface Entry {
   stalled: boolean;
 }
 
-const OPEN = (task: Task) => !TERMINAL_STATES.includes(task.status.state);
+const isOpen = (task: Task) => !isTerminalState(task.status.state);
 
 function describe(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -60,7 +59,7 @@ export interface AddRemoteAgentInput {
   credential?: string;
 }
 
-export interface AddRemoteAgentDeps {
+interface AddRemoteAgentDeps {
   projects?: ProjectStore;
   keychain?: Keychain;
   fetch?: typeof fetch;
@@ -76,13 +75,13 @@ export async function addRemoteAgent(input: AddRemoteAgentInput, deps: AddRemote
   const keychain = deps.keychain ?? createKeychain();
   const label = input.label?.trim();
   if (!label) throw new Error('label is required');
-  if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+  if (label === ORCHESTRATOR_LABEL) throw new Error('"orchestrator" is reserved; pick another label.');
   const project = projects.requireProject(input.projectId);
-  const clash = project.sessions.find(s => s.label === label && s.kind !== 'remote');
-  if (clash) throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);
+  const clash = findMemberByLabel(project, label);
+  if (clash && clash.kind !== 'remote') throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);
 
   const card = await fetchAgentCard(input.cardUrl, { fetch: deps.fetch });
-  const existing = project.sessions.find(s => s.label === label)?.remote?.credentialRef;
+  const existing = findMemberByLabel(project, label)?.remote?.credentialRef;
   let credentialRef = existing;
   if (input.credential) {
     credentialRef = credentialRefFor(project.id, label);
@@ -122,11 +121,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
   const key = (projectId: string, localId: string) => `${projectId}/${localId}`;
 
-  function remoteMember(projectId: string, label: string): ProjectSession & { remote: { cardUrl: string } } {
-    const member = projects.requireProject(projectId).sessions.find(s => s.label === label);
+  function remoteMember(projectId: string, label: string): Member & { remote: { cardUrl: string } } {
+    const member = findMemberByLabel(projects.requireProject(projectId), label);
     if (!member) throw new Error(`${label} is not a member of project ${projectId}.`);
     if (member.kind !== 'remote' || !member.remote?.cardUrl) throw new Error(`${label} is not a remote agent with a card URL; add it with add_remote_agent.`);
-    return member as ProjectSession & { remote: { cardUrl: string } };
+    return member as Member & { remote: { cardUrl: string } };
   }
 
   async function clientFor(projectId: string, label: string): Promise<A2AClient> {
@@ -168,11 +167,12 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     if (entry.failures < failureLimit || entry.stalled) return;
     entry.stalled = true;
     const current = store.get(projectId, task.id);
-    if (!current || !OPEN(current)) return;
+    if (!current || !isOpen(current)) return;
     try {
       store.update(projectId, task.id, { by: 'system', message: `Lost contact with ${label} after ${entry.failures} failed attempts: ${describe(error)}` });
       store.update(projectId, task.id, { by: 'system', stalled: true });
-      events.append(projectId, 'worker.attention', { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' });
+      const attention: WorkerEventData = { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' };
+      events.append(projectId, 'worker.attention', { ...attention });
     } catch {
       // The task changed under us; the next failure tries again.
     }
@@ -183,7 +183,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     if (!entry.stalled) return;
     entry.stalled = false;
     const task = store.get(projectId, taskId);
-    if (task && itermMeta(task).stalled && OPEN(task)) {
+    if (task && itermMeta(task).stalled && isOpen(task)) {
       try {
         store.update(projectId, taskId, { by: 'system', stalled: false });
       } catch {
@@ -232,23 +232,40 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     else entry.mirror.applyMessage(result.message);
   }
 
+  /** The SendMessage request for a new task: the brief, plus the project context the first time this agent hears of the conversation. */
+  function briefRequest(input: RemoteSendInput, contextId: string): SendMessageRequest {
+    const earlier = store.list(input.projectId, { to: input.to, contextId, unordered: true }).some(task => itermMeta(task).remote);
+    return {
+      message: {
+        messageId: randomUUID(),
+        contextId,
+        role: 'ROLE_USER',
+        parts: [{ text: input.message }, ...(earlier ? [] : contextParts(input.projectId))],
+        metadata: { [TEAM_EXTENSION_URI]: { from: input.from, projectId: input.projectId } },
+      },
+      configuration: { returnImmediately: true },
+    };
+  }
+
+  /** Starts mirroring what the remote agent answered to the first message: a task to follow, or a plain Message that ends the work in one turn. */
+  function mirrorFirstAnswer(input: RemoteSendInput, local: Task, result: SendMessageResult): void {
+    if ('task' in result) {
+      entryFor(input.projectId, local, input.to).mirror.applyTask(result.task);
+      if (!isTerminalState(mapState(result.task.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
+      return;
+    }
+    const answer = result.message;
+    const parts = usableParts(answer.parts);
+    store.update(input.projectId, local.id, { by: input.to, state: 'TASK_STATE_COMPLETED', message: parts.length ? parts : [{ text: messageText(answer) || '(no content)' }] });
+  }
+
   const gateway: RemoteGateway = {
     async send(input: RemoteSendInput): Promise<RemoteSendResult> {
       const project = projects.requireProject(input.projectId);
       const member = remoteMember(input.projectId, input.to);
       const contextId = input.contextId ?? project.contextId ?? randomUUID();
       const client = await clientFor(input.projectId, input.to);
-
-      const earlier = store.list(input.projectId, { to: input.to, contextId, unordered: true }).some(t => itermMeta(t).remote);
-      const parts: Part[] = [{ text: input.message }, ...(earlier ? [] : contextParts(input.projectId))];
-      const message: Message = {
-        messageId: randomUUID(),
-        contextId,
-        role: 'ROLE_USER',
-        parts,
-        metadata: { [TEAM_EXTENSION_URI]: { from: input.from, projectId: input.projectId } },
-      };
-      const result = await client.sendMessage({ message, configuration: { returnImmediately: true } });
+      const result = await client.sendMessage(briefRequest(input, contextId));
 
       const remoteTask = 'task' in result ? result.task : undefined;
       const remoteMessage = 'message' in result ? result.message : undefined;
@@ -267,22 +284,13 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
           cardUrl: member.remote.cardUrl,
         },
       });
-      const entry = entryFor(input.projectId, local, input.to);
-      if (remoteTask) {
-        entry.mirror.applyTask(remoteTask);
-        if (!isTerminal(mapState(remoteTask.status.state))) follow(input.projectId, local, itermMeta(local).remote!);
-      } else {
-        // A plain Message answer: the remote agent did the work in one turn.
-        const answer = remoteMessage!;
-        const valid = (answer.parts ?? []).filter(p => ['text', 'raw', 'url', 'data'].filter(f => (p as Record<string, unknown>)[f] !== undefined).length === 1);
-        store.update(input.projectId, local.id, { by: input.to, state: 'TASK_STATE_COMPLETED', message: valid.length ? valid : [{ text: messageText(answer) || '(no content)' }] });
-      }
+      mirrorFirstAnswer(input, local, result);
       return { taskId: local.id, remoteTaskId };
     },
 
     async reply(input: RemoteReplyInput): Promise<void> {
       const { task, remote } = remoteOf(input.projectId, input.taskId);
-      if (!OPEN(task)) throw new Error(`UnsupportedOperationError: ${task.id} is already finished.`);
+      if (!isOpen(task)) throw new Error(`UnsupportedOperationError: ${task.id} is already finished.`);
       const entry = entryFor(input.projectId, task, remote.label);
       let result: SendMessageResult;
       try {
@@ -306,11 +314,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
       store.update(input.projectId, task.id, {
         by: input.from,
         message: input.message,
-        ...(INTERRUPTED_STATES.includes(task.status.state) ? { state: 'TASK_STATE_WORKING' as const } : {}),
+        ...(isInterruptedState(task.status.state) ? { state: 'TASK_STATE_WORKING' as const } : {}),
       });
       absorb(entry, result);
       const current = store.get(input.projectId, task.id)!;
-      if (OPEN(current)) {
+      if (isOpen(current)) {
         follow(input.projectId, current, remote);
         entry.follower?.wake();
       }
@@ -318,7 +326,7 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
     async cancel(input: RemoteCancelInput): Promise<void> {
       const { task, remote } = remoteOf(input.projectId, input.taskId);
-      if (!OPEN(task)) throw new Error(`TaskNotCancelableError: ${task.id} is already finished.`);
+      if (!isOpen(task)) throw new Error(`TaskNotCancelableError: ${task.id} is already finished.`);
       const entry = entryFor(input.projectId, task, remote.label);
       let canceled: Task;
       try {
@@ -341,25 +349,19 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
         if (input.reason) store.update(input.projectId, task.id, { by: input.from, message: input.reason });
         entry.mirror.applyTask(canceled);
         const current = store.get(input.projectId, task.id)!;
-        if (OPEN(current)) {
+        if (isOpen(current)) {
           follow(input.projectId, current, remote);
           entry.follower?.wake();
         }
       }
     },
 
-    async refreshCard(projectId: string, label: string): Promise<void> {
-      remoteMember(projectId, label);
-      clients.delete(`${projectId}/${label}`);
-      await refreshCard(projects, projectId, label, { fetch: deps.fetch, now, force: true });
-    },
-
     async resume(): Promise<void> {
       for (const project of projects.list()) {
-        if (!project.sessions.some(s => s.kind === 'remote')) continue;
+        if (!project.sessions.some(member => member.kind === 'remote')) continue;
         for (const task of store.list(project.id, { unordered: true })) {
           const remote = itermMeta(task)?.remote;
-          if (remote && OPEN(task)) follow(project.id, task, remote);
+          if (remote && isOpen(task)) follow(project.id, task, remote);
         }
       }
     },
@@ -378,6 +380,3 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
   };
   return gateway;
 }
-
-const _check: CreateRemoteGateway = createRemoteGateway;
-void _check;

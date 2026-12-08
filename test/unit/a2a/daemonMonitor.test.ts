@@ -1,35 +1,19 @@
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
-import TaskStore from '../../../src/TaskStore.js';
-import EventLog from '../../../src/EventLog.js';
-import WorkerMonitor, { stallNudgeText } from '../../../src/WorkerMonitor.js';
-import { ITERM_META } from '../../../src/A2ATypes.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import EventLog from '../../../src/events/EventLog.js';
+import WorkerMonitor, { stallNudgeText } from '../../../src/tasks/WorkerMonitor.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
+import { approvalScreen, box } from '../../helpers/opencodeScreens.js';
+import { until } from '../../helpers/until.js';
 
-const box = (body: string[], opts: { busy?: boolean } = {}) => [
-  ...body.map(l => `     ${l}`),
-  '',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  opts.busy ? '   ⬝■■■⬝ esc interrupt   ctrl+p commands' : '  …/repo  ctrl+p commands',
-].join('\n');
-const approvalScreen = [
-  '     Running the build',
-  '  △ Permission required',
-  '    $ git push origin feature',
-  '    Allow once   Always allow   Reject',
-  '  ┃',
-  '  ┃  Build · Claude Sonnet 5.5 Anthropic',
-  '  ╹' + '▀'.repeat(80),
-  '  …/repo  ctrl+p commands',
-].join('\n');
 
 const noGateway = () => ({
-  send: async () => { throw new Error('fake'); }, reply: async () => {}, cancel: async () => {}, refreshCard: async () => {},
+  send: async () => { throw new Error('fake'); }, reply: async () => {}, cancel: async () => {},
   resume: async () => {}, following: () => 0, stop: async () => {},
 });
 
@@ -45,7 +29,6 @@ const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) =
   daemons.push(d);
   return d;
 };
-const until = async (f: () => unknown, ms = 3_000) => { const end = Date.now() + ms; while (!f() && Date.now() < end) await new Promise(r => setTimeout(r, 10)); return f(); };
 const attention = () => log.entries('team').filter(e => e.name === 'worker.attention').map(e => e.data);
 
 beforeEach(() => {
@@ -56,7 +39,7 @@ beforeEach(() => {
   store = new TaskStore(home);
   log = new EventLog(home);
   projects.create({ name: 'Team', orchestratorSessionId: 'ORCH' });
-  projects.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
 });
 afterEach(async () => {
   await Promise.all(daemons.map(d => d.stop()));
@@ -82,12 +65,11 @@ describe('the monitor in the daemon', () => {
     const typed: Array<{ sessionId: string; text: string }> = [];
     const monitor = new WorkerMonitor({
       store: projects, log, tasks: store,
-      livePanes: async () => new Set(['W1']),
       readScreens: async ids => new Map(ids.map(id => [id, { contents: box(['Hi, on it.']) }])),
       send: async (sessionId, text) => { typed.push({ sessionId, text }); return true; },
     }, { taskIdleMs: 30, stallMs: 60 });
     await start({ monitor, monitorPollMs: 10 });
-    const flagged = () => (store.get('team', task.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled === true;
+    const flagged = () => (store.get('team', task.id)!.metadata![TEAM_EXTENSION_URI] as { stalled?: boolean }).stalled === true;
     expect(await until(flagged)).toBe(true);
     expect(typed).toEqual([{ sessionId: 'W1', text: stallNudgeText(task.id) }]);
     expect(attention()).toEqual([expect.objectContaining({ kind: 'stalled', label: 'api', reason: task.id })]);

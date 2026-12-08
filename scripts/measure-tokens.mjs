@@ -103,7 +103,7 @@ for (const dir of readdirSync(skillsDir).sort()) {
 
 // The team file rules, read by every worker; and the task tools, through TaskService with a fake pane.
 await attempt('when used', 'team file rules (with orchestrator)', async () => {
-  const { renderTeamFile } = await importBuild('ProjectStore.js');
+  const { renderTeamFile } = await importBuild('projects/ProjectStore.js');
   const project = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'O' };
   const text = renderTeamFile(project, '/t/TEAM.md');
   return text.slice(text.indexOf('## Who is talking to you'));
@@ -111,10 +111,10 @@ await attempt('when used', 'team file rules (with orchestrator)', async () => {
 
 const taskHome = mkdtempSync(join(tmpdir(), 'iterm-mcp-measure-'));
 try {
-  const { default: ProjectStore } = await importBuild('ProjectStore.js');
-  const { default: TaskStore } = await importBuild('TaskStore.js');
-  const { default: EventLog } = await importBuild('EventLog.js');
-  const { default: TaskService } = await importBuild('a2a/TaskService.js');
+  const { default: ProjectStore } = await importBuild('projects/ProjectStore.js');
+  const { default: TaskStore } = await importBuild('tasks/TaskStore.js');
+  const { default: EventLog } = await importBuild('events/EventLog.js');
+  const { default: TaskService } = await importBuild('tasks/TaskService.js');
   const projects = new ProjectStore(taskHome);
   projects.create({ name: 'Demo', orchestratorSessionId: 'ORCH' });
   projects.addSession('demo', { sessionId: 'W1', label: 'api', kind: 'agent' });
@@ -141,11 +141,11 @@ try {
 
 // Pure formatters.
 await attempt('replies', 'write_to_terminal', async () => {
-  const { writeToTerminalReply } = await importBuild('WriteResult.js');
+  const { writeToTerminalReply } = await importBuild('terminal/TerminalWriter.js');
   return writeToTerminalReply('a\nb', Array.from({ length: 14 }, (_, i) => `l${i}`).join('\n'));
 }, '12 new lines');
 await attempt('replies', 'read_terminal_output', async () => {
-  const { compactOutput } = await importBuild('PaneState.js');
+  const { compactOutput } = await importBuild('terminal/paneOutput.js');
   return compactOutput(readFileSync(join(root, 'test/fixtures/opencode-done-narrow.txt'), 'utf8'));
 }, 'compactOutput of a fixture pane');
 

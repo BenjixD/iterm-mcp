@@ -1,7 +1,10 @@
 #!/usr/bin/env node
+// Command line for the eval grader: grades a run folder and writes its report files.
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { grade, loadRun, renderReport } from './grade.js';
+import { grade } from './grade.js';
+import { renderReport } from './report.js';
+import { loadRun } from './runData.js';
 
 // Usage: node build/eval/cli.js <run folder> [--quiet]
 // Writes report.md, report.json and metrics.json into the run folder; exits 1 on failure.

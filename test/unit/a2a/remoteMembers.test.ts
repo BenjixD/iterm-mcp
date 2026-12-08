@@ -2,14 +2,16 @@ import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
-import TaskStore from '../../../src/TaskStore.js';
-import EventLog from '../../../src/EventLog.js';
-import WorkerMonitor from '../../../src/WorkerMonitor.js';
-import { buildAgentCards, cardIsStale, refreshCard } from '../../../src/AgentCard.js';
-import { buildTraceEntry } from '../../../src/Trace.js';
-import { ITERM_META, type AgentCard } from '../../../src/A2ATypes.js';
-import { startFakeRemote } from './fakeRemoteAgent.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import EventLog from '../../../src/events/EventLog.js';
+import WorkerMonitor from '../../../src/tasks/WorkerMonitor.js';
+import { buildAgentCards } from '../../../src/projects/agentCard.js';
+import { refreshCard } from '../../../src/a2a/remoteCards.js';
+import { buildTraceEntry } from '../../../src/mcp/trace.js';
+import { type AgentCard } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
+import { startFakeRemote } from '../../helpers/fakeRemoteAgent.js';
 
 let home: string;
 let projects: ProjectStore;
@@ -37,7 +39,7 @@ beforeEach(() => {
   projects = new ProjectStore(home);
   store = new TaskStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: 'ORCH' });
-  projects.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent', workingDirectory: '/repo/api' });
+  projects.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent', workingDirectory: '/repo/api' });
 });
 
 afterEach(async () => {
@@ -47,7 +49,7 @@ afterEach(async () => {
 });
 
 describe('remote members in the project', () => {
-  test('are stored with sessionId remote:<label> and RemoteMember data', () => {
+  test('are stored with sessionId remote:<label> and RemoteInfo data', () => {
     const member = addRemote('helper', { role: 'Researcher', credentialRef: 'team/helper', fetchedAt: '2026-12-05T10:00:00.000Z' });
     expect(member).toMatchObject({
       sessionId: 'remote:helper', label: 'helper', kind: 'remote', role: 'Researcher',
@@ -83,14 +85,14 @@ describe('remote members in the project', () => {
   test('the stored card survives later changes to the project and is removed with the member', () => {
     addRemote();
     projects.setContext('team', 'new context');
-    projects.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
     expect(JSON.parse(readFileSync(cardFile(), 'utf8')).name).toBe('Remote Researcher');
-    projects.removeSession('team', 'remote:helper');
+    projects.removeMember('team', 'remote:helper');
     expect(existsSync(cardFile())).toBe(false);
   });
 
   test('a remote that only sends (no card URL) gets a derived card', () => {
-    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote', role: 'Calls us' });
+    projects.addMember('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote', role: 'Calls us' });
     const cards = buildAgentCards(projects.get('team')!, join(home, 'projects', 'team'));
     expect(cards.find(c => c.label === 'caller')!.card.description).toBe('Calls us');
     expect(projects.get('team')!.sessions.find(s => s.label === 'caller')!.kind).toBe('remote');
@@ -121,14 +123,6 @@ describe('TEAM.md', () => {
 });
 
 describe('refreshCard', () => {
-  test('is stale when never fetched or older than a day', () => {
-    const member = addRemote('helper', { fetchedAt: '2026-12-05T10:00:00.000Z' });
-    const at = Date.parse('2026-12-05T10:00:00.000Z');
-    expect(cardIsStale(member, at + 23 * 3600e3)).toBe(false);
-    expect(cardIsStale(member, at + 25 * 3600e3)).toBe(true);
-    expect(cardIsStale({ ...member, remote: { cardUrl: 'x' } }, at)).toBe(true);
-  });
-
   test('re-fetches only when stale, keeps the stored card if the fetch fails', async () => {
     agent = await startFakeRemote();
     const at = Date.now();
@@ -148,7 +142,7 @@ describe('refreshCard', () => {
   });
 
   test('a remote without a card URL is an error', async () => {
-    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
+    projects.addMember('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
     await expect(refreshCard(projects, 'team', 'caller')).rejects.toThrow(/card URL/);
   });
 });
@@ -163,7 +157,6 @@ describe('the monitor skips remote members', () => {
     let now = 0;
     const m = new WorkerMonitor({
       store: projects, log, tasks: store, now: () => now,
-      livePanes: async () => new Set(['W1', 'remote:helper']),
       readScreens: async ids => { read.push(...ids); return new Map(ids.map(id => [id, { contents: '  …/repo  ctrl+p commands' }])); },
       send: async (id: string, _text: string) => { sent.push(id); return true; },
     }, { taskIdleMs: 1000, stallMs: 1000 });
@@ -171,7 +164,7 @@ describe('the monitor skips remote members', () => {
     expect(read).toContain('W1');
     expect(read).not.toContain('remote:helper');
     expect(sent).not.toContain('remote:helper');
-    expect((store.get('team', t.id)!.metadata![ITERM_META] as { stalled?: boolean }).stalled).toBeUndefined();
+    expect((store.get('team', t.id)!.metadata![TEAM_EXTENSION_URI] as { stalled?: boolean }).stalled).toBeUndefined();
     expect(log.entries('team').filter(e => e.name === 'worker.attention' && e.data.label === 'helper')).toEqual([]);
   });
 });

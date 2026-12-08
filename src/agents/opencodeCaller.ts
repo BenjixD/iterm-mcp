@@ -1,0 +1,188 @@
+// Resolves who is calling: maps an opencode session id to its iTerm pane, and checks claimed panes and tabs.
+import { membersOf, ProjectStore } from '../projects/index.js';
+import { SessionManager } from '../terminal/index.js';
+import { ttyRunsOpencode } from './agentKind.js';
+import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';
+
+/**
+ * opencode shares one server between sessions, so the server learns the caller
+ * only from the session id opencode sends, and maps it to a pane:
+ * 1. The registry: agents launched here (we chose their session id) and
+ *    orchestrators that confirmed their pane. Certain.
+ * 2. The one pane running opencode titled "OC | <session title>".
+ * 3. The focused pane, if it runs opencode. A guess.
+ */
+
+/** Where opencode puts the session id in a tool call's _meta. */
+const OPENCODE_SESSION_META = 'ai.opencode/sessionID';
+
+export function opencodeSessionIdOf(meta: unknown): string | undefined {
+  if (!meta || typeof meta !== 'object') return undefined;
+  const value = (meta as Record<string, unknown>)[OPENCODE_SESSION_META];
+  return typeof value === 'string' && /^ses/.test(value) ? value : undefined;
+}
+
+export interface PaneInfo {
+  sessionId: string;
+  name: string;
+  tty: string;
+  isCurrent: boolean;
+}
+
+export interface CallerDeps {
+  store: ProjectStore;
+  listPanes: () => Promise<PaneInfo[]>;
+  sessionTitle: (agentSessionId: string) => Promise<string | undefined>;
+  runsOpencode: (tty: string) => Promise<boolean>;
+}
+
+/**
+ * How the caller's pane was found. "registry" is certain (an id we chose, or
+ * a pane the orchestrator confirmed); "title" is a unique match of the
+ * session title; "focus" is a guess.
+ */
+type CallerSource = 'registry' | 'title' | 'focus' | 'none';
+
+/** The sources `guess` can return; a registry hit never reaches it. */
+type GuessedSource = Exclude<CallerSource, 'registry'>;
+
+interface ResolvedCaller {
+  pane: string | undefined;
+  source: CallerSource;
+}
+
+/**
+ * Title, focus and miss results are kept only briefly: titles change, focus
+ * moves, and a later registry entry must win. Registry hits aren't cached;
+ * reading the registry is cheap and always current.
+ */
+const cache = new Map<string, ResolvedCaller & { source: GuessedSource; at: number }>();
+const CACHE_TTL_MS: Record<GuessedSource, number> = { title: 60_000, focus: 10_000, none: 10_000 };
+
+export function clearCallerCache(): void {
+  cache.clear();
+}
+
+/** The session title in a pane name such as "OC | Fix login (opencode)". */
+export function sessionTitleInPaneTitle(paneTitle: string): string | undefined {
+  const match = paneTitle.match(/^OC \| (.*?)(?: \([^()]*\))?$/);
+  return match ? match[1].trim() : undefined;
+}
+
+function titlesMatch(paneTitle: string, sessionTitle: string): boolean {
+  if (paneTitle === sessionTitle) return true;
+  // Allow for a title shortened in the tab, with or without an ellipsis.
+  const short = paneTitle.replace(/(…|\.\.\.)$/, '').trim();
+  return short.length >= 12 && sessionTitle.startsWith(short);
+}
+
+/** The pane the registry has for this session id, if any. */
+function registeredPane(agentSessionId: string, store: ProjectStore): string | undefined {
+  const agent = store.findAgent(agentSessionId);
+  if (agent) return agent.sessionId;
+  for (const project of store.list()) {
+    const member = membersOf(project).find(m => m.agentSessionId === agentSessionId && m.sessionId);
+    if (member) return member.sessionId;
+  }
+  return undefined;
+}
+
+export async function resolveOpencodeCaller(
+  agentSessionId: string,
+  deps: CallerDeps = defaultDeps(),
+): Promise<ResolvedCaller> {
+  const registered = registeredPane(agentSessionId, deps.store);
+  if (registered) return { pane: registered, source: 'registry' };
+
+  const hit = cache.get(agentSessionId);
+  if (hit && Date.now() - hit.at < CACHE_TTL_MS[hit.source]) return { pane: hit.pane, source: hit.source };
+
+  const result = await guess(agentSessionId, deps);
+  cache.set(agentSessionId, { ...result, at: Date.now() });
+  return result;
+}
+
+async function guess(agentSessionId: string, deps: CallerDeps): Promise<ResolvedCaller & { source: GuessedSource }> {
+  // Panes that belong to other known opencode sessions can't be this one.
+  const claimed = new Set<string>(deps.store.agents().map(a => a.sessionId));
+  for (const project of deps.store.list()) {
+    for (const member of membersOf(project)) if (member.agentSessionId && member.sessionId) claimed.add(member.sessionId);
+  }
+
+  let panes: PaneInfo[];
+  try {
+    panes = (await deps.listPanes()).filter(p => !claimed.has(p.sessionId));
+  } catch {
+    return { pane: undefined, source: 'none' };
+  }
+
+  const title = await deps.sessionTitle(agentSessionId).catch(() => undefined);
+  if (title) {
+    const named = panes.filter(p => {
+      const titleInPane = sessionTitleInPaneTitle(p.name);
+      return titleInPane !== undefined && titlesMatch(titleInPane, title);
+    });
+    const running = [];
+    for (const p of named) if (await deps.runsOpencode(p.tty).catch(() => false)) running.push(p);
+    if (running.length === 1) return { pane: running[0].sessionId, source: 'title' };
+  }
+
+  const focused = panes.find(p => p.isCurrent);
+  if (focused && await deps.runsOpencode(focused.tty).catch(() => false)) {
+    return { pane: focused.sessionId, source: 'focus' };
+  }
+  return { pane: undefined, source: 'none' };
+}
+
+/**
+ * Checks a pane an opencode caller says is its own (from $ITERM_SESSION_ID in
+ * its shell). Returns why it can't be accepted, or undefined if it can. A
+ * caller the registry already knows keeps its registered pane, so a worker
+ * can't take over another pane by claiming it.
+ */
+export async function checkClaimedPane(agentSessionId: string, pane: string, deps: CallerDeps = defaultDeps()): Promise<string | undefined> {
+  const registered = registeredPane(agentSessionId, deps.store);
+  if (registered && registered !== pane) return `this session is registered in pane ${registered}`;
+  const claimedByOther = deps.store.agents().find(a => a.sessionId === pane && a.agentSessionId !== agentSessionId);
+  if (claimedByOther) return `pane ${pane} belongs to agent "${claimedByOther.label ?? claimedByOther.agentSessionId}"`;
+  const info = (await deps.listPanes()).find(p => p.sessionId === pane);
+  if (!info) return `no pane with id ${pane}`;
+  if (!(await deps.runsOpencode(info.tty).catch(() => false))) return `pane ${pane} is not running opencode`;
+  return undefined;
+}
+
+export interface TabCheck {
+  /** The title of the session the pane shows, from its name. */
+  showing: string;
+  /** The title of the session the agent was launched on. */
+  launched: string;
+  /** Whether the launched session is running a turn. */
+  running?: boolean;
+}
+
+/**
+ * Does an opencode pane show a different session (tab) than the one its agent
+ * was launched on? opencode names the pane after the session it shows ("OC |
+ * <title>"). Returns the mismatch, or undefined if it matches or can't tell.
+ */
+export async function checkOpencodeTab(
+  paneTitle: string,
+  agentSessionId: string,
+  deps: { sessionTitle: (id: string) => Promise<string | undefined>; active: () => Promise<Set<string>> } = { sessionTitle: opencodeSessionTitle, active: activeOpencodeSessions },
+): Promise<TabCheck | undefined> {
+  const showing = sessionTitleInPaneTitle(paneTitle);
+  if (showing === undefined) return undefined;
+  const launched = await deps.sessionTitle(agentSessionId).catch(() => undefined);
+  if (!launched || titlesMatch(showing, launched)) return undefined;
+  const running = await deps.active().then(ids => ids.has(agentSessionId)).catch(() => undefined);
+  return { showing, launched, ...(running !== undefined ? { running } : {}) };
+}
+
+function defaultDeps(): CallerDeps {
+  return {
+    store: new ProjectStore(),
+    listPanes: () => new SessionManager().listSessions(),
+    sessionTitle: opencodeSessionTitle,
+    runsOpencode: ttyRunsOpencode,
+  };
+}

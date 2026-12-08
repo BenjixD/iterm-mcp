@@ -1,25 +1,21 @@
 #!/usr/bin/env node
+// The MCP server entry point: serves the tools over stdio, one server per connection, and traces calls.
 
 import { Server, type CallToolRequest, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { EventHub, registerEvents } from "./Events.js";
-import { withCaller } from "./ItermScript.js";
-import { opencodeSessionIdOf, resolveOpencodeCaller } from "./OpencodeCaller.js";
-import { packageVersion } from "./AgentCard.js";
-import { toolError } from "./ToolError.js";
-import { traceToolCall } from "./Trace.js";
-import { SpawnCounts, countSpawns } from "./Spawns.js";
-import { SERVER_INSTRUCTIONS } from "./instructions.js";
-import { listTools } from "./toolSchemas.js";
-import { runTool } from "./handlers/index.js";
-import { text } from "./handlers/shared.js";
+import { EventHub, registerEvents } from './events/index.js';
+import { withCaller } from './terminal/index.js';
+import { opencodeSessionIdOf, resolveOpencodeCaller } from './agents/index.js';
+import { packageVersion } from './projects/index.js';
+import { listTools, runTool, SERVER_INSTRUCTIONS, text, toolError, traceToolCall } from './mcp/index.js';
+import { countSpawns, SpawnCounts } from './shared/index.js';
 
 /** Runs the call as its caller: under opencode, each call can come from a different session and pane. */
 async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => Promise<T>): Promise<T> {
   const agentSessionId = opencodeSessionIdOf(request.params._meta);
   if (!agentSessionId) return fn();
-  const { pane, source } = await resolveOpencodeCaller(agentSessionId);
-  return withCaller({ pane, agentSessionId, source }, fn);
+  const { pane: sessionId, source } = await resolveOpencodeCaller(agentSessionId);
+  return withCaller({ sessionId, agentSessionId, source }, fn);
 }
 
 const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
