@@ -1,6 +1,6 @@
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../../terminal/ItermScript.js";
+import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
 import { checkClaimedPane } from "../../agents/OpencodeCaller.js";
 import ProjectStore, { Project } from "../../projects/ProjectStore.js";
 import { scheduledSwitches } from "../../agents/ModelSwitcher.js";

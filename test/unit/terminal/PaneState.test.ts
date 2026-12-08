@@ -2,7 +2,7 @@ import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import { compactOutput, tidyOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../../src/terminal/PaneState.js';
 import SessionIO, { resetWaitMemory } from '../../../src/terminal/SessionIO.js';
 import { paneRunner } from '../../helpers/paneRunner.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 const SIDEBAR = ' '.repeat(120);
 /** An opencode screen shaped like a real capture: conversation, sidebar, padding, input box, footer. */

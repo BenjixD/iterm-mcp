@@ -1,4 +1,5 @@
-import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, sleep, validateSessionId, withSession } from './ItermScript.js';
+import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
+import { ownSessionId } from './caller.js';
 
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
 

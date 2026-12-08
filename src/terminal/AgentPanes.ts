@@ -1,4 +1,5 @@
-import { RunAppleScript, defaultRunner, readPaneTtys } from './ItermScript.js';
+import { RunAppleScript, defaultRunner } from './applescript.js';
+import { readPaneTtys } from './paneReads.js';
 import ProcessTracker from './ProcessTracker.js';
 
 /**

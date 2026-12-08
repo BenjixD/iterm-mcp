@@ -1,5 +1,5 @@
 import { appendFileSync } from 'node:fs';
-import { ownSessionId } from '../terminal/ItermScript.js';
+import { ownSessionId } from '../terminal/caller.js';
 import type { SpawnCounts } from '../shared/spawns.js';
 
 /**

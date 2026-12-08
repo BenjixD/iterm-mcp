@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
-import { ownSessionId } from '../terminal/ItermScript.js';
+import { ownSessionId } from '../terminal/caller.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, ShortState, Task, toShortState } from '../a2a/types.js';
 import { Args, str } from '../shared/args.js';
 import { errorNameFor } from '../a2a/client.js';

@@ -1,5 +1,5 @@
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { paneRow } from "../replies.js";
 import { Handler, forgetClosedPanes, optionalString, parseLayout, requireSessionId, text, toCreateOptions } from "./shared.js";

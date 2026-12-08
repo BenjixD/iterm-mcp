@@ -4,7 +4,7 @@ import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import { OpencodeModelRef, ProcessEntry, processAncestors } from './AgentKind.js';
 import { recordSpawn } from '../shared/spawns.js';
-import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/ItermScript.js';
+import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/applescript.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionManager from '../terminal/SessionManager.js';
 

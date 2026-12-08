@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/ItermScript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { ownSessionId } from '../terminal/caller.js';
 import ProjectStore, { Project, ProjectSession, ProjectSkill, slugify } from '../projects/ProjectStore.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
 import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';

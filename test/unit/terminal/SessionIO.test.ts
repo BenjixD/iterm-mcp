@@ -1,7 +1,7 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import * as fs from 'node:fs';
 import { paneRunner } from '../../helpers/paneRunner.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import type AgentPanes from '../../../src/terminal/AgentPanes.js';
 import SessionIO, { keyExpression, looksUnsent, looksScrolled, detectApprovalPrompt, settleKey, tailLines, resetWaitMemory } from '../../../src/terminal/SessionIO.js';
 

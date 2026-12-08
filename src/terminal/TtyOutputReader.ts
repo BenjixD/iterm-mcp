@@ -1,4 +1,5 @@
-import { RunAppleScript, defaultRunner, readPanes, retryTransient, withSession } from './ItermScript.js';
+import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
+import { readPanes } from './paneReads.js';
 import { tailLines } from './SessionIO.js';
 import { cropOpencode, detectUi } from './PaneState.js';
 

@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor, encodeCursor } from '../../../src/events/EventLog.js';
 import WorkerMonitor, { MONITOR_TAIL_LINES, type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
-import type { PaneRead } from '../../../src/terminal/ItermScript.js';
+import type { PaneRead } from '../../../src/terminal/paneReads.js';
 import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { EventHub, eventTypeList, serveStream } from '../../../src/events/Events.js';
 

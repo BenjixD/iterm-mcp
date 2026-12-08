@@ -1,5 +1,5 @@
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { normalizeSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId } from "../../terminal/caller.js";
 import { checkOpencodeTab } from "../../agents/OpencodeCaller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import SessionManager from "../../terminal/SessionManager.js";

@@ -6,7 +6,7 @@ import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '..
 import { TokenStore, hashToken, issueRemoteToken } from '../../../src/auth/tokens.js';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 // The launcher otherwise runs ps to find which agent is running the tests.
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';

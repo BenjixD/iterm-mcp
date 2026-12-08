@@ -7,7 +7,7 @@ import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import {
   ORCHESTRATOR_LABEL, buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../../src/projects/agentCard.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../../src/a2a/types.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';

@@ -1,5 +1,5 @@
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId } from "../../terminal/caller.js";
 import AgentLauncher from "../../agents/AgentLauncher.js";
 import { parseSkills } from "../../projects/agentCard.js";
 import ModelSwitcher, { cancelScheduledSwitch } from "../../agents/ModelSwitcher.js";

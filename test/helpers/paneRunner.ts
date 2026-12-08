@@ -1,4 +1,4 @@
-import type { RunAppleScript } from '../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../src/terminal/applescript.js';
 
 const FIELD_SEP = '\u001f';
 const RECORD_SEP = '\u001e';

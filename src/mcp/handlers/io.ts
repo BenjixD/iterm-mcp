@@ -3,7 +3,7 @@ import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import { writeToTerminalReply } from "../../terminal/WriteResult.js";
 import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { markMessage, senderMarkFor } from "../../tasks/Sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";

@@ -1,4 +1,4 @@
-import { conciseError } from '../terminal/ItermScript.js';
+import { conciseError } from '../terminal/applescript.js';
 
 /**
  * The error a tool call fails with. A failed osascript's message holds the

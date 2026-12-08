@@ -1,4 +1,6 @@
-import { PaneRead, PaneReadBatcher, RunAppleScript, callerAgentSessionId, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, readPanes, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './ItermScript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
+import { callerAgentSessionId, ownSessionId } from './caller.js';
+import { PaneRead, PaneReadBatcher, readPanes } from './paneReads.js';
 import { AgentUi, PaneReading, PaneState, detectUi, linesAfter, readPane, compactOutput } from './PaneState.js';
 import AgentPanes, { exitedError } from './AgentPanes.js';
 

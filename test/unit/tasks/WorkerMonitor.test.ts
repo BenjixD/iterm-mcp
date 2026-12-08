@@ -8,7 +8,7 @@ import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../../src
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, type Task, type TaskState } from '../../../src/a2a/types.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
-import type { PaneRead } from '../../../src/terminal/ItermScript.js';
+import type { PaneRead } from '../../../src/terminal/paneReads.js';
 
 /** The iterm-mcp metadata of a task. */
 type Meta = { to: string; stalled?: boolean; stallNudged?: boolean; [key: string]: unknown };

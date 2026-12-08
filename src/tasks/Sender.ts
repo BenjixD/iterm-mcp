@@ -1,5 +1,5 @@
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
-import { ownSessionId } from '../terminal/ItermScript.js';
+import { ownSessionId } from '../terminal/caller.js';
 
 /**
  * Works out who is sending a message, so the receiving agent can tell the

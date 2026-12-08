@@ -7,7 +7,7 @@ import { SERVER_INSTRUCTIONS } from '../../../src/mcp/instructions.js';
 import { senderMarkFor, markMessage } from '../../../src/tasks/Sender.js';
 import { TokenStore } from '../../../src/auth/tokens.js';
 import AgentLauncher, { shellQuote, renderBrief } from '../../../src/agents/AgentLauncher.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 /** A launchMany outcome that must have succeeded, or must have failed. */
 type Outcome = Awaited<ReturnType<AgentLauncher['launchMany']>>[number];

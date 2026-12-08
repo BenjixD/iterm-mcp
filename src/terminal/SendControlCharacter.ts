@@ -1,4 +1,4 @@
-import { RunAppleScript, defaultRunner, retryTransient, withSession } from './ItermScript.js';
+import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 
 /** Control codes for the names that are not a letter. */
 const NAMED_CONTROL_CODES = new Map([

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
-import { PaneRead } from '../terminal/ItermScript.js';
+import { PaneRead } from '../terminal/paneReads.js';
 import { PaneReading, readPane } from '../terminal/PaneState.js';
 import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';

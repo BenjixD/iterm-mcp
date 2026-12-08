@@ -4,7 +4,7 @@ import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './Agent
 import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './OpencodeCaller.js';
 import { readPane } from '../terminal/PaneState.js';
 import { detectApprovalPrompt } from '../terminal/SessionIO.js';
-import { ownSessionId } from '../terminal/ItermScript.js';
+import { ownSessionId } from '../terminal/caller.js';
 import TaskTools from '../mcp/taskTools.js';
 
 /**
