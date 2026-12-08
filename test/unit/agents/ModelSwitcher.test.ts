@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import SessionIO, { resetWaitMemory } from '../../../src/terminal/SessionIO.js';
 import ModelSwitcher, { type ModelSwitchDeps, cancelScheduledSwitch, cancelScheduledSwitches, scheduledSwitches } from '../../../src/agents/ModelSwitcher.js';
+import { until } from '../../helpers/until.js';
 
 const done = readFileSync(new URL('../../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');
 const claude = (body: string[], busy = false) => [...body, '─'.repeat(74), '❯ ', '─'.repeat(74), busy ? '  esc to interrupt' : '  ? for shortcuts'].join('\n');
@@ -82,7 +83,6 @@ describe('set_agent_model', () => {
     }, { pollMs: 10 });
     return { ms, switched, fake, reads: () => reads };
   };
-  const until = async (f: () => unknown) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 10)); };
 
   test('after-task waits for the worker\'s open task to finish, reading it from the daemon, then switches', async () => {
     const tasks = { 'T-1': { to: 'proxy', state: 'working' }, 'T-2': { to: 'docs', state: 'working' } };
