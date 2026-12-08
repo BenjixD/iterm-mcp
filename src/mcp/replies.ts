@@ -1,6 +1,6 @@
 // Shapes what tools return to the model: project views, pane rows and tidied pane text.
 import type { Project, ProjectSession } from '../projects/types.js';
-import TtyOutputReader from '../terminal/TtyOutputReader.js';
+import TerminalReader from '../terminal/TerminalReader.js';
 import { detectApprovalPrompt, looksScrolled, tidyOutput } from '../terminal/paneState.js';
 
 /**
@@ -28,7 +28,7 @@ export function paneRow<T extends { isCurrent?: boolean }>(pane: T): Omit<T, 'is
 }
 
 /**
- * A pane's last `lines` lines (one more, as TtyOutputReader.call gives) as
+ * A pane's last `lines` lines (one more, as TerminalReader.call gives) as
  * the model should read them: tidied first, so the count is of lines worth
  * reading, not of the agent UI's chrome. `scrolled` is judged on the raw screen.
  */
@@ -38,5 +38,5 @@ export function tidyPaneText(raw: string, lines: number): { text: string; scroll
 }
 
 export async function readPaneText(lines: number, sessionId?: string): Promise<{ text: string; scrolled: boolean }> {
-  return tidyPaneText(await TtyOutputReader.call(undefined, sessionId), lines);
+  return tidyPaneText(await TerminalReader.call(undefined, sessionId), lines);
 }

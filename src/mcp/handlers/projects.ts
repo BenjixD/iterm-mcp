@@ -1,5 +1,5 @@
 // Handlers for creating, describing and deleting projects and for their members.
-import TtyOutputReader from "../../terminal/TtyOutputReader.js";
+import TerminalReader from "../../terminal/TerminalReader.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { callerAgentSessionId, callerSource, callerSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
 import { checkClaimedPane } from "../../agents/opencodeCaller.js";
@@ -22,7 +22,7 @@ async function describeProject(project: Project, outputLines = 0) {
   let outputError: string | undefined;
   if (outputLines > 0 && liveIds.length > 0) {
     try {
-      outputs = await TtyOutputReader.callMany(liveIds);
+      outputs = await TerminalReader.callMany(liveIds);
     } catch (error) {
       outputError = (toolError(error) as Error).message;
     }

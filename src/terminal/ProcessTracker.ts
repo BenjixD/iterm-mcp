@@ -60,7 +60,7 @@ type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string }>;
 /**
  * Reads what runs on a terminal (`ps`) and how busy it is.
  *
- * `CommandExecutor` uses it to tell whether a command is still working or the
+ * `TerminalWriter` uses it to tell whether a command is still working or the
  * pane has gone quiet; `AgentPanes` uses it to tell whether an agent has quit.
  */
 class ProcessTracker {

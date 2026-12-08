@@ -20,7 +20,7 @@ function controlCode(letter: string): number {
   return key.charCodeAt(0) - 64;
 }
 
-class SendControlCharacter {
+class ControlCharacterSender {
   private run: RunAppleScript;
 
   constructor(runner?: RunAppleScript) {
@@ -40,4 +40,4 @@ class SendControlCharacter {
   }
 }
 
-export default SendControlCharacter;
+export default ControlCharacterSender;

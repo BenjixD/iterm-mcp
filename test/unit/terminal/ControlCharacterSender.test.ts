@@ -1,13 +1,13 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import SendControlCharacter from '../../../src/terminal/SendControlCharacter.js';
+import ControlCharacterSender from '../../../src/terminal/ControlCharacterSender.js';
 
-describe('SendControlCharacter', () => {
+describe('ControlCharacterSender', () => {
   const run = jest.fn<(script: string) => Promise<string>>();
-  let sendControlCharacter: SendControlCharacter;
+  let sendControlCharacter: ControlCharacterSender;
 
   beforeEach(() => {
     run.mockReset().mockResolvedValue('');
-    sendControlCharacter = new SendControlCharacter(run);
+    sendControlCharacter = new ControlCharacterSender(run);
   });
 
   test('should send standard control character (Ctrl+C)', async () => {

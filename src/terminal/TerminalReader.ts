@@ -4,7 +4,7 @@ import { RunAppleScript, defaultRunner, retryTransient, withSession } from './ap
 import { readPanes } from './paneReads.js';
 import { cropOpencode, detectUi, tailLines } from './paneState.js';
 
-export default class TtyOutputReader {
+export default class TerminalReader {
   static async call(linesOfOutput?: number, sessionId?: string) {
     return this.format(await this.retrieveBuffer(sessionId), linesOfOutput);
   }

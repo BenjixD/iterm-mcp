@@ -1,7 +1,7 @@
 // Handlers that read from, type into and wait on panes.
-import CommandExecutor, { writeToTerminalReply } from "../../terminal/CommandExecutor.js";
-import TtyOutputReader from "../../terminal/TtyOutputReader.js";
-import SendControlCharacter from "../../terminal/SendControlCharacter.js";
+import TerminalWriter, { writeToTerminalReply } from "../../terminal/TerminalWriter.js";
+import TerminalReader from "../../terminal/TerminalReader.js";
+import ControlCharacterSender from "../../terminal/ControlCharacterSender.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, callerSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
@@ -25,8 +25,8 @@ export const writeToTerminal: Handler = async (args) => {
     const agent = new ProjectStore().findSession(sessionId)?.session;
     if (agent?.kind === "agent" && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
   }
-  const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);
-  const afterCommandBuffer = await new CommandExecutor().executeCommand(command, sessionId);
+  const beforeCommandBuffer = await TerminalReader.retrieveBuffer(sessionId);
+  const afterCommandBuffer = await new TerminalWriter().executeCommand(command, sessionId);
   return text(writeToTerminalReply(beforeCommandBuffer, afterCommandBuffer));
 };
 
@@ -40,7 +40,7 @@ export const readTerminalOutput: Handler = async (args) => {
 
 export const sendControlCharacter: Handler = async (args) => {
   const letter = String(args.letter);
-  await new SendControlCharacter().send(letter, normalizeSessionId(args.sessionId));
+  await new ControlCharacterSender().send(letter, normalizeSessionId(args.sessionId));
   return text(`Sent Control-${letter.toUpperCase()}.`);
 };
 

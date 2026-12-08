@@ -5,7 +5,7 @@
  */
 
 import ProcessTracker from './ProcessTracker.js';
-import TtyOutputReader from './TtyOutputReader.js';
+import TerminalReader from './TerminalReader.js';
 import { RunAppleScript, defaultRunner, retryTransient, sleep, textExpression, typeAndSubmitBody, withSession } from './applescript.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
@@ -21,7 +21,7 @@ const timeoutNote = (timeoutMs: number) =>
   `${TIMEOUT_NOTE_PREFIX}stopped waiting after ${Math.round(timeoutMs / 1000)}s; the command may still be running. Read the terminal output to check.]`;
 
 /** Types commands into a pane and waits for them to finish. */
-class CommandExecutor {
+class TerminalWriter {
   private run: RunAppleScript;
   private tracker: ProcessTracker;
 
@@ -75,7 +75,7 @@ class CommandExecutor {
       // Give a small delay for output to settle
       await sleep(200);
 
-      const output = await TtyOutputReader.retrieveBuffer(sessionId, this.run);
+      const output = await TerminalReader.retrieveBuffer(sessionId, this.run);
       return timedOut ? `${output}\n\n${timeoutNote(timeoutMs)}` : output;
     } catch (error: unknown) {
       throw new Error(`Failed to execute command: ${(error as Error).message}`);
@@ -142,4 +142,4 @@ export function writeToTerminalReply(before: string, after: string): string {
     + running;
 }
 
-export default CommandExecutor;
+export default TerminalWriter;

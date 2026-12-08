@@ -141,7 +141,7 @@ try {
 
 // Pure formatters.
 await attempt('replies', 'write_to_terminal', async () => {
-  const { writeToTerminalReply } = await importBuild('terminal/CommandExecutor.js');
+  const { writeToTerminalReply } = await importBuild('terminal/TerminalWriter.js');
   return writeToTerminalReply('a\nb', Array.from({ length: 14 }, (_, i) => `l${i}`).join('\n'));
 }, '12 new lines');
 await attempt('replies', 'read_terminal_output', async () => {
