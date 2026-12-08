@@ -1,17 +1,10 @@
-// Reads and checks the arguments of tool calls. Knows nothing about panes or projects beyond their ids.
+// Turns the raw arguments of the pane and agent tools into typed options.
 import { normalizeSessionId } from "../../terminal/caller.js";
 import { parseSkills } from "../../projects/agentCard.js";
+import { optionalString } from "../../shared/args.js";
 import type { Args } from "./shared.js";
 
 type PaneLayout = "auto" | "side" | "bottom" | "window";
-
-/** A non-blank string argument, or undefined. */
-export const optionalString = (value: unknown): string | undefined =>
-  value === undefined || value === null || String(value).trim() === "" ? undefined : String(value);
-
-/** A number argument limited to [min, max]; `fallback` when it is missing or not a number. */
-export const clamp = (value: unknown, fallback: number, min: number, max: number) =>
-  Math.max(min, Math.min(max, Number(value) || fallback));
 
 /** The pane a tool names in `sessionId`; throws when it is missing. */
 export function requireSessionId(args: Args): string {

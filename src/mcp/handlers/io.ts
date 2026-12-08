@@ -11,7 +11,8 @@ import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";
 import { formatWaitResults } from "../../terminal/waitFormat.js";
-import { clamp, optionalString, requireSessionId } from "./args.js";
+import { requireSessionId } from "./args.js";
+import { clamp, optionalString } from "../../shared/args.js";
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 

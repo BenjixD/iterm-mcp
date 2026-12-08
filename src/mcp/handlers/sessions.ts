@@ -3,7 +3,8 @@ import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { paneRow } from "../replies.js";
-import { optionalString, parseLayout, requireSessionId, toCreateOptions } from "./args.js";
+import { parseLayout, requireSessionId, toCreateOptions } from "./args.js";
+import { optionalString } from "../../shared/args.js";
 import { forgetClosedPanes } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
