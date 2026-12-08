@@ -79,7 +79,16 @@ export interface NudgeResult {
   /** Why nobody was nudged, when the pane shows a shell (exited is then true). The task is kept. */
   reason?: string;
   exited?: true;
+  /** "events": the task is stored and the recipient (the orchestrator) learns through task_wait and events; nobody is typed into. Not a failure. */
+  delivered?: 'events';
+  note?: string;
 }
+
+/** What task_send says when the recipient is the orchestrator, whose pane is never typed into. */
+export const ORCHESTRATOR_DELIVERY = {
+  delivered: 'events' as const,
+  note: 'Stored as submitted. The orchestrator is never typed into: it learns through task_wait and task.updated events. Not a failure; don\'t resend.',
+};
 
 export type Args = Record<string, unknown>;
 
@@ -358,9 +367,9 @@ export default class TaskService {
       const problem = this.recipientProblem(caller, to);
       if (problem) return { to, nudged: false, error: problem };
       if (this.isRemote(project, to)) return this.sendToRemote(caller, to, message, contextId);
-      const { task, nudged, error, warning, reason, exited } = await this.sendOne(caller, to, message, contextId);
+      const { task, nudged, error, warning, reason, exited, delivered, note } = await this.sendOne(caller, to, message, contextId);
       if (!task) return { to, nudged: false, error };
-      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}) };
+      return { taskId: task.id, to, nudged, ...(error ? { error } : {}), ...(warning ? { warning } : {}), ...(reason ? { reason } : {}), ...(exited ? { exited } : {}), ...(delivered ? { delivered, note } : {}) };
     }));
   }
 
@@ -389,7 +398,7 @@ export default class TaskService {
     }
     const brief = typeof message === 'string' ? message : messageText({ messageId: '', role: 'ROLE_USER', parts: message }) || '(no text)';
     const n = await this.nudge(caller, to, `${task.id}: ${summarize(brief)} (task_get ${task.id})`);
-    return { task, ...n };
+    return { task, ...n, ...(to === 'orchestrator' ? ORCHESTRATOR_DELIVERY : {}) };
   }
 
   /** Why `caller` can't send a task to `to`, if it can't. */

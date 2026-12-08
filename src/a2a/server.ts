@@ -412,7 +412,7 @@ export function createA2AServer(deps: A2AServerDeps): A2AServer {
         const sent = await service.sendOne(caller, target, parts, contextId);
         if (!sent.task) throw invalidParams(sent.error ?? 'The task could not be created');
         task = sent.task;
-        nudge = { nudged: sent.nudged, ...(sent.error ? { error: sent.error } : {}), ...(sent.warning ? { warning: sent.warning } : {}), ...(sent.reason ? { reason: sent.reason } : {}), ...(sent.exited ? { exited: sent.exited } : {}) };
+        nudge = { nudged: sent.nudged, ...(sent.error ? { error: sent.error } : {}), ...(sent.warning ? { warning: sent.warning } : {}), ...(sent.reason ? { reason: sent.reason } : {}), ...(sent.exited ? { exited: sent.exited } : {}), ...(sent.delivered ? { delivered: sent.delivered, note: sent.note } : {}) };
       }
     }
 

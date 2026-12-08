@@ -327,7 +327,7 @@ describe('local members on the A2A endpoint', () => {
     const local = await send('web', 'one', 'api');
     expect(local.body.result.nudge).toEqual({ nudged: true });
     const toOrch = await send('orchestrator', 'two', 'api');
-    expect(toOrch.body.result.nudge).toEqual({ nudged: false });
+    expect(toOrch.body.result.nudge).toEqual({ nudged: false, delivered: 'events', note: expect.stringContaining('task.updated events') });
     const remote = await send('web', 'three', 'guest');
     expect(remote.body.result.task.id).toBe('T-3');
     expect('nudge' in remote.body.result).toBe(false);

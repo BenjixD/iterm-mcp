@@ -262,6 +262,17 @@ describe('task_send', () => {
     ]);
   });
 
+  test('carries delivered and note for the orchestrator into the result, and leaves them out otherwise', async () => {
+    answer = (r) => r.path.includes('/orchestrator/')
+      ? rpcResult({ task: taskOf('T-1'), nudge: { nudged: false, delivered: 'events', note: 'Stored as submitted.' } })
+      : rpcResult({ task: taskOf('T-2'), nudge: { nudged: true } });
+    const result = await call('task_send', { to: ['orchestrator', 'api'], message: 'x' });
+    expect(result).toEqual([
+      { taskId: 'T-1', to: 'orchestrator', nudged: false, delivered: 'events', note: 'Stored as submitted.' },
+      { taskId: 'T-2', to: 'api', nudged: true },
+    ]);
+  });
+
   test('a result without a nudge field counts as not nudged', async () => {
     answer = () => rpcResult({ task: taskOf('T-1') });
     expect(await call('task_send', { to: 'api', message: 'x' })).toEqual([{ taskId: 'T-1', to: 'api', nudged: false }]);

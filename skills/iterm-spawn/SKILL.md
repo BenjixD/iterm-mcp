@@ -48,6 +48,8 @@ Use this for one extra session; for a plan with several items use `iterm-fanout`
 5. **Give it work as a task** if the brief only set the scene and no `task` was
    sent: `task_send` (`to`: its label, `message`: what to do and what done looks
    like). Watch with `task_wait` (Claude Code; at most 60 s a call) or the
-   automations in `iterm-project-status` (opencode); answer with `task_reply`;
+   automations on `task.updated` and `worker.attention` in
+   `iterm-project-status` (opencode; the worker's messages to you arrive as
+   events, you are never typed into); answer with `task_reply`;
    follow up with a new `task_send`.
 6. **Report** the session id, where it is (window/tab), and what it's doing.

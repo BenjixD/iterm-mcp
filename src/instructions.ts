@@ -16,4 +16,4 @@ Use subagents for agents that only search, read, analyse or summarise and report
 
 One worker: skill iterm-spawn. Several: iterm-fanout. Status or messaging: iterm-project-status.
 
-Agents work through A2A tasks: assign with task_send, wait with task_wait, answer with task_reply.`;
+Agents work through A2A tasks: assign with task_send, wait with task_wait, answer with task_reply. The orchestrator's pane is never typed into: workers' tasks to it arrive as events. In opencode, subscribe once with automations on this server's task.updated and worker.attention events (recipe: iterm-project-status) and end your turn; elsewhere use task_wait in rounds of at most 60 s.`;

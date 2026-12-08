@@ -391,6 +391,22 @@ describe('events/stream', () => {
     expect(await taskIds({ states: ['TASK_STATE_COMPLETED'], withMessage: true }, 3)).toEqual(['T-3', 'T-5', 'T-6']);
   });
 
+  test('a worker\'s message to the orchestrator (a new, submitted task) is delivered without states, and dropped by an action-state filter', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    const msg = { projectId: 'team', taskId: 'T-9', contextId: 'c', status: { state: 'TASK_STATE_SUBMITTED', timestamp: '2026-12-05T10:00:00.000Z' }, from: 'api', to: 'orchestrator', by: 'api', summary: 'blocked on the schema' };
+    const ids = async (args: Json, expected: number) => {
+      const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', ...args }, cursor: null });
+      await until(() => s.got.length >= 1);
+      log.append('team', 'task.updated', msg);
+      await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= expected);
+      await new Promise(r => setTimeout(r, 60));
+      await s.stop();
+      return s.got.filter(n => n.method === 'notifications/events/event').map(n => n.params.data.taskId);
+    };
+    expect(await ids({}, 1)).toEqual(['T-9']);
+    expect(await ids({ states: ['input-required', 'completed', 'failed'] }, 0)).toEqual([]);
+  });
+
   test('an unknown state in states is rejected', async () => {
     const hub = new EventHub({ store, log }, { tailMs: 10 });
     await expect(serveStream(hub, { name: 'task.updated', arguments: { projectId: 'team', states: ['done'] }, cursor: null }, { id: 7, signal: new AbortController().signal, notify: async () => {} })).rejects.toThrow();

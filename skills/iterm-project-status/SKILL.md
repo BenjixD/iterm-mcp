@@ -57,26 +57,38 @@ needing you wait too.
 
 ### In Claude Code
 
-Watch in rounds: `task_wait` (at most 60 s), handle what comes back, call again
-with the returned `cursor`. It returns changed tasks (`state`, `lastMessage`,
-`artifacts`) and an `attention` entry when a worker is stuck (a prompt, a crash,
-a stalled task; a stuck worker can't update its task). Answer the user's
-messages first. Post a one-line progress note every few rounds.
+No MCP events there, so poll in rounds: `task_wait` (at most 60 s), handle what
+comes back, call again with the returned `cursor`. It returns changed tasks
+(`state`, `lastMessage`, `artifacts`) and an `attention` entry when a worker is
+stuck (a prompt, a crash, a stalled task; a stuck worker can't update its task).
+A task with `to: "orchestrator"` is a worker's message to you, whatever its
+state (usually `submitted`): handle it. Answer the user's messages first. Post
+a one-line progress note every few rounds.
 
 ### In opencode: set up automations once, then end your turn
 
+Prefer this to any polling loop. Events are pushed. A worker's `task_send` to
+you is never typed into your pane (the result says `nudged: false, delivered:
+"events"`); it arrives as a `task.updated` event with `to: "orchestrator"`.
+
 1. `await tools.opencode.list_mcp_events({ server: "iterm-mcp" })` should list
-   `task.updated` and `worker.attention`.
+   `task.updated` and `worker.attention`. If it fails, events are unavailable:
+   poll as in Claude Code, treating any open task with `to: "orchestrator"` as
+   news whatever its state.
 2. One event automation per event for the project (`projectId`; omit to cover
    all). The action is a Code Mode script, so no model runs until there is news.
-   `task.updated` takes `states`, so you are woken only when you must act, not
-   on every `working` ping (stalled tasks always arrive). Check progress with
-   `task_list` when you want it:
+   Don't pass `states` to `task.updated`: a worker's message to you is a new
+   task in `submitted`, and a `states` filter drops it. Filter in the script
+   instead: wake for anything addressed to you, for a state you must act on,
+   and for a stalled task. Check progress with `task_list` when you want it:
 
    ```js
-   await tools.automation.create({ name: "<project>: task updated", trigger: { type: "event", server: "iterm-mcp", event: "task.updated", args: { projectId: "<id>", states: ["input-required", "auth-required", "completed", "failed", "canceled", "rejected"] } }, action: { type: "code", code: `const d = input.event.data;
+   await tools.automation.create({ name: "<project>: task updated", trigger: { type: "event", server: "iterm-mcp", event: "task.updated", args: { projectId: "<id>" } }, action: { type: "code", code: `const d = input.event.data;
    if (d.by === "orchestrator") return;
-   return { send: { prompt: "[iterm-mcp task] " + d.taskId + " " + d.from + " → " + d.to + ": " + d.status.state + (d.stalled ? " (stalled)" : "") + (d.summary ? "\\n" + d.summary : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` } });
+   const state = d.status.state.replace("TASK_STATE_", "").toLowerCase().replace(/_/g, "-");
+   const act = ["input-required", "auth-required", "completed", "failed", "canceled", "rejected"];
+   if (d.to !== "orchestrator" && !act.includes(state) && !d.stalled) return;
+   return { send: { prompt: "[iterm-mcp task] " + d.taskId + " " + d.from + " → " + d.to + ": " + state + (d.stalled ? " (stalled)" : "") + (d.summary ? "\\n" + d.summary : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` } });
    await tools.automation.create({ name: "<project>: worker needs attention", trigger: { type: "event", server: "iterm-mcp", event: "worker.attention", args: { projectId: "<id>" } }, action: { type: "code", code: `const d = input.event.data;
    return { send: { prompt: "[iterm-mcp attention] " + d.label + " (" + d.projectId + ", pane " + d.sessionId + "): " + d.kind + (d.reason ? "\\n" + d.reason : "") + "\\nHandle it as iterm-project-status says (Handling news)." } };` } });
    ```
@@ -117,9 +129,11 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
   reassign, or report to the user. `task_cancel` stops an open task.
 - **Next phase for a finished worker** (e.g. plan → implement): if the rules
   change for everyone, `set_project_context` first, then `task_send` the brief.
-- **A task from a worker to you:** `task_reply` or `task_send` if the plan or
-  user instructions settle it. A project-wide change: check with the user first,
-  then `set_project_context` and tell affected workers to re-read the team file.
+- **A task from a worker to you** (`to: "orchestrator"`, usually `submitted`;
+  `task_get` has the message): `task_reply` or `task_send` if the plan or
+  user instructions settle it, and don't leave it `submitted`. A project-wide
+  change: check with the user first, then `set_project_context` and tell
+  affected workers to re-read the team file.
 - **`stalled`:** read the pane for a prompt or crash, then `task_reply` to
   nudge; report it if still stalled.
 - **`approval`:** tell the user in one line per pane which pane (row, column,
