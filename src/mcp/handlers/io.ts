@@ -1,6 +1,5 @@
-import CommandExecutor from "../../terminal/CommandExecutor.js";
+import CommandExecutor, { writeToTerminalReply } from "../../terminal/CommandExecutor.js";
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
-import { writeToTerminalReply } from "../../terminal/WriteResult.js";
 import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
