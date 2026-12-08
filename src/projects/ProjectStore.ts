@@ -8,7 +8,7 @@ import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { slugify, ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';
-import type { AgentRecord, Project, ProjectSession, RemoteMember, SessionKind } from './types.js';
+import type { AgentRecord, Project, Member, RemoteInfo, MemberKind } from './types.js';
 
 /**
  * Persistent registry that groups iTerm sessions into "projects".
@@ -51,7 +51,7 @@ export default class ProjectStore {
   }
 
   /** The project and member a pane is registered as, if it is in one. */
-  findSession(sessionId: string): { project: Project; session: ProjectSession } | undefined {
+  findSession(sessionId: string): { project: Project; session: Member } | undefined {
     for (const project of this.list()) {
       const session = project.sessions.find(s => s.sessionId === sessionId);
       if (session) return { project, session };
@@ -99,8 +99,8 @@ export default class ProjectStore {
   /** Adds a session to a project, or updates it if it is already there. */
   addSession(
     projectId: string,
-    session: Omit<ProjectSession, 'addedAt' | 'kind'> & { kind?: SessionKind }
-  ): ProjectSession {
+    session: Omit<Member, 'addedAt' | 'kind'> & { kind?: MemberKind }
+  ): Member {
     if (!session.label?.trim()) throw new Error('label is required');
 
     return this.mutate((data, touch) => {
@@ -117,7 +117,7 @@ export default class ProjectStore {
       }
 
       const existing = project.sessions.find(s => s.sessionId === session.sessionId);
-      const entry: ProjectSession = {
+      const entry: Member = {
         ...existing,
         ...stripUndefined(session),
         sessionId: session.sessionId,
@@ -142,7 +142,7 @@ export default class ProjectStore {
   addRemoteMember(
     projectId: string,
     input: { label: string; cardUrl: string; card: AgentCard; role?: string; credentialRef?: string; fetchedAt?: string }
-  ): ProjectSession {
+  ): Member {
     const label = input.label?.trim();
     if (!label) throw new Error('label is required');
     if (label === ORCHESTRATOR_LABEL) throw new Error('"orchestrator" is reserved; pick another label.');
@@ -152,13 +152,13 @@ export default class ProjectStore {
       const clash = project.sessions.find(s => s.label === label && s.sessionId !== sessionId);
       if (clash) throw new Error(`${label} is already a member of project ${projectId} (${clash.kind}); pick another label.`);
       const existing = project.sessions.find(s => s.sessionId === sessionId);
-      const remote: RemoteMember = {
+      const remote: RemoteInfo = {
         ...existing?.remote,
         cardUrl: input.cardUrl,
         cardFetchedAt: input.fetchedAt ?? new Date().toISOString(),
         ...(input.credentialRef ? { credentialRef: input.credentialRef } : {}),
       };
-      const entry: ProjectSession = {
+      const entry: Member = {
         ...existing,
         sessionId,
         label,
@@ -176,7 +176,7 @@ export default class ProjectStore {
   }
 
   /** Replaces a remote member's stored card (after a re-fetch) and records when. */
-  setRemoteCard(projectId: string, label: string, card: AgentCard, fetchedAt: string = new Date().toISOString()): ProjectSession {
+  setRemoteCard(projectId: string, label: string, card: AgentCard, fetchedAt: string = new Date().toISOString()): Member {
     return this.mutate((data, touch) => {
       const project = data.projects.find(p => p.id === projectId);
       const member = project?.sessions.find(s => s.label === label && s.kind === 'remote');

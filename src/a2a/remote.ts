@@ -5,7 +5,7 @@ import { buildContextMessage } from '../projects/agentCard.js';
 import EventLog from '../events/EventLog.js';
 import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { ProjectSession } from '../projects/types.js';
+import type { Member } from '../projects/types.js';
 import TaskStore from '../tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from './types.js';
 import type { ItermTaskMeta, Message, Part, Task } from './types.js';
@@ -126,11 +126,11 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
 
   const key = (projectId: string, localId: string) => `${projectId}/${localId}`;
 
-  function remoteMember(projectId: string, label: string): ProjectSession & { remote: { cardUrl: string } } {
+  function remoteMember(projectId: string, label: string): Member & { remote: { cardUrl: string } } {
     const member = projects.requireProject(projectId).sessions.find(s => s.label === label);
     if (!member) throw new Error(`${label} is not a member of project ${projectId}.`);
     if (member.kind !== 'remote' || !member.remote?.cardUrl) throw new Error(`${label} is not a remote agent with a card URL; add it with add_remote_agent.`);
-    return member as ProjectSession & { remote: { cardUrl: string } };
+    return member as Member & { remote: { cardUrl: string } };
   }
 
   async function clientFor(projectId: string, label: string): Promise<A2AClient> {

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { ProjectSession } from '../projects/types.js';
+import type { Member } from '../projects/types.js';
 import { defaultHome } from '../shared/paths.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
@@ -264,7 +264,7 @@ export interface RemoteTokenOptions {
  * has a token, that one keeps working for `graceMinutes`. Returns the token,
  * which is not kept anywhere.
  */
-export function issueRemoteToken(projects: ProjectStore, tokens: TokenStore, projectId: string, label: string, role?: string, options: RemoteTokenOptions = {}): IssuedToken & { member: ProjectSession; created: boolean } {
+export function issueRemoteToken(projects: ProjectStore, tokens: TokenStore, projectId: string, label: string, role?: string, options: RemoteTokenOptions = {}): IssuedToken & { member: Member; created: boolean } {
   checkRemoteLabel(label);
   const ttlDays = checkNumber(options.ttlDays, 'ttlDays', 1 / 1440, MAX_TOKEN_TTL_DAYS, REMOTE_TOKEN_TTL_DAYS, `a number of days, more than 0 and at most ${MAX_TOKEN_TTL_DAYS}`);
   const graceMinutes = checkNumber(options.graceMinutes, 'graceMinutes', 0, MAX_GRACE_MINUTES, DEFAULT_GRACE_MINUTES, `a number of minutes, 0 to ${MAX_GRACE_MINUTES}`);

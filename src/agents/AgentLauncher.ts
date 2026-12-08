@@ -5,7 +5,7 @@ import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
 import { ownSessionId } from '../terminal/caller.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js';
+import type { Project, Member, ProjectSkill } from '../projects/types.js';
 import { slugify } from '../shared/ids.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
 import SessionIO from '../terminal/SessionIO.js';
@@ -94,7 +94,7 @@ export interface LaunchAgentResult {
    */
   problem?: LaunchProblem;
   commandLine: string;
-  projectSession?: ProjectSession;
+  projectSession?: Member;
 }
 
 interface RelaunchAgentOptions {
@@ -514,7 +514,7 @@ export default class AgentLauncher {
     await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
     ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
 
-    let projectSession: ProjectSession | undefined;
+    let projectSession: Member | undefined;
     if (project) {
       projectSession = this.store.addSession(project.id, {
         sessionId: options.sessionId,

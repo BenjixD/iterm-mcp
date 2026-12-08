@@ -7,7 +7,7 @@ import {
 } from '../a2a/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { ORCHESTRATOR_LABEL, slugify } from '../shared/ids.js';
-import type { Project, ProjectSession, ProjectSkill } from './types.js';
+import type { Project, Member, ProjectSkill } from './types.js';
 
 /**
  * The team in A2A form: an Agent
@@ -80,12 +80,12 @@ export function parseSkills(value: unknown): ProjectSkill[] | undefined {
   });
 }
 
-function memberDescription(member: ProjectSession | typeof ORCHESTRATOR_LABEL): string {
+function memberDescription(member: Member | typeof ORCHESTRATOR_LABEL): string {
   if (typeof member === 'string') return ORCHESTRATOR_ROLE;
   return member.role?.trim() || member.notes?.trim() || (member.kind === 'shell' ? 'Shell pane' : member.kind === 'remote' ? 'Remote A2A agent' : 'Agent worker');
 }
 
-function skillsFor(project: Project, member: ProjectSession | typeof ORCHESTRATOR_LABEL, label: string, description: string): AgentSkill[] {
+function skillsFor(project: Project, member: Member | typeof ORCHESTRATOR_LABEL, label: string, description: string): AgentSkill[] {
   const given = typeof member === 'string' ? [] : member.skills ?? [];
   if (!given.length) {
     return [{ id: label, name: label, description, tags: [project.id, typeof member === 'string' ? 'orchestrator' : 'worker'] }];
@@ -128,7 +128,7 @@ export function readRemoteCard(dir: string, label: string): AgentCard | undefine
  * orchestrator's. `stored` is the card a remote member published; it is used
  * as it is.
  */
-export function buildAgentCard(project: Project, member: ProjectSession | typeof ORCHESTRATOR_LABEL, stored?: AgentCard): AgentCard {
+export function buildAgentCard(project: Project, member: Member | typeof ORCHESTRATOR_LABEL, stored?: AgentCard): AgentCard {
   if (stored && typeof member !== 'string' && member.kind === 'remote') return stored;
   const label = typeof member === 'string' ? member : member.label;
   const description = memberDescription(member);

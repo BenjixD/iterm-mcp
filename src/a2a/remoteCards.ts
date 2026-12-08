@@ -1,14 +1,14 @@
 import { join } from 'node:path';
 import { readRemoteCard } from '../projects/agentCard.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { ProjectSession } from '../projects/types.js';
+import type { Member } from '../projects/types.js';
 import type { AgentCard } from './types.js';
 import { fetchAgentCard } from './A2AClient.js';
 
 const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** True if a remote member's card was never fetched or is older than a day. */
-function cardIsStale(member: ProjectSession, now: number = Date.now()): boolean {
+function cardIsStale(member: Member, now: number = Date.now()): boolean {
   const fetched = Date.parse(member.remote?.cardFetchedAt ?? '');
   return !(now - fetched < CARD_MAX_AGE_MS);
 }

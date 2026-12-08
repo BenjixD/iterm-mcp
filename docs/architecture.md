@@ -10,7 +10,7 @@ Paths are under `src/`.
 | --- | --- | --- | --- |
 | Pane | One iTerm split. iTerm and the tool names call it a session. "Pane" is its screen; "session" is its identity. | `sessionId` (bare iTerm id, no `w0t1p0:` prefix) | `string` |
 | Project | A named team working on one goal. | `projectId` (slug of its name) | `projects/types.ts: Project` |
-| Member | Anyone on a project's team: orchestrator, worker, shell pane or remote agent. | `member` | `projects/types.ts: Member` (today `ProjectSession`) |
+| Member | Anyone on a project's team: orchestrator, worker, shell pane or remote agent. | `member` | `projects/types.ts: Member` |
 | Label | A member's name, unique in its project; also the sender and assignee name in tasks. | `label` | `string` |
 | Orchestrator | The member that plans and assigns work: the pane that created the project. Label `orchestrator`. | `ORCHESTRATOR_LABEL` | `Project.orchestratorSessionId` |
 | Agent | A running agent CLI (Claude Code or opencode) in a pane. | `agent` | `agents/agentKind.ts: AgentKind` |

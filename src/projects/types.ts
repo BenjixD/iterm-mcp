@@ -4,10 +4,10 @@
  * 'remote': an A2A agent outside iTerm. It has no pane:
  * its sessionId is a placeholder `remote:<label>` and is never typed into.
  */
-export type SessionKind = 'agent' | 'shell' | 'remote';
+export type MemberKind = 'agent' | 'shell' | 'remote';
 
 /** What iterm-mcp knows about a remote member. */
-export interface RemoteMember {
+export interface RemoteInfo {
   /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
   cardUrl?: string;
   /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
@@ -25,12 +25,12 @@ export interface ProjectSkill {
   examples?: string[];
 }
 
-export interface ProjectSession {
+export interface Member {
   sessionId: string;
   label: string;
-  kind: SessionKind;
+  kind: MemberKind;
   /** Only for kind 'remote'. */
-  remote?: RemoteMember;
+  remote?: RemoteInfo;
   workingDirectory?: string;
   briefPath?: string;
   /** What this member is responsible for; shown in the team file. */
@@ -57,7 +57,7 @@ export interface Project {
   /** A2A contextId shared by the project's context message and, by default, its tasks. A UUID; projects saved before it existed get one on load. */
   contextId?: string;
   createdAt: string;
-  sessions: ProjectSession[];
+  sessions: Member[];
 }
 
 /**

@@ -1,5 +1,5 @@
 // Shapes what tools return to the model: project views, pane rows and tidied pane text.
-import type { Project, ProjectSession } from '../projects/types.js';
+import type { Project, Member } from '../projects/types.js';
 import TtyOutputReader from '../terminal/TtyOutputReader.js';
 import { detectApprovalPrompt, looksScrolled, tidyOutput } from '../terminal/paneState.js';
 
@@ -10,7 +10,7 @@ import { detectApprovalPrompt, looksScrolled, tidyOutput } from '../terminal/pan
  * needs (bookkeeping ids and timestamps) is left out, and `alive` appears
  * only when it is false.
  */
-export function projectView(project: Project, sessions: Array<ProjectSession & { alive: boolean; recentOutput?: string; looksScrolled?: boolean }>) {
+export function projectView(project: Project, sessions: Array<Member & { alive: boolean; recentOutput?: string; looksScrolled?: boolean }>) {
   const { context, orchestratorAgentSessionId, sessions: _all, ...head } = project;
   return {
     ...head,

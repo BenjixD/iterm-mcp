@@ -48,7 +48,7 @@ afterEach(async () => {
 });
 
 describe('remote members in the project', () => {
-  test('are stored with sessionId remote:<label> and RemoteMember data', () => {
+  test('are stored with sessionId remote:<label> and RemoteInfo data', () => {
     const member = addRemote('helper', { role: 'Researcher', credentialRef: 'team/helper', fetchedAt: '2026-12-05T10:00:00.000Z' });
     expect(member).toMatchObject({
       sessionId: 'remote:helper', label: 'helper', kind: 'remote', role: 'Researcher',

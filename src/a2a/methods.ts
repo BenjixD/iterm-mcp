@@ -1,6 +1,6 @@
 import type { ServerResponse } from 'node:http';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import type { Project, ProjectSession } from '../projects/types.js';
+import type { Project, Member } from '../projects/types.js';
 import type TaskService from '../tasks/TaskService.js';
 import type { Caller, NudgeResult } from '../tasks/TaskService.js';
 import { PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toShortState } from './types.js';
@@ -46,7 +46,7 @@ export interface MethodDeps {
 }
 
 /** The member `label` of the project: the orchestrator (a string) or a session. */
-export function findMember(project: Project, label: string): ProjectSession | typeof ORCHESTRATOR_LABEL | undefined {
+export function findMember(project: Project, label: string): Member | typeof ORCHESTRATOR_LABEL | undefined {
   return label === ORCHESTRATOR_LABEL ? ORCHESTRATOR_LABEL : project.sessions.find(s => s.label === label);
 }
 
