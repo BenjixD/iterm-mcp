@@ -7,7 +7,7 @@ import { ownSessionId } from '../terminal/caller.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js';
 import { slugify } from '../shared/ids.js';
-import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
+import { dropMemberToken, rotateMemberToken } from '../auth/memberTokens.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
 import {

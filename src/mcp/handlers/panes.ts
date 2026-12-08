@@ -1,6 +1,6 @@
 // Handler helpers that look at live panes and the project registry together: which panes hold agents, which show the wrong tab, which were closed.
 import { checkOpencodeTab, type TabCheck } from "../../agents/opencodeCaller.js";
-import { dropMemberToken } from "../../auth/members.js";
+import { dropMemberToken } from "../../auth/memberTokens.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import type { WaitResult } from "../../terminal/PaneWaiter.js";

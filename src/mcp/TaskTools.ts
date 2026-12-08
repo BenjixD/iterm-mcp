@@ -10,14 +10,14 @@ import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../a2a/contracts.j
 import type { ExecutorMethod } from '../a2a/contracts.js';
 import type { NudgeResult } from '../tasks/TaskService.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
-import { ensureMemberToken } from '../auth/members.js';
+import { ensureMemberToken } from '../auth/memberTokens.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The task_* MCP tools, as thin clients of the A2A daemon.
  * The caller is the member whose pane the call comes from (ownSessionId(),
  * which is right in Claude Code and, inside asCaller, in opencode); a label is
- * never taken from the arguments. The member's token (members.ts) tells the
+ * never taken from the arguments. The member's token (auth/memberTokens.ts) tells the
  * daemon who is calling. Sending, replying and cancelling are A2A JSON-RPC
  * calls to the assignee's member URL; reading, listing, updating and waiting
  * use the executor API. The daemon holds every rule and writes every task.
