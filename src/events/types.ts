@@ -7,7 +7,7 @@ import type { TaskState } from '../a2a/types.js';
 
 /** Why a worker.attention event was raised. */
 export const ATTENTION_KINDS = ['approval', 'model-unavailable', 'exited', 'stopped', 'stalled'] as const;
-export type AttentionKind = (typeof ATTENTION_KINDS)[number];
+type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
 /** Data of a `worker.attention` event. */
 export interface WorkerEventData {
