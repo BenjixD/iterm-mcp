@@ -2,6 +2,7 @@ import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '..
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
 import { markMessage } from './sender.js';
+import { compactTask, taskView } from './views.js';
 import AgentPanes from '../terminal/AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 import type { TaskEventData } from '../events/types.js';
@@ -10,8 +11,8 @@ import { Args, str } from '../shared/args.js';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import { TASK_STATE_NAMES, Message, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../a2a/types.js';
-import { TEAM_EXTENSION_URI, ItermMessageMeta, itermMeta } from '../a2a/itermMeta.js';
+import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../a2a/types.js';
+import { itermMeta } from '../a2a/itermMeta.js';
 
 /**
  * The task rules, in the daemon: who
@@ -30,8 +31,6 @@ const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-requir
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 100;
 const DEFAULT_WAIT_SECONDS = 50;
-const LAST_MESSAGE_MAX = 400;
-const ARTIFACT_VALUE_MAX = 200;
 
 interface TaskServiceDeps {
   store?: TaskStore;
@@ -86,96 +85,12 @@ function contentText(content: MessageContent): string {
   return typeof content === 'string' ? content : messageText({ parts: content });
 }
 
-function cut(text: string, max: number): string {
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text;
-}
-
 /** A whole number, 0 or more, or undefined if not given. */
 function optionalCount(value: unknown, name: string): number | undefined {
   if (value === undefined || value === null) return undefined;
   const n = Number(value);
   if (!Number.isInteger(n) || n < 0) throw new Error(`${name} must be a whole number, 0 or more`);
   return n;
-}
-
-function partValue(part: Part): string {
-  if (typeof part.text === 'string') return part.text;
-  if (typeof part.url === 'string') return part.url;
-  if (part.data !== undefined) return JSON.stringify(part.data);
-  return part.raw !== undefined ? '(binary)' : '';
-}
-
-function partView(part: Part): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  if (part.text !== undefined) out.text = part.text;
-  if (part.url !== undefined) out.url = part.url;
-  if (part.data !== undefined) out.data = part.data;
-  if (part.raw !== undefined) out.raw = part.raw;
-  if (part.filename) out.filename = part.filename;
-  if (part.mediaType) out.mediaType = part.mediaType;
-  return out;
-}
-
-function lastMessageText(task: Task): string {
-  const last = task.history?.length ? task.history[task.history.length - 1] : task.status.message;
-  return cut(messageText(last), LAST_MESSAGE_MAX);
-}
-
-function writer(task: Task, message: Message): string {
-  const meta = message.metadata?.[TEAM_EXTENSION_URI] as Partial<ItermMessageMeta> | undefined;
-  if (meta?.from) return meta.from;
-  const t = itermMeta(task);
-  return message.role === 'ROLE_AGENT' ? t.to : t.from;
-}
-
-/** The compact form task_wait returns per task: no history. */
-function compactTask(task: Task) {
-  const meta = itermMeta(task);
-  return {
-    id: task.id,
-    from: meta.from,
-    to: meta.to,
-    state: toTaskStateName(task.status.state),
-    ...(meta.stalled ? { stalled: true } : {}),
-    lastMessage: lastMessageText(task),
-    artifacts: (task.artifacts ?? []).map(a => ({
-      name: a.name ?? a.artifactId,
-      ...(a.parts.length ? { value: cut(partValue(a.parts[0]), ARTIFACT_VALUE_MAX) } : {}),
-    })),
-  };
-}
-
-/** The whole task for task_get: state, history and artifacts, with short state names. */
-function taskView(task: Task, historyLength?: number) {
-  const meta = itermMeta(task);
-  let history = task.history ?? [];
-  if (historyLength !== undefined) history = historyLength === 0 ? [] : history.slice(-historyLength);
-  return {
-    id: task.id,
-    contextId: task.contextId,
-    from: meta.from,
-    to: meta.to,
-    state: toTaskStateName(task.status.state),
-    ...(meta.stalled ? { stalled: true } : {}),
-    createdAt: meta.createdAt,
-    updatedAt: task.status.timestamp,
-    history: history.map(m => {
-      const nonText = m.parts.filter(p => typeof p.text !== 'string');
-      return {
-        from: writer(task, m),
-        text: messageText(m),
-        ...(nonText.length ? { parts: nonText.map(partView) } : {}),
-      };
-    }),
-    // The shape task_update takes: no id, and one text part is just `text`.
-    artifacts: (task.artifacts ?? []).map(a => ({
-      name: a.name,
-      ...(a.description ? { description: a.description } : {}),
-      ...(a.parts.length === 1 && typeof a.parts[0].text === 'string' && Object.keys(partView(a.parts[0])).length === 1
-        ? { text: a.parts[0].text }
-        : { parts: a.parts.map(partView) }),
-    })),
-  };
 }
 
 /** An opaque page token: where the next page starts, and the last task of this page (to find our place if the list shifted). */
