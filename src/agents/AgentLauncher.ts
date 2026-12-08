@@ -23,7 +23,7 @@ export type LaunchTiming = BriefWatchOptions & {
   quitWaitMs?: number;
 };
 
-export interface LaunchAgentOptions {
+export interface LaunchRequest {
   sessionId: string;
   workingDirectory: string;
   /**
@@ -71,7 +71,7 @@ export function resolveAgentCommand(
     || DEFAULT_AGENT_COMMAND[detect() ?? 'claude'];
 }
 
-export interface LaunchAgentResult {
+export interface LaunchResult {
   sessionId: string;
   label: string;
   workingDirectory: string;
@@ -98,7 +98,7 @@ export interface LaunchAgentResult {
   projectSession?: Member;
 }
 
-interface RelaunchAgentOptions {
+interface RelaunchRequest {
   sessionId: string;
   /** Defaults to the project the pane is registered in. */
   projectId?: string;
@@ -114,7 +114,7 @@ interface RelaunchAgentOptions {
   skills?: ProjectSkill[];
 }
 
-interface RelaunchAgentResult extends LaunchAgentResult {
+interface RelaunchResult extends LaunchResult {
   /** An agent was running in the pane and was quit first. */
   quitPrevious: boolean;
   /** The old opencode session, deleted because it never got a reply. */
@@ -170,7 +170,7 @@ interface OpencodeOps {
 
 /** One launch_agents entry's outcome: started, or why not. `launched` marks an agent that did start but can't work. */
 export type LaunchOutcome =
-  | { ok: true; result: LaunchAgentResult }
+  | { ok: true; result: LaunchResult }
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
 export default class AgentLauncher {
@@ -231,7 +231,7 @@ export default class AgentLauncher {
     return `cd ${shellQuote(workingDirectory)} && ${[...env, ...parts].join(' ')}`;
   }
 
-  private labelFor(options: LaunchAgentOptions, workingDirectory?: string): string {
+  private labelFor(options: LaunchRequest, workingDirectory?: string): string {
     const dir = workingDirectory ?? resolve(expandHome(options.workingDirectory || '.'));
     return options.label?.trim() || slugify(dir.split('/').pop() || 'agent');
   }
@@ -241,12 +241,12 @@ export default class AgentLauncher {
    * own. Duplicate sessions or labels (within a project) in one batch are
    * rejected up front, since they would race on the same pane or brief file.
    */
-  async launchMany(list: LaunchAgentOptions[]): Promise<LaunchOutcome[]> {
+  async launchMany(list: LaunchRequest[]): Promise<LaunchOutcome[]> {
     if (!Array.isArray(list) || list.length === 0) throw new Error('agents must be a non-empty array');
 
     const sessionCount = new Map<string, number>();
     const labelCount = new Map<string, number>();
-    const labelKey = (o: LaunchAgentOptions) => `${o.projectId ?? ''}\u0000${slugify(this.labelFor(o))}`;
+    const labelKey = (o: LaunchRequest) => `${o.projectId ?? ''}\u0000${slugify(this.labelFor(o))}`;
     for (const o of list) {
       sessionCount.set(o.sessionId, (sessionCount.get(o.sessionId) ?? 0) + 1);
       labelCount.set(labelKey(o), (labelCount.get(labelKey(o)) ?? 0) + 1);
@@ -312,7 +312,7 @@ export default class AgentLauncher {
    * The old agent is quit first. An opencode session that never got a reply
    * (a failed start) is deleted, so it doesn't linger as a tab.
    */
-  async relaunch(options: RelaunchAgentOptions): Promise<RelaunchAgentResult> {
+  async relaunch(options: RelaunchRequest): Promise<RelaunchResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
     const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findMembership(options.sessionId)?.project;
     const entry = project && findMemberBySessionId(project, options.sessionId);
@@ -362,7 +362,7 @@ export default class AgentLauncher {
    * The brief file for an agent: `briefFile` as is, unless it has
    * {{placeholders}}, or `brief` written to a file; none if neither was given.
    */
-  private prepareBrief(options: LaunchAgentOptions, label: string, project: Project | undefined, workingDirectory: string): { briefPath?: string; templated: boolean } {
+  private prepareBrief(options: LaunchRequest, label: string, project: Project | undefined, workingDirectory: string): { briefPath?: string; templated: boolean } {
     const hasBrief = Boolean(options.brief?.trim());
     if (hasBrief && options.briefFile) throw new Error('Pass prompt or promptFile, not both');
 
@@ -409,7 +409,7 @@ export default class AgentLauncher {
   }
 
   /** Checks the launch request (pane, directory) and returns the resolved working directory. */
-  private checkTarget(options: LaunchAgentOptions): string {
+  private checkTarget(options: LaunchRequest): string {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
     if (options.sessionId === ownSessionId()) {
@@ -429,7 +429,7 @@ export default class AgentLauncher {
    * before anything is started.
    */
   private async chooseModel(
-    options: LaunchAgentOptions, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'],
+    options: LaunchRequest, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'],
   ): Promise<{ model?: string; warning?: string }> {
     // Only known agent CLIs get a model, and not if extraArgs already sets one.
     let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
@@ -477,7 +477,7 @@ export default class AgentLauncher {
    * Starts an agent (Claude Code by default) in an existing iTerm session, with
    * an optional starting brief, and optionally registers it in a project.
    */
-  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
+  async launch(options: LaunchRequest, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchResult> {
     const workingDirectory = this.checkTarget(options);
 
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;

@@ -1,8 +1,8 @@
 // launch_agents' flow: open panes, launch every agent, then hand each healthy one its task. Talks to the outside only through the injected deps.
-import type { LaunchAgentOptions, LaunchOutcome } from "./AgentLauncher.js";
+import type { LaunchRequest, LaunchOutcome } from "./AgentLauncher.js";
 import type { WaitResult } from "../terminal/PaneWaiter.js";
 
-export interface FanoutEntry extends Omit<LaunchAgentOptions, "sessionId"> {
+export interface FanoutEntry extends Omit<LaunchRequest, "sessionId"> {
   /** Without it the entry gets a new worker pane. */
   sessionId?: string;
   /** Sent to the agent as a task (task_send) once it is up. */
@@ -20,7 +20,7 @@ export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean;
 
 export interface FanoutDeps {
   openPanes(count: number, options: FanoutOptions): Promise<{ sessionIds: string[]; description: string }>;
-  launchMany(list: LaunchAgentOptions[]): Promise<LaunchOutcome[]>;
+  launchMany(list: LaunchRequest[]): Promise<LaunchOutcome[]>;
   /** Resolves true once the brief typed into a Claude agent once ready has gone in; undefined when no brief is pending. */
   briefDelivery(sessionId: string): Promise<boolean> | undefined;
   closePanes(sessionIds: string[]): Promise<void>;
@@ -72,7 +72,7 @@ export async function launchFanout(entries: FanoutEntry[], options: FanoutOption
     missing.forEach((entryIndex, k) => { withPanes[entryIndex].sessionId = opened!.sessionIds[k]; });
   }
 
-  const launchList = withPanes.map(({ task: _task, ...rest }) => rest as LaunchAgentOptions);
+  const launchList = withPanes.map(({ task: _task, ...rest }) => rest as LaunchRequest);
   const launches = await deps.launchMany(launchList);
   const out: FanoutEntryResult[] = launches.map(launch => ({ launch }));
   const finish = (): FanoutResult => ({ ...(opened ? { opened } : {}), entries: out });
