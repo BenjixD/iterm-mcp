@@ -5,7 +5,7 @@ import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './agent
 import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './opencodeApi.js';
 import { readPane } from '../terminal/paneState.js';
 import { detectApprovalPrompt } from '../terminal/paneState.js';
-import { ownSessionId } from '../terminal/caller.js';
+import { callerSessionId } from '../terminal/caller.js';
 
 // opencode workers are switched through opencode's API, Claude Code workers by typing /model.
 
@@ -142,7 +142,7 @@ export default class ModelSwitcher {
     if (options.when === 'after-task') {
       const found = this.store.findMembership(options.sessionId);
       if (!found) throw new Error(`${options.sessionId} is not a member of a project, so it has no tasks to wait for.`);
-      const tasks = this.deps.tasks(ownSessionId());
+      const tasks = this.deps.tasks(callerSessionId());
       const taskIds = await this.openTasks(tasks, found.project.id, found.member.label);
       if (taskIds.length > 0) {
         this.scheduleAfterTasks(options.sessionId, prepared, tasks, found.project.id, taskIds);

@@ -5,23 +5,30 @@
  */
 
 import ProcessTracker from './ProcessTracker.js';
-import TtyOutputReader from './TtyOutputReader.js';
-import { RunAppleScript, defaultRunner, retryTransient, sleep, textExpression, typeAndSubmitBody, withSession } from './applescript.js';
+import TerminalReader from './TerminalReader.js';
+import { RunAppleScript, defaultRunner, retryTransient, textExpression, typeAndSubmitBody, withSession } from './applescript.js';
+import { sleep } from '../shared/sleep.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
+/** A command is quiet when its foreground processes stay under this CPU share for QUIET_FOR_MS. */
+const QUIET_CPU_PERCENT = 1;
+const QUIET_FOR_MS = 1_000;
+const QUIET_POLL_MS = 350;
+/** Pause before reading the output, so the screen has finished redrawing. */
+const OUTPUT_SETTLE_MS = 200;
+/** Between "is iTerm still processing?" checks: starts here, grows by half each time, up to the cap. */
+const PROCESSING_POLL_START_MS = 100;
+const PROCESSING_POLL_MAX_MS = 400;
+
 /** The note appended to the output when executeCommand gave up waiting starts with this (writeToTerminalReply cuts it off again). */
 const TIMEOUT_NOTE_PREFIX = '[iterm-mcp: ';
-
-/** The wait between checks that a command is still running: starts here, grows by half each time, up to the cap. */
-const POLL_START_MS = 100;
-const POLL_MAX_MS = 400;
 
 const timeoutNote = (timeoutMs: number) =>
   `${TIMEOUT_NOTE_PREFIX}stopped waiting after ${Math.round(timeoutMs / 1000)}s; the command may still be running. Read the terminal output to check.]`;
 
 /** Types commands into a pane and waits for them to finish. */
-class CommandExecutor {
+class TerminalWriter {
   private run: RunAppleScript;
   private tracker: ProcessTracker;
 
@@ -31,79 +38,60 @@ class CommandExecutor {
   }
 
   /**
-   * Types a command (which can contain newlines) into the pane, presses
-   * Return, waits for the command to finish (iTerm2 stops processing and the
-   * foreground processes stay below 1% CPU for a second) and returns the
-   * pane's text.
-   *
-   * If that takes longer than `options.timeoutMs` (default 2 minutes), it stops
-   * waiting and returns the output so far with a note at the end (starting
-   * with TIMEOUT_NOTE_PREFIX) that the command may still be running.
-   *
-   * @param sessionId Optional iTerm session id; defaults to the current session
+   * Types a command (which can contain newlines) into the pane, presses Return,
+   * waits for it to finish and returns the pane's text. After `options.timeoutMs`
+   * it stops waiting and appends a note that the command may still be running.
+   * Without a session id it uses the current pane.
    */
   async executeCommand(command: string, sessionId?: string, options: { timeoutMs?: number } = {}): Promise<string> {
     const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const deadline = Date.now() + timeoutMs;
 
     try {
-      // The text is typed first and Return is pressed separately (see
-      // typeAndSubmitBody). An empty command just presses Return.
+      // An empty command just presses Return.
       await this.runScript(withSession(sessionId, typeAndSubmitBody(command === '' ? undefined : textExpression(command))));
-
-      // Wait until iTerm2 reports that command processing is complete. Each
-      // check is one osascript that also reports the tty, and the wait between
-      // checks grows, so a long command costs few spawns.
-      let timedOut = false;
-      let pause = POLL_START_MS;
-      let probe = await this.probe(sessionId);
-      while (probe.processing) {
-        if (Date.now() >= deadline) {
-          timedOut = true;
-          break;
-        }
-        await sleep(pause);
-        pause = Math.min(Math.round(pause * 1.5), POLL_MAX_MS);
-        probe = await this.probe(sessionId);
-      }
-
-      // Wait for the foreground processes to go quiet
-      if (!timedOut) {
-        timedOut = !(await this.isWaitingForUserInput(probe.tty, deadline));
-      }
-
-      // Give a small delay for output to settle
-      await sleep(200);
-
-      const output = await TtyOutputReader.retrieveBuffer(sessionId, this.run);
-      return timedOut ? `${output}\n\n${timeoutNote(timeoutMs)}` : output;
+      const finished = await this.waitUntilFinished(sessionId, deadline);
+      await sleep(OUTPUT_SETTLE_MS);
+      const output = await TerminalReader.retrieveBuffer(sessionId, this.run);
+      return finished ? output : `${output}\n\n${timeoutNote(timeoutMs)}`;
     } catch (error: unknown) {
       throw new Error(`Failed to execute command: ${(error as Error).message}`);
     }
   }
 
   /**
-   * Waits until the foreground processes on the tty have stayed under 1% CPU
-   * for a second, or there are none (or `ps` fails). Returns false if the
-   * deadline (a Date.now() value) passes first.
+   * Waits until iTerm stops processing and the foreground processes go quiet.
+   * Returns false if the deadline (a Date.now() value) passes first.
    */
-  async isWaitingForUserInput(ttyPath: string, deadline = Infinity): Promise<boolean> {
-    let quietSince: number | undefined;
+  private async waitUntilFinished(sessionId: string | undefined, deadline: number): Promise<boolean> {
+    // Each check is one osascript that also reports the tty, and the pause between checks grows, so a long command costs few spawns.
+    let pause = PROCESSING_POLL_START_MS;
+    let probe = await this.probe(sessionId);
+    while (probe.processing) {
+      if (Date.now() >= deadline) return false;
+      await sleep(pause);
+      pause = Math.min(Math.round(pause * 1.5), PROCESSING_POLL_MAX_MS);
+      probe = await this.probe(sessionId);
+    }
+    return this.waitUntilQuiet(probe.tty, deadline);
+  }
 
+  /** Waits until the tty's foreground processes are quiet (none, or `ps` failing, counts). False if the deadline passes first. */
+  async waitUntilQuiet(ttyPath: string, deadline = Infinity): Promise<boolean> {
+    let quietSince: number | undefined;
     while (true) {
       const cpu = await this.tracker.getForegroundCpuPercent(ttyPath);
       if (cpu === null) return true;
 
       const now = Date.now();
-      if (cpu < 1) {
+      if (cpu < QUIET_CPU_PERCENT) {
         quietSince ??= now;
-        if (now - quietSince >= 1000) return true;
+        if (now - quietSince >= QUIET_FOR_MS) return true;
       } else {
         quietSince = undefined;
       }
       if (now >= deadline) return false;
-
-      await sleep(350);
+      await sleep(QUIET_POLL_MS);
     }
   }
 
@@ -142,4 +130,4 @@ export function writeToTerminalReply(before: string, after: string): string {
     + running;
 }
 
-export default CommandExecutor;
+export default TerminalWriter;

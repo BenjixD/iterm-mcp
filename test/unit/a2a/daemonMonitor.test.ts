@@ -1,3 +1,4 @@
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -6,7 +7,6 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { stallNudgeText } from '../../../src/tasks/WorkerMonitor.js';
-import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 import { approvalScreen, box } from '../../helpers/opencodeScreens.js';
 import { until } from '../../helpers/until.js';

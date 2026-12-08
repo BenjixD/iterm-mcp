@@ -1,15 +1,10 @@
-/**
- * Reading what iTerm2 panes show: one pane or several in a single walk of the
- * windows (one spawn instead of one per pane), reads that happen close
- * together batched into one script, and the panes' ttys.
- */
+/** Reading pane text (and ttys): several panes in one AppleScript, and single reads that arrive close together batched. */
 
 import { RunAppleScript, retryTransient, validateSessionId, withSession } from './applescript.js';
 
 /**
- * AppleScript handler that returns the last `n` lines of a pane's text (all of
- * it when it has fewer). Must sit outside the `tell` block. A pane's
- * `contents` includes its scrollback, which runs to hundreds of lines.
+ * AppleScript handler returning the last `n` lines of a pane's text. Must sit
+ * outside the `tell` block. A pane's `contents` includes hundreds of lines of scrollback.
  */
 const TAIL_HANDLER = `on tailText(txt, n)
   set lineList to paragraphs of txt
@@ -65,9 +60,9 @@ tell application "iTerm2"
     try
       set w to window id wid
       repeat with ti from 1 to (count of tabs of w)
-        set paneIds to (get id of sessions of tab ti of w)
-        repeat with si from 1 to (count of paneIds)
-          set sid to item si of paneIds
+        set sessionIds to (get id of sessions of tab ti of w)
+        repeat with si from 1 to (count of sessionIds)
+          set sid to item si of sessionIds
           if wanted contains {sid} then
             set end of found to sid
             try
@@ -125,6 +120,9 @@ export async function readPanes(run: RunAppleScript, sessionIds: string[], tailL
   return parsePaneReads(stdout, ids);
 }
 
+/** How long a read waits for others to join its batch. */
+const DEFAULT_BATCH_WINDOW_MS = 30;
+
 /** Who is waiting for each pane's text. */
 type Waiters = Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>>;
 
@@ -140,7 +138,7 @@ export class PaneReadBatcher {
   private groups = new Map<string, { tailLines?: number; waiters: Waiters }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(run: RunAppleScript, windowMs = 30) {
+  constructor(run: RunAppleScript, windowMs = DEFAULT_BATCH_WINDOW_MS) {
     this.run = run;
     this.windowMs = windowMs;
   }
@@ -167,7 +165,10 @@ export class PaneReadBatcher {
   private async readGroup(tailLines: number | undefined, waiters: Waiters): Promise<void> {
     const ids = [...waiters.keys()];
     const settle = (id: string, outcome: { text: string } | { error: Error }) => {
-      for (const w of waiters.get(id) ?? []) 'text' in outcome ? w.resolve(outcome.text) : w.reject(outcome.error);
+      for (const waiter of waiters.get(id) ?? []) {
+        if ('text' in outcome) waiter.resolve(outcome.text);
+        else waiter.reject(outcome.error);
+      }
     };
     try {
       if (ids.length === 1) {

@@ -1,5 +1,6 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
 import SessionManager, { type CreateSessionOptions } from '../../../src/terminal/SessionManager.js';
+import { createGridScript } from '../../../src/terminal/sessionScripts.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 describe('SessionManager.createSession', () => {
@@ -44,7 +45,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('splits 4 columns by bisection for even widths', () => {
-    const script = manager.buildCreateScript('window', 1, 4);
+    const script = createGridScript('window', 1, 4);
     const splits = script.split('\n').filter(l => l.includes('split vertically')).map(l => l.trim());
     expect(splits).toEqual([
       'tell s_0_0 to set s_0_2 to (split vertically with default profile)',
@@ -56,7 +57,7 @@ describe('SessionManager.createSession', () => {
   test('every grid variable is defined before it is used', () => {
     for (let rows = 1; rows <= 3; rows++) {
       for (let cols = 1; cols <= 4; cols++) {
-        const script = manager.buildCreateScript('window', rows, cols);
+        const script = createGridScript('window', rows, cols);
         const defined = new Set();
         for (const line of script.split('\n')) {
           const used = [...line.matchAll(/tell (s_\d_\d)/g)].map(m => m[1]);
@@ -79,7 +80,7 @@ describe('SessionManager.createSession', () => {
     expect(script).not.toContain('create window');
     expect(script).not.toContain('create tab');
     expect(script).not.toContain('activate');
-    expect(script).toContain('if (item si of paneIds) is "OWN-UUID" then');
+    expect(script).toContain('if (item si of sessionIds) is "OWN-UUID" then');
     expect(script).toContain('set winIds to (get id of windows)');
     expect(script).not.toContain('contents of');
     expect(script).toContain('set s_0_0 to session si of tab ti of w');
@@ -92,7 +93,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('splits the focused session when not running inside iTerm', () => {
-    const script = manager.buildCreateScript('current', 1, 2);
+    const script = createGridScript('current', 1, 2);
     expect(script).not.toContain('repeat with w in windows');
     expect(script).toContain('set s_0_0 to current session of targetWindow');
   });
@@ -101,7 +102,7 @@ describe('SessionManager.createSession', () => {
     runner.mockResolvedValue(fakeOutput(2));
     await manager.createSession({ columns: 2, sessionId: 'OTHER-1' });
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('if (item si of paneIds) is "OTHER-1" then');
+    expect(script).toContain('if (item si of sessionIds) is "OTHER-1" then');
     expect(script).toContain('if s_0_0 is missing value then error "iTerm session not found: OTHER-1" & (my lookupDetail(lookupErrors))');
     expect(script).not.toContain('current session of targetWindow');
   });
@@ -113,7 +114,7 @@ describe('SessionManager.createSession', () => {
   });
 
   test('uses and escapes a named profile', () => {
-    const script = manager.buildCreateScript('window', 1, 2, 'My "Dev" \\ Profile');
+    const script = createGridScript('window', 1, 2, 'My "Dev" \\ Profile');
     expect(script).toContain('create window with profile "My \\"Dev\\" \\\\ Profile"');
     expect(script).toContain('split vertically with profile "My \\"Dev\\" \\\\ Profile"');
   });
@@ -154,7 +155,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new SessionManager(runner).listSessions();
     const script = runner.mock.calls[0][0];
-    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set sessionIds to (get id of sessions of tab ti of w)');
     expect(script).toContain('set paneNames to (get name of sessions of tab ti of w)');
     expect(script).toContain('set paneTtys to (get tty of sessions of tab ti of w)');
     const bulk = script.indexOf('if bulk then');
@@ -172,7 +173,7 @@ describe('SessionManager.listSessions / closeSession', () => {
     const manager = new SessionManager(runner);
     await manager.listSessions();
     await manager.closeSession('ABC');
-    scripts.push(manager.buildCreateScript('current', 2, 2, undefined, { sessionId: 'ABC' }));
+    scripts.push(createGridScript('current', 2, 2, undefined, { sessionId: 'ABC' }));
     for (const script of scripts) expect(script).not.toContain('contents of');
   });
 
@@ -203,9 +204,18 @@ describe('SessionManager.listSessions / closeSession', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const manager = new SessionManager(runner);
     await manager.closeSession('ABC-123');
-    expect(runner.mock.calls[0][0]).toContain('if (item si of paneIds) is "ABC-123" then');
+    expect(runner.mock.calls[0][0]).toContain('if (item si of sessionIds) is "ABC-123" then');
     expect(runner.mock.calls[0][0]).toContain('close targetSession');
     await expect(manager.closeSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
+  });
+});
+
+describe('SessionManager.renamePane', () => {
+  test('sets the pane title, escaping quotes', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    await new SessionManager(runner).renamePane('ABC-1', 'Team "A" · worker');
+    expect(runner.mock.calls[0][0]).toContain('is "ABC-1" then');
+    expect(runner.mock.calls[0][0]).toContain('set name to "Team \\"A\\" · worker"');
   });
 });
 

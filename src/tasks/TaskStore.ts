@@ -6,35 +6,23 @@ import EventLog from '../events/EventLog.js';
 import type { TaskEventData } from '../events/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
-import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
-import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
+import { PART_FIELDS, isTerminalState, messageText, toTaskStateName } from '../a2a/types.js';
+import { TEAM_EXTENSION_URI, type ItermMessageMeta, type ItermTaskMeta } from '../a2a/itermMeta.js';
+import type { Artifact, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
 /**
- * Tasks between members of a project, stored as A2A v1.0 Task objects
- * (src/a2a/types.ts) so an A2A protocol binding can serve them as they are.
+ * Tasks between members of a project, stored as A2A Task objects, plus the
+ * event and log line each change writes. Only the daemon writes. Under
+ * $ITERM_MCP_HOME/projects/<projectId>/:
  *
- * The A2A daemon (src/a2a/daemon.ts) is the only writer; other iterm-mcp
- * processes may read. The files, under $ITERM_MCP_HOME/projects/<projectId>/:
+ * - tasks/<taskId>.json  one Task per file, replaced atomically
+ * - a2a-log.md           the human-readable team log, one line per change
+ * - events.jsonl         a `task.updated` event per change (events/types.ts)
  *
- * - tasks/<taskId>.json   one A2A Task per file, replaced atomically (tmp + rename)
- * - tasks.lock/           a mkdir lock (stale after ~10 s) around id allocation,
- *                         task writes and event-log appends, so writers never
- *                         collide on a task id or an event seq
- * - a2a-log.md            the human-readable team log (one line per change),
- *                         for a `tail -f` pane
- * - events.jsonl          the existing EventLog: every change appends a
- *                         `task.updated` event (TaskEventData, events/types.ts)
- *
- * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
- * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
- * metadata). Ids are opaque strings everywhere else. Message and artifact ids
- * are UUIDs (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
- * lists TEAM_EXTENSION_URI in `extensions`.
- *
- * The store does not decide who may do what; TaskService does.
- * It does reject changes to a task in a terminal state, except the monitor's
- * stalled flags. TaskService, remote.ts (through TaskMirror) and
- * WorkerMonitor write tasks through it.
+ * Ids are T-<n> for tasks between members and R-<n> for tasks mirrored from a
+ * remote agent. Every change runs under the project lock. The store doesn't
+ * decide who may do what (TaskService does); it only refuses changes to a
+ * finished task, except the monitor's stalled flags.
  */
 
 /** Content for a new message: plain text, or A2A parts. */
@@ -111,8 +99,39 @@ function checkProjectId(projectId: string): void {
   if (!safeId(projectId)) throw new Error(`Invalid project id: ${JSON.stringify(projectId)}`);
 }
 
-const pad = (s: string, n: number) => s.padEnd(n);
-const clock = (d: Date) => [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':');
+const clockTime = (date: Date) => [date.getHours(), date.getMinutes(), date.getSeconds()].map(part => String(part).padStart(2, '0')).join(':');
+
+/** The artifacts of `inputs` as stored ones, with ids that are new in `task`. */
+function newArtifacts(task: Task, inputs: ArtifactInput[]): Artifact[] {
+  const known = new Set((task.artifacts ?? []).map(artifact => artifact.artifactId));
+  return inputs.map(input => {
+    const artifactId = input.artifactId ?? randomUUID();
+    if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${task.id}`);
+    known.add(artifactId);
+    return { ...input, artifactId, parts: toParts(input.parts, 'artifact') };
+  });
+}
+
+/** The task's iterm metadata after an update: any update clears the stalled flags unless it only sets flags (the monitor). */
+function flagsAfter(meta: ItermTaskMeta, input: UpdateTaskInput, flagsOnly: boolean): ItermTaskMeta {
+  const flags: ItermTaskMeta = { ...meta };
+  if (!flagsOnly) {
+    delete flags.stalled;
+    delete flags.stallNudged;
+  }
+  for (const key of ['stalled', 'stallNudged'] as const) {
+    if (input[key] === true) flags[key] = true;
+    else if (input[key] === false) delete flags[key];
+  }
+  return flags;
+}
+
+/** The short word the team log shows for a change. */
+function changeLabel(input: UpdateTaskInput, hasMessage: boolean, flagsOnly: boolean, fromSender: boolean): string {
+  if (flagsOnly) return input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
+  if (input.state !== undefined) return fromSender && hasMessage && input.state === 'TASK_STATE_WORKING' ? 'reply' : toTaskStateName(input.state);
+  return hasMessage && fromSender ? 'reply' : 'update';
+}
 
 export default class TaskStore {
   private readonly home: string;
@@ -182,7 +201,7 @@ export default class TaskStore {
   private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
     const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
     const who = arrowTo ? `${by} → ${arrowTo}` : by;
-    const line = `${clock(now)}  ${pad(who, 17)}  ${task.id} ${pad(label, 14)}  ${text}`.trimEnd() + '\n';
+    const line = `${clockTime(now)}  ${who.padEnd(17)}  ${task.id} ${label.padEnd(14)}  ${text}`.trimEnd() + '\n';
     appendFileSync(this.logPath(meta.projectId), line);
     const data: TaskEventData = {
       projectId: meta.projectId,
@@ -277,14 +296,10 @@ export default class TaskStore {
   }
 
   /**
-   * Applies the change under the project lock, sets status.timestamp when the
-   * state changes, clears stalled/stallNudged unless the input sets them,
-   * writes the log line and a task.updated event. Throws if the task doesn't
-   * exist, or is terminal and the change is more than the stalled flags.
-   *
-   * Naming a state, even the current one, is a new status: it gets a new
-   * timestamp and the message as status.message. An input that only sets
-   * stalled or stallNudged (the monitor) leaves the other flag as it is.
+   * Applies the change under the project lock and writes the log line and a
+   * task.updated event. Naming a state, even the current one, is a new status:
+   * new timestamp, and the message becomes status.message. Throws if the task
+   * doesn't exist, or is terminal and the change is more than the stalled flags.
    */
   update(projectId: string, taskId: string, input: UpdateTaskInput): Task {
     return withProjectLock(this.projectDir(projectId), () => {
@@ -293,7 +308,7 @@ export default class TaskStore {
       const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
       const hasContent = input.state !== undefined || input.message !== undefined || (input.artifacts?.length ?? 0) > 0;
       if (hasContent && isTerminalState(task.status.state)) {
-        throw new Error(`UnsupportedOperationError: task ${taskId} is ${toShortState(task.status.state)} and can't be changed`);
+        throw new Error(`UnsupportedOperationError: task ${taskId} is ${toTaskStateName(task.status.state)} and can't be changed`);
       }
       const flagsOnly = !hasContent && (input.stalled !== undefined || input.stallNudged !== undefined);
       const now = new Date();
@@ -304,14 +319,7 @@ export default class TaskStore {
         ? undefined
         : this.message(task, isAssignee ? 'ROLE_AGENT' : 'ROLE_USER', input.by, input.message);
 
-      const added: Artifact[] = [];
-      const known = new Set((task.artifacts ?? []).map(a => a.artifactId));
-      for (const a of input.artifacts ?? []) {
-        const artifactId = a.artifactId ?? randomUUID();
-        if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${taskId}`);
-        known.add(artifactId);
-        added.push({ ...a, artifactId, parts: toParts(a.parts, 'artifact') });
-      }
+      const added = newArtifacts(task, input.artifacts ?? []);
 
       if (message) task.history = [...(task.history ?? []), message];
       if (added.length) task.artifacts = [...(task.artifacts ?? []), ...added];
@@ -319,23 +327,11 @@ export default class TaskStore {
         task.status = { state: input.state, ...(message ? { message } : {}), timestamp: stamp };
       }
 
-      const flags: Record<string, unknown> = { ...meta };
-      if (!flagsOnly) {
-        delete flags.stalled;
-        delete flags.stallNudged;
-      }
-      for (const key of ['stalled', 'stallNudged'] as const) {
-        if (input[key] === true) flags[key] = true;
-        else if (input[key] === false) delete flags[key];
-      }
+      const flags = flagsAfter(meta, input, flagsOnly);
       task.metadata![TEAM_EXTENSION_URI] = flags;
 
       const fromSender = !isAssignee && input.by !== 'system';
-      let label: string;
-      if (flagsOnly) label = input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
-      else if (input.state !== undefined) {
-        label = fromSender && message && input.state === 'TASK_STATE_WORKING' ? 'reply' : toShortState(input.state);
-      } else label = message && fromSender ? 'reply' : 'update';
+      const label = changeLabel(input, Boolean(message), flagsOnly, fromSender);
 
       // The arrow marks a change addressed to the other side: a question, a reply, a cancel.
       const directed = ['input-required', 'auth-required', 'reply'].includes(label) || (label === 'canceled' && fromSender);

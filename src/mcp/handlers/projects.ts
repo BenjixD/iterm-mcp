@@ -1,13 +1,13 @@
 // Handlers for creating, describing and deleting projects and for their members.
-import TtyOutputReader from "../../terminal/TtyOutputReader.js";
+import TerminalReader from "../../terminal/TerminalReader.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
+import { callerAgentSessionId, callerSource, callerSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
 import { checkClaimedPane } from "../../agents/opencodeCaller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import type { Project } from "../../projects/types.js";
 import { scheduledSwitches } from "../../agents/ModelSwitcher.js";
 import { projectView, tidyPaneText } from "../replies.js";
-import { dropMemberToken, ensureMemberToken } from "../../auth/members.js";
+import { dropMemberToken, ensureMemberToken } from "../../auth/memberTokens.js";
 import { requireSessionId } from "./args.js";
 import { optionalString } from "../../shared/args.js";
 import { Handler, text, toolError } from "./shared.js";
@@ -23,7 +23,7 @@ async function describeProject(project: Project, outputLines = 0) {
   let outputError: string | undefined;
   if (outputLines > 0 && liveIds.length > 0) {
     try {
-      outputs = await TtyOutputReader.callMany(liveIds);
+      outputs = await TerminalReader.callMany(liveIds);
     } catch (error) {
       outputError = (toolError(error) as Error).message;
     }
@@ -58,7 +58,7 @@ async function orchestratorFor(claimedRaw?: string): Promise<{ pane?: string; ag
   const claimed = paneFromItermSessionId(claimedRaw);
   if (claimedRaw !== undefined && !claimed) throw new Error(`orchestratorSessionId is not a pane id: ${claimedRaw}`);
   const agentSessionId = callerAgentSessionId();
-  const resolved = ownSessionId();
+  const resolved = callerSessionId();
 
   if (!agentSessionId) {
     const ignored = claimed && resolved && claimed !== resolved
@@ -144,7 +144,7 @@ export const addMemberToProject: Handler = async (args) => {
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
   if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
   try {
-    await new SessionManager().setSessionName(sessionId, `${project.name} · ${entry.label}`);
+    await new SessionManager().renamePane(sessionId, `${project.name} · ${entry.label}`);
   } catch {
     // Naming the pane is cosmetic; keep the registration even if it fails.
   }

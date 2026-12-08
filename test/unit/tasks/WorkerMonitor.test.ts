@@ -6,7 +6,8 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
-import { TEAM_EXTENSION_URI, type Task, type TaskState } from '../../../src/a2a/types.js';
+import { type Task, type TaskState } from '../../../src/a2a/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
 import { approvalScreen, box, screenReads } from '../../helpers/opencodeScreens.js';
 

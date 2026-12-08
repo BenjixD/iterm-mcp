@@ -1,14 +1,9 @@
 /**
  * The A2A v1.0 data model (https://a2a-protocol.org/v1.0.0/specification,
- * section 4.1), as its JSON serialization: camelCase fields, enums as their
- * proto names (TASK_STATE_*, ROLE_*), timestamps as ISO 8601 UTC with 'Z',
- * no `kind` discriminators (v1.0 removed them).
- *
- * Tasks are stored in exactly these shapes, so an A2A protocol binding
- * (JSON-RPC/HTTP) can serve them without conversion. Anything iterm-mcp
- * needs beyond the spec goes under `metadata[TEAM_EXTENSION_URI]`.
- *
- * Change these types only to follow the spec.
+ * section 4.1) as JSON: camelCase fields, enums as proto names (TASK_STATE_*),
+ * ISO 8601 UTC timestamps, no `kind` discriminators. Tasks are stored in
+ * exactly these shapes. Change them only to follow the spec; iterm-mcp's own
+ * fields are in itermMeta.ts.
  */
 
 export const A2A_PROTOCOL_VERSION = '1.0';
@@ -114,13 +109,6 @@ export interface TaskArtifactUpdateEvent {
   lastChunk?: boolean;
   metadata?: Record<string, unknown>;
 }
-
-/**
- * The iterm-mcp team extension (A2A 4.6): declared in every member's Agent
- * Card, listed in `extensions` on every Message we write, and the key under
- * Task/Message metadata for iterm-mcp's own fields (ItermTaskMeta, ItermMessageMeta).
- */
-export const TEAM_EXTENSION_URI = 'https://github.com/BenjixD/iterm-mcp/a2a/extensions/team/v1';
 
 /** A member's interface URL in its stored Agent Card (the daemon serves the HTTP URL instead). */
 export function memberInterfaceUrl(projectId: string, label: string): string {
@@ -256,49 +244,20 @@ export const A2A_ERROR_CODES = {
 } as const;
 export type A2AErrorName = keyof typeof A2A_ERROR_CODES;
 
-/** What iterm-mcp keeps in `task.metadata[TEAM_EXTENSION_URI]`. */
-export interface ItermTaskMeta {
-  projectId: string;
-  /** Sender's member label ('orchestrator', 'p1', …). */
-  from: string;
-  /** Assignee's member label. */
-  to: string;
-  /** Assignee's iTerm pane, for nudges and the monitor. Absent for a remote (non-pane) member. */
-  toSessionId?: string;
-  /** ISO 8601 UTC. */
-  createdAt: string;
-  /** The monitor saw the assignee's pane go quiet without updating the task. Cleared by any update. */
-  stalled?: boolean;
-  /** The monitor already nudged the assignee about it. Cleared by any update. */
-  stallNudged?: boolean;
-  /** Set on a task mirrored from a remote A2A agent (local id R-<n>): where it lives there. */
-  remote?: { label: string; taskId: string; contextId?: string; cardUrl: string };
-}
-
-/** What iterm-mcp keeps in `message.metadata[TEAM_EXTENSION_URI]`. */
-export interface ItermMessageMeta {
-  /** Member label of the writer, or 'system' for the server's own notes. */
-  from: string;
-}
-
 /** Friendly state names the MCP tools accept and show; the store only holds TaskState. */
-export type ShortState =
+export type TaskStateName =
   | 'submitted' | 'working' | 'input-required' | 'auth-required'
   | 'completed' | 'failed' | 'canceled' | 'rejected';
 
-export function toTaskState(short: ShortState): TaskState {
-  return `TASK_STATE_${short.toUpperCase().replace('-', '_')}` as TaskState;
+export function toTaskState(name: TaskStateName): TaskState {
+  return `TASK_STATE_${name.toUpperCase().replace('-', '_')}` as TaskState;
 }
 
-export function toShortState(state: TaskState): ShortState {
-  return state.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as ShortState;
+export function toTaskStateName(state: TaskState): TaskStateName {
+  return state.slice('TASK_STATE_'.length).toLowerCase().replace('_', '-') as TaskStateName;
 }
 
-export const SHORT_STATES: readonly ShortState[] = TASK_STATES.map(toShortState);
-
-export function itermMeta(task: Task): ItermTaskMeta {
-  return task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta;
-}
+export const TASK_STATE_NAMES: readonly TaskStateName[] = TASK_STATES.map(toTaskStateName);
 
 /** The text parts of a message, joined with newlines. */
 export function messageText(message: Pick<Message, 'parts'> | undefined): string {

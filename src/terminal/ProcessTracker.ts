@@ -33,14 +33,14 @@ export function processAncestors(): ProcessEntry[] {
   // Two listings, as comm and args may both contain spaces and must each be
   // the last column to be read whole.
   const ps = (field: string) => execFileSync('/bin/ps', ['-A', '-o', `pid=,ppid=,${field}=`], { encoding: 'utf8', timeout: 5_000 });
-  const rows = (out: string) => out.split('\n')
+  const rows = (output: string) => output.split('\n')
     .map(line => line.match(/^\s*(\d+)\s+(\d+)\s+(.*)$/))
-    .filter((m): m is RegExpMatchArray => m !== null);
-  const args = new Map(rows(ps('args')).map(m => [Number(m[1]), m[3]]));
+    .filter((row): row is RegExpMatchArray => row !== null);
+  const argsByPid = new Map(rows(ps('args')).map(([, pid, , args]) => [Number(pid), args]));
   const byPid = new Map<number, ProcessEntry>();
-  for (const m of rows(ps('comm'))) {
-    const pid = Number(m[1]);
-    byPid.set(pid, { pid, ppid: Number(m[2]), comm: m[3], args: args.get(pid) ?? m[3] });
+  for (const [, pidText, ppid, comm] of rows(ps('comm'))) {
+    const pid = Number(pidText);
+    byPid.set(pid, { pid, ppid: Number(ppid), comm, args: argsByPid.get(pid) ?? comm });
   }
   const chain: ProcessEntry[] = [];
   const seen = new Set<number>();
@@ -57,12 +57,7 @@ export function processAncestors(): ProcessEntry[] {
 
 type ExecFile = (file: string, args: string[]) => Promise<{ stdout: string }>;
 
-/**
- * Reads what runs on a terminal (`ps`) and how busy it is.
- *
- * `CommandExecutor` uses it to tell whether a command is still working or the
- * pane has gone quiet; `AgentPanes` uses it to tell whether an agent has quit.
- */
+/** Asks `ps` what runs on a tty. TerminalWriter tells from it whether a command is still busy; AgentPanes whether an agent has quit. */
 class ProcessTracker {
   private readonly run: ExecFile;
 
@@ -114,8 +109,8 @@ class ProcessTracker {
       const { stdout } = await this.run('ps', ['-t', basename(ttyPath), '-o', 'pid=,pgid=,tpgid=,comm=']);
       const commands: string[] = [];
       for (const line of stdout.split('\n')) {
-        const m = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(.+?)\s*$/);
-        if (m && m[1] === m[2]) commands.push(programName(m[3]));
+        const match = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(.+?)\s*$/);
+        if (match && match[1] === match[2]) commands.push(programName(match[3]));
       }
       return onlyShells(commands);
     } catch {
@@ -130,7 +125,7 @@ class ProcessTracker {
    */
   async shellsInForeground(ttyPaths: string[]): Promise<Map<string, boolean>> {
     const result = new Map<string, boolean>();
-    const names = new Map(ttyPaths.map(p => [basename(p), p]));
+    const names = new Map(ttyPaths.map(path => [basename(path), path]));
     if (names.size === 0) return result;
     if (names.size === 1) {
       const [path] = ttyPaths;
@@ -141,8 +136,10 @@ class ProcessTracker {
       const { stdout } = await this.run('ps', ['-t', [...names.keys()].join(','), '-o', 'pid=,pgid=,tpgid=,tty=,comm=']);
       const commands = new Map<string, string[]>();
       for (const line of stdout.split('\n')) {
-        const m = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/);
-        if (m && m[1] === m[2]) commands.set(m[3], [...(commands.get(m[3]) ?? []), programName(m[4])]);
+        const match = line.match(/^\s*\d+\s+(\d+)\s+(\d+)\s+(\S+)\s+(.+?)\s*$/);
+        if (!match || match[1] !== match[2]) continue;
+        const [, , , tty, comm] = match;
+        commands.set(tty, [...(commands.get(tty) ?? []), programName(comm)]);
       }
       for (const [name, path] of names) {
         result.set(path, onlyShells(commands.get(name) ?? []));

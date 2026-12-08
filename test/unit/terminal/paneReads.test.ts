@@ -10,7 +10,7 @@ describe('readPanesScript', () => {
     const script = readPanesScript(['A-1', 'B-2', 'A-1']);
     expect(script).toContain('set wanted to {"A-1", "B-2"}');
     expect(script.match(/set winIds to/g)).toHaveLength(1);
-    expect(script).toContain('set paneIds to (get id of sessions of tab ti of w)');
+    expect(script).toContain('set sessionIds to (get id of sessions of tab ti of w)');
     expect(script).toContain('tell session si of tab ti of w to set paneText to contents');
     // Stops as soon as every pane is found.
     expect(script).toContain('if (count of found) >= 2 then exit repeat');

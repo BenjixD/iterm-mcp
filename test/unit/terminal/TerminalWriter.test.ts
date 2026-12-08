@@ -1,6 +1,6 @@
 import { jest, describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import CommandExecutor, { writeToTerminalReply } from '../../../src/terminal/CommandExecutor.js';
-import TtyOutputReader from '../../../src/terminal/TtyOutputReader.js';
+import TerminalWriter, { writeToTerminalReply } from '../../../src/terminal/TerminalWriter.js';
+import TerminalReader from '../../../src/terminal/TerminalReader.js';
 
 const mockRun = jest.fn<(script: string) => Promise<string>>();
 const mockCpu = jest.fn<(ttyPath: string) => Promise<number | null>>();
@@ -13,20 +13,20 @@ const settle = async <T>(promise: Promise<T>) => {
   return promise;
 };
 
-describe('CommandExecutor', () => {
-  let commandExecutor: CommandExecutor;
+describe('TerminalWriter', () => {
+  let commandExecutor: TerminalWriter;
 
   afterEach(() => { jest.useRealTimers(); });
 
   beforeEach(() => {
     jest.useFakeTimers();
     jest.clearAllMocks();
-    jest.spyOn(TtyOutputReader, 'retrieveBuffer').mockResolvedValue('Mocked terminal output');
+    jest.spyOn(TerminalReader, 'retrieveBuffer').mockResolvedValue('Mocked terminal output');
     mockRun.mockImplementation(async script => (script.includes('get is processing') ? 'false|/dev/ttys000\n' : ''));
     mockCpu.mockReset().mockResolvedValue(null);
-    commandExecutor = new CommandExecutor(
+    commandExecutor = new TerminalWriter(
       mockRun,
-      { getForegroundCpuPercent: mockCpu } as unknown as ConstructorParameters<typeof CommandExecutor>[1],
+      { getForegroundCpuPercent: mockCpu } as unknown as ConstructorParameters<typeof TerminalWriter>[1],
     );
   });
 
@@ -112,13 +112,13 @@ describe('CommandExecutor', () => {
       expect(mockCpu).not.toHaveBeenCalled();
     });
 
-    test('isWaitingForUserInput returns real values', async () => {
+    test('waitUntilQuiet returns real values', async () => {
       withPs(busyPs);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 400))).toBe(false);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000', Date.now() + 400))).toBe(false);
       withPs(quietPs);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000', Date.now() + 10_000))).toBe(true);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000', Date.now() + 10_000))).toBe(true);
       withPs(null);
-      expect(await settle(commandExecutor.isWaitingForUserInput('/dev/ttys000'))).toBe(true);
+      expect(await settle(commandExecutor.waitUntilQuiet('/dev/ttys000'))).toBe(true);
       expect(mockCpu).toHaveBeenLastCalledWith('/dev/ttys000');
     });
   });

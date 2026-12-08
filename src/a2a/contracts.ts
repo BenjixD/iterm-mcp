@@ -5,7 +5,7 @@
  * and params.
  */
 
-import type { ShortState } from './types.js';
+import type { TaskStateName } from './types.js';
 
 /**
  * $ITERM_MCP_HOME/a2a/daemon.json, written by the daemon with mode 0600.
@@ -95,7 +95,7 @@ export function memberExecutorUrl(port: number, projectId: string, label: string
 }
 
 /** States an assignee may set with task_update. */
-export const UPDATE_STATES: readonly ShortState[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
+export const UPDATE_STATES: readonly TaskStateName[] = ['working', 'input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 /** The longest a task_wait / agent/wait call blocks. */
 export const MAX_WAIT_SECONDS = 60;
 
@@ -107,7 +107,7 @@ export interface ExecutorGetTaskParams { id: string; historyLength?: number }
 /** Same filters and paging as task_list. */
 export interface ExecutorListTasksParams {
   contextId?: string;
-  state?: ShortState;
+  state?: TaskStateName;
   from?: string;
   to?: string;
   statusTimestampAfter?: string;
@@ -119,7 +119,7 @@ export interface ExecutorListTasksParams {
 
 export interface ExecutorUpdateTaskParams {
   id: string;
-  state?: Extract<ShortState, 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'rejected'>;
+  state?: Extract<TaskStateName, 'working' | 'input-required' | 'auth-required' | 'completed' | 'failed' | 'rejected'>;
   message?: string;
   artifacts?: Array<{ name: string; description?: string; text?: string; url?: string; data?: unknown }>;
 }

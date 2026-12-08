@@ -9,7 +9,8 @@ import WorkerMonitor from '../../../src/tasks/WorkerMonitor.js';
 import { buildAgentCards } from '../../../src/projects/agentCard.js';
 import { refreshCard } from '../../../src/a2a/remoteCards.js';
 import { buildTraceEntry } from '../../../src/mcp/trace.js';
-import { TEAM_EXTENSION_URI, type AgentCard } from '../../../src/a2a/types.js';
+import { type AgentCard } from '../../../src/a2a/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/itermMeta.js';
 import { startFakeRemote } from '../../helpers/fakeRemoteAgent.js';
 
 let home: string;

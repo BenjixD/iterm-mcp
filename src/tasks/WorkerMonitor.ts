@@ -4,35 +4,25 @@ import EventLog from '../events/EventLog.js';
 import type { WorkerEventData } from '../events/types.js';
 import { workersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Member, Project } from '../projects/types.js';
+import type { Project, Member } from '../projects/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/paneReads.js';
 import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
 import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
-import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
+import type { Task } from '../a2a/types.js';
+import { itermMeta } from '../a2a/itermMeta.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
- * Watches the agent panes of projects and writes worker events to each
- * project's event log. It runs in the A2A daemon (src/a2a/daemon.ts), one
- * per $ITERM_MCP_HOME, which polls it for every project with agent panes:
+ * Watches the agent panes of every project and writes `worker.attention`
+ * events: a permission prompt, an unusable model, an exited agent, an agent
+ * that stopped with a task open, or a task that stalled. An idle agent with an
+ * open task nobody updated gets one nudge after a minute, and the task is
+ * flagged stalled two minutes later. The orchestrator is never nudged.
  *
- * - worker.attention: someone has to act: a permission or trust prompt, a
- *   model opencode can't use, an agent whose process has quit (exited), or
- *   an agent that stopped for a long time with a task still open.
- *
- * It also looks for stalled tasks: an agent pane idle for a minute while it
- * has an open task nobody updated gets one nudge; if it is still idle and the
- * task still not updated two minutes later, the task is flagged stalled and
- * worker.attention (kind stalled) is written. The orchestrator is never
- * nudged or flagged.
- *
- * Only confirmed readings count: the same reading on two polls in a row.
- * Low-confidence states (unsent, starting) never produce events. What was
- * last reported for each pane is saved next to the log, so a restarted
- * server neither repeats old events nor misses a change made while it was
- * down.
+ * Only a reading seen on two polls in a row counts. What was last reported per
+ * pane is saved next to the log, so a restart neither repeats nor misses events.
  */
 
 interface PaneMemory {
@@ -90,6 +80,7 @@ export interface MonitorOptions {
 export const MONITOR_TAIL_LINES = 400;
 
 const OPEN_STATES = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] as const;
+const APPROVAL_REASON_MAX = 600;
 
 /** Typed into an idle agent's pane; it starts its own marker, so no "[from …]" is added. */
 export const stallNudgeText = (taskId: string) =>
@@ -160,34 +151,16 @@ export default class WorkerMonitor {
     return written;
   }
 
-  private async pollProject(project: Project, agents: Project['sessions'], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
+  private async pollProject(project: Project, agents: Member[], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
     if (agents.length === 0) return 0;
     const memory = this.load(project.id);
+    const openFor = this.openTasksLookup(project.id);
     let written = 0;
     let changed = false;
-    // The open tasks of the project by assignee, listed once per poll and only if an idle agent needs them.
-    let openTasks: Map<string, Task[]> | undefined;
-    const openFor = (label: string): Task[] => {
-      if (!openTasks) {
-        openTasks = new Map();
-        for (const task of this.tasks().list(project.id, { states: [...OPEN_STATES] })) {
-          const to = (task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined)?.to;
-          if (to !== undefined) openTasks.set(to, [...(openTasks.get(to) ?? []), task]);
-        }
-      }
-      return openTasks.get(label) ?? [];
-    };
     for (const agent of agents) {
-      const read = reads.get(agent.sessionId);
-      if (!read || 'error' in read) continue;
-      const screen = read.contents;
-      const approval = detectApprovalPrompt(screen);
-      const reading = readPane(screen, approval !== null, exitedPanes.has(agent.sessionId));
-      if (!reading.state) continue;
-      const key = `${reading.state}\u0000${approval?.split('\n')[0] ?? ''}`;
-      const confirmed = this.lastKey.get(agent.sessionId) === key;
-      this.lastKey.set(agent.sessionId, key);
-      if (!confirmed) continue;
+      const observed = this.confirmedReading(agent.sessionId, reads, exitedPanes);
+      if (!observed) continue;
+      const { reading, approval } = observed;
 
       const pane = memory.panes[agent.sessionId] ?? {};
       const before = JSON.stringify(pane);
@@ -195,14 +168,7 @@ export default class WorkerMonitor {
         this.deps.log.append(project.id, 'worker.attention', { projectId: project.id, label: agent.label, sessionId: agent.sessionId, confidence: 'confirmed', ...stripUndefined(data) });
         written++;
       };
-      const hasOpenTask = () => {
-        try {
-          return openFor(agent.label).some(t => ((t.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined)?.toSessionId ?? agent.sessionId) === agent.sessionId);
-        } catch {
-          return false;
-        }
-      };
-      this.react(reading, approval, pane, emit, hasOpenTask);
+      this.react(reading, approval, pane, emit, () => hasOpenTask(openFor, agent));
       try {
         await this.checkTasks(project, agent, reading, approval, pane, emit, openFor);
       } catch {
@@ -215,62 +181,76 @@ export default class WorkerMonitor {
     return written;
   }
 
-  private react(
-    reading: PaneReading,
-    approval: string | null,
-    pane: PaneMemory,
-    emit: Emit,
-    hasOpenTask: () => boolean,
-  ): void {
+  /** What a pane shows, once the same reading was seen on two polls in a row; undefined before that, or if it can't be read. */
+  private confirmedReading(sessionId: string, reads: Map<string, PaneRead>, exitedPanes: Set<string>): { reading: PaneReading; approval: string | null } | undefined {
+    const read = reads.get(sessionId);
+    if (!read || 'error' in read) return undefined;
+    const approval = detectApprovalPrompt(read.contents);
+    const reading = readPane(read.contents, approval !== null, exitedPanes.has(sessionId));
+    if (!reading.state) return undefined;
+    const key = `${reading.state}\u0000${approval?.split('\n')[0] ?? ''}`;
+    const confirmed = this.lastKey.get(sessionId) === key;
+    this.lastKey.set(sessionId, key);
+    return confirmed ? { reading, approval } : undefined;
+  }
+
+  /** The project's open tasks by assignee label, listed once per poll and only when an idle agent needs them. */
+  private openTasksLookup(projectId: string): (label: string) => Task[] {
+    let byAssignee: Map<string, Task[]> | undefined;
+    return label => {
+      if (!byAssignee) {
+        byAssignee = new Map();
+        for (const task of this.tasks().list(projectId, { states: [...OPEN_STATES] })) {
+          const assignee = itermMeta(task).to;
+          byAssignee.set(assignee, [...(byAssignee.get(assignee) ?? []), task]);
+        }
+      }
+      return byAssignee.get(label) ?? [];
+    };
+  }
+
+  /** Updates what is known about a pane from its reading, and raises worker.attention when someone has to act. */
+  private react(reading: PaneReading, approval: string | null, pane: PaneMemory, emit: Emit, hasOpenTask: () => boolean): void {
     const now = this.now();
     const state = reading.state!;
+    /** Reports a condition once, until the pane leaves it. */
+    const raise = (key: string, data: Parameters<Emit>[0]) => {
+      if (pane.attentionKey === key) return;
+      pane.attentionKey = key;
+      emit(data);
+    };
 
     if (state !== 'exited' && pane.attentionKey === 'exited') pane.attentionKey = undefined;
 
-    if (state === 'working') {
-      pane.lastWorkAt = now;
+    switch (state) {
+      case 'working':
+        pane.lastWorkAt = now;
+        pane.idleSince = undefined;
+        pane.attentionKey = undefined;
+        return;
+      case 'exited':
+        return raise('exited', { kind: 'exited', state, reason: reading.reason });
+      case 'approval': {
+        const prompt = approval ?? '';
+        return raise(`approval:${prompt.split('\n')[0]}`, { kind: 'approval', state, reason: prompt.slice(0, APPROVAL_REASON_MAX) });
+      }
+      case 'model-unavailable':
+        return raise('model-unavailable', { kind: 'model-unavailable', state, reason: reading.reason });
+      case 'idle':
+        return this.checkStopped(pane, now, hasOpenTask, raise);
+    }
+  }
+
+  /** An agent that worked, then sat idle for stoppedMs with a task still open, has stopped. */
+  private checkStopped(pane: PaneMemory, now: number, hasOpenTask: () => boolean, raise: (key: string, data: Parameters<Emit>[0]) => void): void {
+    if (pane.lastWorkAt === undefined || !hasOpenTask()) {
       pane.idleSince = undefined;
-      pane.attentionKey = undefined;
       return;
     }
-
-    if (state === 'exited') {
-      if (pane.attentionKey !== 'exited') {
-        pane.attentionKey = 'exited';
-        emit({ kind: 'exited', state, reason: reading.reason });
-      }
-      return;
-    }
-
-    if (state === 'approval') {
-      const prompt = approval ?? '';
-      const key = `approval:${prompt.split('\n')[0]}`;
-      if (pane.attentionKey !== key) {
-        pane.attentionKey = key;
-        emit({ kind: 'approval', state, reason: prompt.slice(0, 600) });
-      }
-      return;
-    }
-
-    if (state === 'model-unavailable') {
-      const key = 'model-unavailable';
-      if (pane.attentionKey !== key) {
-        pane.attentionKey = key;
-        emit({ kind: 'model-unavailable', state, reason: reading.reason });
-      }
-      return;
-    }
-
-    // Stopped after working, with a task still open, for a long time.
-    if (state === 'idle' && pane.lastWorkAt !== undefined && hasOpenTask()) {
-      pane.idleSince ??= now;
-      if (now - pane.idleSince >= this.stoppedMs && pane.attentionKey !== 'stopped') {
-        pane.attentionKey = 'stopped';
-        emit({ kind: 'stopped', state, reason: `The agent stopped working ${Math.round((now - pane.idleSince) / 60_000)} minutes ago and its task is still open.` });
-      }
-    } else if (state === 'idle') {
-      pane.idleSince = undefined;
-    }
+    pane.idleSince ??= now;
+    if (now - pane.idleSince < this.stoppedMs) return;
+    const minutes = Math.round((now - pane.idleSince) / 60_000);
+    raise('stopped', { kind: 'stopped', state: 'idle', reason: `The agent stopped working ${minutes} minutes ago and its task is still open.` });
   }
 
   private tasks(): Pick<TaskStore, 'list' | 'update'> {
@@ -308,12 +288,23 @@ export default class WorkerMonitor {
     }
 
     const now = this.now();
-    const store = this.tasks();
-    const open = openFor(agent.label)
-      .filter(t => {
-        const meta = t.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined;
-        return !meta?.toSessionId || meta.toSessionId === agent.sessionId;
-      });
+    const open = openFor(agent.label).filter(task => !itermMeta(task).toSessionId || itermMeta(task).toSessionId === agent.sessionId);
+    const watch = this.watchOpenTasks(pane, open, now);
+
+    // Oldest update first.
+    for (const task of [...open].reverse()) {
+      const meta = itermMeta(task);
+      if (meta.stalled) continue;
+      const { sig, since } = watch[task.id];
+      const handled = meta.stallNudged
+        ? this.flagStalledAfterNudge(project.id, task.id, sig, pane, now, state, emit)
+        : await this.nudgeIfIdle(project.id, agent.sessionId, task.id, { sig, since }, pane, now);
+      if (handled) return;
+    }
+  }
+
+  /** Remembers since when each open task has been unchanged; a changed task starts over. */
+  private watchOpenTasks(pane: PaneMemory, open: Task[], now: number): NonNullable<PaneMemory['watch']> {
     const watch: NonNullable<PaneMemory['watch']> = {};
     for (const task of open) {
       const sig = taskSig(task);
@@ -321,32 +312,31 @@ export default class WorkerMonitor {
       watch[task.id] = seen && seen.sig === sig ? seen : { sig, since: now };
     }
     pane.watch = open.length ? watch : undefined;
+    return watch;
+  }
 
-    // Oldest update first.
-    for (const task of [...open].reverse()) {
-      const meta = (task.metadata?.[TEAM_EXTENSION_URI] ?? {}) as Partial<ItermTaskMeta>;
-      if (meta.stalled) continue;
-      const sig = watch[task.id].sig;
-      if (meta.stallNudged) {
-        // An update that cleared the flags would have removed stallNudged; a nudge we don't remember (restart) starts its timer now.
-        if (pane.nudge?.taskId !== task.id || pane.nudge.sig !== sig) pane.nudge = { taskId: task.id, at: now, sig };
-        if (now - pane.nudge.at < this.stallMs) continue;
-        store.update(project.id, task.id, { by: 'system', stalled: true, stallNudged: true });
-        pane.nudge = undefined;
-        emit({ kind: 'stalled', state, reason: task.id });
-        return;
-      }
-      if (pane.nudge?.taskId === task.id && pane.nudge.sig === sig) {
-        // Nudged, but the flag didn't get saved.
-        this.flagged(pane, task.id, store.update(project.id, task.id, { by: 'system', stallNudged: true }));
-        return;
-      }
-      if (now - watch[task.id].since < this.taskIdleMs) continue;
-      if (!(await this.typeInto(agent.sessionId, stallNudgeText(task.id)))) return;
-      pane.nudge = { taskId: task.id, at: now, sig };
-      this.flagged(pane, task.id, store.update(project.id, task.id, { by: 'system', stallNudged: true }));
-      return;
+  /** A task we nudged about stays unchanged for stallMs: flag it stalled and report it. True when it did. */
+  private flagStalledAfterNudge(projectId: string, taskId: string, sig: string, pane: PaneMemory, now: number, state: string, emit: Emit): boolean {
+    // An update that cleared the flags would have removed stallNudged; a nudge we don't remember (restart) starts its timer now.
+    if (pane.nudge?.taskId !== taskId || pane.nudge.sig !== sig) pane.nudge = { taskId, at: now, sig };
+    if (now - pane.nudge.at < this.stallMs) return false;
+    this.tasks().update(projectId, taskId, { by: 'system', stalled: true, stallNudged: true });
+    pane.nudge = undefined;
+    emit({ kind: 'stalled', state, reason: taskId });
+    return true;
+  }
+
+  /** Nudges the agent about a task that has been unchanged for taskIdleMs. True when this task used up the round (nudged, or a nudge was just recorded). */
+  private async nudgeIfIdle(projectId: string, sessionId: string, taskId: string, watched: { sig: string; since: number }, pane: PaneMemory, now: number): Promise<boolean> {
+    const nudgeSent = pane.nudge?.taskId === taskId && pane.nudge.sig === watched.sig;
+    if (!nudgeSent) {
+      if (now - watched.since < this.taskIdleMs) return false;
+      if (!(await this.typeInto(sessionId, stallNudgeText(taskId)))) return true;
+      pane.nudge = { taskId, at: now, sig: watched.sig };
     }
+    // Else: nudged earlier, but the flag didn't get saved.
+    this.flagged(pane, taskId, this.tasks().update(projectId, taskId, { by: 'system', stallNudged: true }));
+    return true;
   }
 
   /** The monitor's own flag update isn't the agent's update: keep what it has seen of the task. */
@@ -355,6 +345,15 @@ export default class WorkerMonitor {
     const sig = taskSig(updated);
     if (pane.nudge?.taskId === taskId) pane.nudge.sig = sig;
     if (pane.watch?.[taskId]) pane.watch[taskId].sig = sig;
+  }
+}
+
+/** Whether `agent` has an open task assigned to its pane (a task without a pane counts for the agent). */
+function hasOpenTask(openFor: (label: string) => Task[], agent: Member): boolean {
+  try {
+    return openFor(agent.label).some(task => (itermMeta(task).toSessionId ?? agent.sessionId) === agent.sessionId);
+  } catch {
+    return false;
   }
 }
 

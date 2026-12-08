@@ -7,6 +7,8 @@
  * comes from its tasks (task_wait).
  */
 
+import { cropOpencode, isReflowed, opencodeInputBox, opencodeUnavailableModel } from './opencodeScreen.js';
+
 export type AgentUi = 'claude' | 'opencode';
 
 /**
@@ -20,7 +22,7 @@ export type AgentUi = 'claude' | 'opencode';
  *   up, or waiting for its brief.
  * idle: at its prompt.
  */
-export type PaneState = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
+export type PaneStatus = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
 export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on|· \/effort|← for agents/i;
@@ -49,110 +51,6 @@ export function isBusy(screen: string, ui: AgentUi | undefined = detectUi(screen
 
 const RULE = /^\s*─{20,}\s*$/;
 const GUTTER_ONLY = /^[\s┃│╹▀▄]*$/;
-
-/** Cuts opencode's sidebar, which shares rows with the conversation far to the right. */
-function withoutSidebar(line: string, width: number): string {
-  const gap = /\s{8,}(?=\S)/g;
-  let m: RegExpExecArray | null;
-  while ((m = gap.exec(line))) {
-    if (m.index + m[0].length >= width * 0.6) return line.slice(0, m.index);
-  }
-  return line;
-}
-
-// Rows of opencode's sidebar that mark where its column starts.
-const SIDEBAR_MARKER = /(?<=\s{2})(Context|▼ MCP|▶ MCP|[\d,.]+K? tokens|\d+% used|\$[\d.]+ spent|• \S+\s+(Connected|Failed|Disabled|Connecting\S*))\s*$/;
-
-/**
- * The column where opencode's sidebar starts, read from rows it always
- * shows (Context, token count, MCP list). Undefined when the pane is too
- * narrow for opencode to show a sidebar.
- */
-export function opencodeSidebarColumn(lines: string[]): number | undefined {
-  const counts = new Map<number, number>();
-  for (const line of lines) {
-    const m = line.match(SIDEBAR_MARKER);
-    if (m?.index !== undefined && m.index >= 20) counts.set(m.index, (counts.get(m.index) ?? 0) + 1);
-  }
-  let best: number | undefined;
-  for (const [col, n] of counts) if (n >= 2 && (best === undefined || n > counts.get(best)!)) best = col;
-  return best;
-}
-
-/** opencode's tab bar of recent sessions, on the top row: "  Fix login   • New session      +". */
-function isOpencodeTabBar(line: string): boolean {
-  return /\S.*\s\+\s*$/.test(line) && !/^\s*┃/.test(line);
-}
-
-/**
- * The row width of a reflowed opencode screen, or undefined if it isn't
- * reflowed. When a pane is narrowed after opencode drew it, iTerm can join
- * its rows, each padded to the old width, into one long line, so the input
- * box border "╹▀▀▀" ends up far from the start of its line. The old width is
- * the one that puts the border back at column 2 and makes the most chunks
- * start like a row (with spaces or a gutter).
- */
-export function reflowWidth(lines: string[]): number | undefined {
-  let border = -1;
-  for (const line of lines) {
-    const i = line.indexOf('╹');
-    if (i !== -1) border = i;
-  }
-  if (border <= 10) return undefined;
-  let best: { score: number; width: number } | undefined;
-  for (let width = 40; width <= 300; width++) {
-    if (border > width && (border - 2) % width !== 0) continue;
-    let starts = 0;
-    let rowLike = 0;
-    for (const line of lines) {
-      for (let k = width; k < line.length; k += width) {
-        starts++;
-        if (' ┃╹'.includes(line[k])) rowLike++;
-      }
-    }
-    if (starts === 0) continue;
-    const score = rowLike / starts;
-    if (!best || score > best.score) best = { score, width };
-  }
-  return best && best.score >= 0.8 ? best.width : undefined;
-}
-
-/** Splits rows that iTerm joined back into rows of the given width. */
-function unreflow(lines: string[], width: number): string[] {
-  return lines.flatMap(line => {
-    if (line.length <= width) return [line];
-    const rows: string[] = [];
-    for (let k = 0; k < line.length; k += width) rows.push(line.slice(k, k + width).replace(/\s+$/, ''));
-    return rows;
-  });
-}
-
-/** Was this opencode screen reflowed (rows joined), so readings from it are less certain? */
-export function isReflowed(screen: string): boolean {
-  return reflowWidth(screen.split('\n').map(l => l.replace(/\s+$/, ''))) !== undefined;
-}
-
-/**
- * An opencode screen without its tab bar and sidebar, so only the
- * conversation column, input box and footer are left.
- */
-export function cropOpencode(screen: string): string[] {
-  let lines = screen.split('\n').map(l => l.replace(/\s+$/, ''));
-  const reflowed = reflowWidth(lines);
-  if (reflowed !== undefined) lines = unreflow(lines, reflowed);
-  const first = lines.findIndex(l => l.trim() !== '');
-  if (first !== -1 && first <= 1 && isOpencodeTabBar(lines[first])) lines[first] = '';
-  const border = lines.map(l => l.includes('╹▀')).lastIndexOf(true);
-  const body = border === -1 ? lines : lines.slice(0, border);
-  const col = opencodeSidebarColumn(body);
-  if (col !== undefined) {
-    for (let i = 0; i < body.length; i++) lines[i] = lines[i].slice(0, col).replace(/\s+$/, '');
-  } else {
-    const width = Math.max(0, ...body.map(l => l.length));
-    for (let i = 0; i < body.length; i++) lines[i] = withoutSidebar(lines[i], width);
-  }
-  return lines;
-}
 
 // opencode chrome inside the conversation: agent switches and per-reply timing lines.
 const OPENCODE_CHROME = [
@@ -222,7 +120,7 @@ export function linesAfter(previous: string[], current: string[]): string[] | un
 export interface PaneReading {
   ui?: AgentUi;
   /** Only set for agent panes (or panes showing an approval prompt). */
-  state?: PaneState;
+  state?: PaneStatus;
   /** Why the pane is in its state, for states that need action (exited, model-unavailable, unsent, starting). */
   reason?: string;
   /**
@@ -232,44 +130,6 @@ export interface PaneReading {
    */
   confidence?: 'low';
   content: string[];
-}
-
-export interface OpencodeInputBox {
-  /** Text typed in the box and not yet sent. */
-  text: string[];
-  /** The "Build · Claude Sonnet 5.5 Anthropic" row at the bottom of the box. */
-  modelLine?: string;
-}
-
-/** opencode's input box: the "┃" rows just above its "╹▀▀▀" border, the last of them naming the agent and model. */
-export function opencodeInputBox(screen: string): OpencodeInputBox | undefined {
-  const lines = cropOpencode(screen);
-  const border = lines.map(l => l.includes('╹▀')).lastIndexOf(true);
-  if (border === -1) return undefined;
-  let start = border;
-  while (start > 0 && /^\s*┃/.test(lines[start - 1])) start--;
-  const rows = lines.slice(start, border).map(l => l.replace(/^\s*┃/, '').trim());
-  const filled = rows.map((r, i) => [r, i] as const).filter(([r]) => r !== '');
-  const last = filled[filled.length - 1];
-  const modelLine = last && / · /.test(last[0]) ? last[0] : undefined;
-  const text = (modelLine ? filled.slice(0, -1) : filled)
-    .map(([r]) => r)
-    // Rows of only gutters or borders (left over from a reflowed screen) hold no text.
-    .filter(r => /[\p{L}\p{N}]/u.test(r))
-    .filter(r => !/^Ask anything\b/i.test(r));
-  return { text, ...(modelLine ? { modelLine } : {}) };
-}
-
-/**
- * The model opencode says is unavailable, from its input box ("Build ·
- * claude-opus-5-5 (unavailable) anthropic") or its "Model unavailable" toast.
- */
-export function opencodeUnavailableModel(screen: string): string | undefined {
-  const line = opencodeInputBox(screen)?.modelLine;
-  const m = line?.match(/^(?:\S+ · )?(.+?)\s*\(unavailable\)\s*(\S*)/i);
-  if (m) return m[2] ? `${m[2]}/${m[1]}` : m[1];
-  const toast = screen.replace(/[┃│]/g, ' ').replace(/\s+/g, ' ').match(/Model unavailable\s*x?\s*(\S+) is not available in this session'?s location/i);
-  return toast?.[1];
 }
 
 /** Has the agent written anything yet, as opposed to only its welcome screen and the brief? */
@@ -292,7 +152,7 @@ export function readPane(screen: string, approval: boolean, exited = false): Pan
   const content = contentLines(screen, ui);
   if (exited) return { state: 'exited', reason: EXITED_REASON, content };
   if (!ui && !approval) return { content };
-  let state: PaneState;
+  let state: PaneStatus;
   let reason: string | undefined;
   const unavailable = ui === 'opencode' ? opencodeUnavailableModel(screen) : undefined;
   const replied = ui ? hasAgentReply(content, ui) : true;
@@ -313,68 +173,6 @@ export function readPane(screen: string, approval: boolean, exited = false): Pan
   } else state = 'idle';
   const low = state === 'unsent' || state === 'starting' || (ui === 'opencode' && isReflowed(screen));
   return { ui, state, ...(reason ? { reason } : {}), ...(low ? { confidence: 'low' as const } : {}), content };
-}
-
-/**
- * Pane output as the model should see it: without the agent UI's chrome
- * (separator rules, "Brewed for 3s" timers, an empty input prompt), and with
- * blank runs collapsed.
- */
-export function compactOutput(output: string): string {
-  return collapseBlanks(dedent(chromeFree(output.split('\n').map(line => line.replace(/\s+$/, '')))));
-}
-
-/**
- * What read_terminal_output returns: trailing spaces cut and blank runs
- * collapsed on every pane; an agent UI's chrome is dropped too, but a plain
- * shell pane's lines are never judged (a rule line there may be real output).
- * For opencode that includes the input box and footer, except text typed in
- * the box and a model it calls unavailable, which are kept as "[input box]"
- * lines. `keepChrome` leaves the opencode screen whole (e.g. while a
- * permission prompt is up, which sits where the input box is).
- */
-export function tidyOutput(output: string, { keepChrome = false }: { keepChrome?: boolean } = {}): string {
-  const ui = detectUi(output);
-  if (ui === 'opencode' && !keepChrome) {
-    const box = opencodeInputBox(output);
-    const kept = [...(box?.text ?? []), ...(box?.modelLine && /unavailable/i.test(box.modelLine) ? [box.modelLine] : [])];
-    return collapseBlanks(dedent([...contentLines(output, 'opencode'), ...kept.map(t => `[input box] ${t}`)]));
-  }
-  const lines = output.split('\n').map(line => line.replace(/\s+$/, ''));
-  return collapseBlanks(ui ? dedent(chromeFree(lines)) : lines);
-}
-
-/**
- * opencode draws its messages behind a "┃" gutter and indents the rest: without
- * the gutter, and with the indentation every line shares taken off, the text is
- * the same and shorter. Only done when every line is indented, so unrelated
- * text keeps its layout.
- */
-function dedent(lines: string[]): string[] {
-  const plain = lines.map(line => line.replace(/^(\s*)┃ ?/, '$1'));
-  const body = plain.filter(line => line.trim() !== '');
-  const indent = body.length ? Math.min(...body.map(line => line.match(/^ */)![0].length)) : 0;
-  return indent >= 2 ? plain.map(line => line.slice(Math.min(indent, line.length))) : plain;
-}
-
-function chromeFree(lines: string[]): string[] {
-  return lines
-    .filter(line => !/^\s*Press ctrl\+b to move running work to the background\s*$/.test(line))
-    .filter(line => !/^\s*[─━-]{8,}.*$/.test(line))
-    .filter(line => !/^\s*[✻✽✶✳✢·*]\s+\S+ for \d+[smh]/.test(line))
-    .filter(line => !/^\s*[❯>]\s*$/.test(line))
-    .filter(line => !/^\s*⏵⏵ /.test(line))
-    .filter(line => !/^\s*\? for shortcuts\s*$/.test(line));
-}
-
-function collapseBlanks(kept: string[]): string {
-  const collapsed: string[] = [];
-  for (const line of kept) {
-    if (line.trim() === '' && (collapsed.length === 0 || collapsed[collapsed.length - 1].trim() === '')) continue;
-    collapsed.push(line);
-  }
-  while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
-  return collapsed.join('\n');
 }
 
 /** Strips box-drawing characters and collapses whitespace. */
@@ -469,25 +267,4 @@ export function settleKey(screen: string): string {
   const first = nl === -1 ? screen : screen.slice(0, nl);
   const rest = nl === -1 ? '' : screen.slice(nl);
   return first.replace(/[\u2800-\u28FF]/g, ' ') + rest;
-}
-
-/**
- * The last `n` lines of a screen, with trailing spaces trimmed and each run
- * of blank lines collapsed to one. Full-screen apps such as opencode pad the
- * screen with empty rows (or rows holding only a "┃" gutter) between the
- * conversation and the input box, which otherwise used up the whole budget.
- */
-export function tailLines(text: string, n: number): string {
-  const out: string[] = [];
-  for (const raw of text.split('\n')) {
-    const line = raw.replace(/\s+$/, '');
-    const blank = /^[\s┃│]*$/.test(line);
-    if (blank) {
-      if (out.length && out[out.length - 1] !== '') out.push('');
-    } else {
-      out.push(line);
-    }
-  }
-  while (out.length && out[out.length - 1] === '') out.pop();
-  return out.slice(-n).join('\n');
 }

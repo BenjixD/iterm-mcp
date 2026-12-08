@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskTools from '../../../src/mcp/TaskTools.js';
-import { ensureMemberToken } from '../../../src/auth/members.js';
+import { ensureMemberToken } from '../../../src/auth/memberTokens.js';
 import { type RemoteTokenOptions, TokenStore, hashToken, issueRemoteToken, revokeRemoteToken } from '../../../src/auth/TokenStore.js';
 import { isTokenTool, runTokenTool, TOKEN_TOOL_NAMES } from '../../../src/mcp/tokenTools.js';
 

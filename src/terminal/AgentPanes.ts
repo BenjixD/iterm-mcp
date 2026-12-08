@@ -1,17 +1,14 @@
-/**
- * Tells which registered agent panes have quit their agent (only a shell runs
- * in them). Not responsible for launching agents or for reading screens.
- */
+/** Looks at what runs in agent panes: their ttys, and which agents have quit. Not responsible for reading screens. */
 
 import { RunAppleScript, defaultRunner } from './applescript.js';
 import { readPaneTtys } from './paneReads.js';
 import ProcessTracker from './ProcessTracker.js';
 
 /**
- * Tells whether the agent in a registered agent pane has quit. The screen
- * can't show it (the agent's last frame stays in the scrollback), so this
- * looks at the pane's tty: when only a shell runs in its foreground, nothing
- * typed into the pane reaches an agent.
+ * Pane ttys (cached: they never change) and, from them, whether an agent has
+ * quit. The screen can't show that (the agent's last frame stays in the
+ * scrollback), so this looks at the tty: when only a shell runs in its
+ * foreground, nothing typed into the pane reaches an agent.
  */
 export default class AgentPanes {
   private run: RunAppleScript;
@@ -35,23 +32,27 @@ export default class AgentPanes {
    */
   async exitedMany(sessionIds: string[]): Promise<Set<string>> {
     const ids = [...new Set(sessionIds)];
-    const unknown = ids.filter(id => !this.ttys.has(id));
-    if (unknown.length > 0) {
-      try {
-        for (const [id, read] of await readPaneTtys(this.run, unknown)) {
-          const tty = 'contents' in read ? read.contents.trim() : '';
-          if (tty) this.ttys.set(id, tty);
-        }
-      } catch {
-        // Those panes count as not exited this time.
-      }
-    }
+    await this.loadTtys(ids).catch(() => undefined);
     const known = ids.filter(id => this.ttys.has(id));
-    const exited = new Set<string>();
-    if (known.length === 0) return exited;
+    if (known.length === 0) return new Set();
     const shells = await this.tracker.shellsInForeground(known.map(id => this.ttys.get(id)!)).catch(() => new Map<string, boolean>());
-    for (const id of known) if (shells.get(this.ttys.get(id)!)) exited.add(id);
-    return exited;
+    return new Set(known.filter(id => shells.get(this.ttys.get(id)!)));
+  }
+
+  /** A pane's tty path (like /dev/ttys003), or undefined if the pane can't be found. Rejects if iTerm can't be asked. */
+  async ttyOf(sessionId: string): Promise<string | undefined> {
+    await this.loadTtys([sessionId]);
+    return this.ttys.get(sessionId);
+  }
+
+  /** Reads the ttys not cached yet with one AppleScript. Panes that can't be found stay unknown. */
+  private async loadTtys(sessionIds: string[]): Promise<void> {
+    const unknown = sessionIds.filter(id => !this.ttys.has(id));
+    if (unknown.length === 0) return;
+    for (const [id, read] of await readPaneTtys(this.run, unknown)) {
+      const tty = 'contents' in read ? read.contents.trim() : '';
+      if (tty) this.ttys.set(id, tty);
+    }
   }
 }
 

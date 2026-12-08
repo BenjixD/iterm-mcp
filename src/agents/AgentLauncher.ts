@@ -2,14 +2,15 @@
 // BriefWatcher watches the start.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
-import { ownSessionId } from '../terminal/caller.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { sleep } from '../shared/sleep.js';
+import { callerSessionId } from '../terminal/caller.js';
 import { findMemberBySessionId, membersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, Member, ProjectSkill } from '../projects/types.js';
 import { expandHome } from '../shared/paths.js';
 import { slugify } from '../shared/ids.js';
-import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
+import { dropMemberToken, rotateMemberToken } from '../auth/memberTokens.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
 import {
@@ -339,7 +340,7 @@ export default class AgentLauncher {
   private checkTarget(options: LaunchRequest): string {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
-    if (options.sessionId === ownSessionId()) {
+    if (options.sessionId === callerSessionId()) {
       throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
     }
     const workingDirectory = resolve(expandHome(options.workingDirectory));
