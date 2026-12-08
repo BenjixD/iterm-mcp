@@ -11,6 +11,7 @@ import type { ExecutorMethod } from '../a2a/contracts.js';
 import type { NudgeResult } from '../tasks/TaskService.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { ensureMemberToken } from '../auth/members.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The task_* MCP tools, as thin clients of the A2A daemon.
@@ -121,7 +122,7 @@ export default class TaskTools {
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
       if (project.orchestratorSessionId === pane) {
-        memberships.push({ project, label: 'orchestrator', pane });
+        memberships.push({ project, label: ORCHESTRATOR_LABEL, pane });
         continue;
       }
       const member = project.sessions.find(s => s.sessionId === pane);

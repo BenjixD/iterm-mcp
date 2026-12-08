@@ -1,10 +1,11 @@
 // Builds the A2A view of a project: an Agent Card per member and the shared context message, and writes them next to TEAM.md. Does not fetch remote cards.
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
 import {
   A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, Message, TEAM_EXTENSION_URI, memberInterfaceUrl,
 } from '../a2a/types.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { ORCHESTRATOR_LABEL, slugify } from '../shared/ids.js';
 import type { Project, ProjectSession, ProjectSkill } from './types.js';
 
@@ -109,7 +110,7 @@ function skillsFor(project: Project, member: ProjectSession | typeof ORCHESTRATO
 
 /** Writes the card a remote member published, as its agent-card.json under the project folder `dir`. */
 export function writeRemoteCard(dir: string, label: string, card: AgentCard): void {
-  writeAtomic(join(dir, cardRelativePath(label)), JSON.stringify(card, null, 2) + '\n');
+  writeFileAtomic(join(dir, cardRelativePath(label)), JSON.stringify(card, null, 2) + '\n');
 }
 
 /** The stored card of a remote member, or undefined if there is none yet. */
@@ -198,13 +199,6 @@ export function buildContextMessage(project: Project, cards: Array<{ label: stri
   };
 }
 
-function writeAtomic(file: string, content: string): void {
-  mkdirSync(dirname(file), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, content);
-  renameSync(tmp, file);
-}
-
 /**
  * Writes context.json and every member's agent-card.json under `dir` (the
  * project folder), atomically, and deletes the card folders of members that
@@ -215,7 +209,7 @@ export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{
   for (const { label, card } of cards) {
     const file = join(dir, cardRelativePath(label));
     const text = JSON.stringify(card, null, 2) + '\n';
-    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeAtomic(file, text);
+    if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileAtomic(file, text);
   }
 
   const agentsDir = join(dir, 'agents');
@@ -237,5 +231,5 @@ export function writeTeamArtifacts(dir: string, project: Project, cards: Array<{
   } catch {
     // No readable context.json yet: write the new one.
   }
-  writeAtomic(contextFile, JSON.stringify(message, null, 2) + '\n');
+  writeFileAtomic(contextFile, JSON.stringify(message, null, 2) + '\n');
 }

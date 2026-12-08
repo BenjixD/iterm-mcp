@@ -17,6 +17,7 @@ import { TaskMirror, mapState, usableParts } from './TaskMirror.js';
 import { refreshCard } from './remoteCards.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Remote A2A agents as assignees: the
@@ -79,7 +80,7 @@ export async function addRemoteAgent(input: AddRemoteAgentInput, deps: AddRemote
   const keychain = deps.keychain ?? createKeychain();
   const label = input.label?.trim();
   if (!label) throw new Error('label is required');
-  if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+  if (label === ORCHESTRATOR_LABEL) throw new Error('"orchestrator" is reserved; pick another label.');
   const project = projects.requireProject(input.projectId);
   const clash = project.sessions.find(s => s.label === label && s.kind !== 'remote');
   if (clash) throw new Error(`${label} is already a member of project ${project.id} (${clash.kind}); pick another label.`);

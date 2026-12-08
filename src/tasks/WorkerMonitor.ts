@@ -10,6 +10,7 @@ import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneSta
 import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
 import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Watches the agent panes of projects and writes worker events to each
@@ -296,7 +297,7 @@ export default class WorkerMonitor {
     emit: Emit,
     openFor: (label: string) => Task[],
   ): Promise<void> {
-    if (agent.label === 'orchestrator' || agent.sessionId === project.orchestratorSessionId) return;
+    if (agent.label === ORCHESTRATOR_LABEL || agent.sessionId === project.orchestratorSessionId) return;
     const state = reading.state!;
     if (state === 'unsent' || state === 'starting') return;
     if (approval !== null || state === 'working' || state === 'approval' || state === 'model-unavailable' || state === 'exited') {

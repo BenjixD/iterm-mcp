@@ -10,6 +10,7 @@ import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from "../../auth/members.js";
 import { optionalString, requireSessionId } from "./args.js";
 import { Handler, text, toolError } from "./shared.js";
+import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";
 
 /** Adds live status (and optionally recent output) to each session in a project. */
 async function describeProject(project: Project, outputLines = 0) {
@@ -91,7 +92,7 @@ export const createProject: Handler = async (args) => {
     orchestratorSessionId: orchestrator.pane,
     orchestratorAgentSessionId: orchestrator.agentSessionId,
   });
-  ensureMemberToken(project.id, "orchestrator", projects.home);
+  ensureMemberToken(project.id, ORCHESTRATOR_LABEL, projects.home);
   return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}`);
 };
 

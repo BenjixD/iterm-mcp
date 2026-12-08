@@ -9,6 +9,7 @@ import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore
 import { Args, str } from '../shared/args.js';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import {
   SHORT_STATES,
   TEAM_EXTENSION_URI,
@@ -247,7 +248,7 @@ export default class TaskService {
   /** The caller `label` in a project. Throws if the project or the member doesn't exist. */
   caller(projectId: string, label: string): Caller {
     const project = this.projects.requireProject(projectId);
-    if (label !== 'orchestrator' && !project.sessions.some(s => s.label === label)) {
+    if (label !== ORCHESTRATOR_LABEL && !project.sessions.some(s => s.label === label)) {
       throw new Error(`${label} is not a member of project ${projectId}.`);
     }
     return { project, label };
@@ -256,7 +257,7 @@ export default class TaskService {
   /** The pane a caller works in, if it has one. */
   private paneOfCaller(caller: Caller): string | undefined {
     const { project, label } = caller;
-    return label === 'orchestrator' ? project.orchestratorSessionId : project.sessions.find(s => s.label === label)?.sessionId;
+    return label === ORCHESTRATOR_LABEL ? project.orchestratorSessionId : project.sessions.find(s => s.label === label)?.sessionId;
   }
 
   private loadTask(caller: Caller, taskId: string): Task {
@@ -268,12 +269,12 @@ export default class TaskService {
   /** True for the orchestrator, the sender and the assignee of the task. */
   canSee(caller: Caller, task: Task): boolean {
     const meta = itermMeta(task);
-    return caller.label === 'orchestrator' || caller.label === meta.from || caller.label === meta.to;
+    return caller.label === ORCHESTRATOR_LABEL || caller.label === meta.from || caller.label === meta.to;
   }
 
   /** The agent pane of a member, or undefined for the orchestrator, shells and unknown labels. */
   private paneOf(project: Project, label: string): string | undefined {
-    if (label === 'orchestrator') return undefined;
+    if (label === ORCHESTRATOR_LABEL) return undefined;
     const member = project.sessions.find(s => s.label === label && s.kind === 'agent');
     if (!member || member.sessionId === project.orchestratorSessionId) return undefined;
     return member.sessionId;
@@ -386,13 +387,13 @@ export default class TaskService {
       return { nudged: false, error: (error as Error).message };
     }
     const n = await this.nudge(caller, to, `${task.id}: ${summarize(contentText(message) || '(no text)')} (task_get ${task.id})`);
-    return { task, ...n, ...(to === 'orchestrator' ? ORCHESTRATOR_DELIVERY : {}) };
+    return { task, ...n, ...(to === ORCHESTRATOR_LABEL ? ORCHESTRATOR_DELIVERY : {}) };
   }
 
   /** Why `caller` can't send a task to `to`, if it can't. */
   recipientProblem(caller: Caller, to: string): string | undefined {
     if (to === caller.label) return `You can't send a task to yourself (${to}).`;
-    if (to === 'orchestrator') return undefined;
+    if (to === ORCHESTRATOR_LABEL) return undefined;
     const member = caller.project.sessions.find(s => s.label === to);
     if (!member) return `${to} is not a member of project ${caller.project.id}.`;
     if (member.kind === 'remote') return this.remoteProblem(member);
@@ -520,7 +521,7 @@ export default class TaskService {
   async replyTo(caller: Caller, taskId: string, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
-    if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
+    if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
     if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; use task_update to answer.`);
     if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toShortState(task.status.state)}; send a new task instead.`);
     if (meta.remote) return this.replyToRemote(caller, task, message);
@@ -537,7 +538,7 @@ export default class TaskService {
   async cancelAs(caller: Caller, taskId: string, reason?: string): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
-    if (caller.label !== meta.from && caller.label !== 'orchestrator') throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
+    if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can cancel ${taskId}.`);
     if (!isOpen(task.status.state)) throw new Error(`TaskNotCancelableError: ${taskId} is already ${toShortState(task.status.state)}.`);
     if (meta.remote) return this.cancelOnRemote(caller, task, reason);
 
@@ -552,7 +553,7 @@ export default class TaskService {
   /** task_wait: waits for changes to the tasks the caller sent or was assigned (the orchestrator: all), or to `taskIds`. A cancelled `signal` ends the wait. */
   async wait(caller: Caller, args: Args, signal?: AbortSignal) {
     const { project, label } = caller;
-    const isOrchestrator = label === 'orchestrator';
+    const isOrchestrator = label === ORCHESTRATOR_LABEL;
 
     const returnWhen = args.returnWhen === undefined ? 'any' : args.returnWhen;
     if (returnWhen !== 'any' && returnWhen !== 'all') throw new Error('returnWhen must be "any" or "all"');

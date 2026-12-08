@@ -6,6 +6,7 @@ import { withProjectLock } from '../shared/lock.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/types.js';
 import { defaultHome } from '../shared/paths.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Bearer tokens for A2A callers. Only the sha256 of a token is stored, in
@@ -240,7 +241,7 @@ function checkRemoteLabel(label: unknown): string {
   if (typeof label !== 'string' || !LABEL_PATTERN.test(label)) {
     throw new Error('label must be 1 to 64 characters: letters, digits, ".", "_" or "-", starting with a letter or digit');
   }
-  if (label === 'orchestrator') throw new Error('label "orchestrator" is taken');
+  if (label === ORCHESTRATOR_LABEL) throw new Error('label "orchestrator" is taken');
   return label;
 }
 

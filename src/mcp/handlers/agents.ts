@@ -13,6 +13,7 @@ import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome
 import { optionalString, parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
 import { agentPaneIds, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
+import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;
@@ -139,7 +140,7 @@ export const setAgentModel: Handler = async (args) => {
 export const addRemoteAgentTool: Handler = async (args) => {
   const projectId = String(args.projectId ?? "");
   const caller = new TaskTools().caller(projectId);
-  if (caller.label !== "orchestrator") throw new Error(`Not allowed: only the orchestrator of project ${projectId} can add remote agents.`);
+  if (caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the orchestrator of project ${projectId} can add remote agents.`);
   const result = await addRemoteAgent({
     projectId,
     label: String(args.label ?? ""),

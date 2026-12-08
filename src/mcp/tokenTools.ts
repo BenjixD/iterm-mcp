@@ -3,6 +3,7 @@ import TaskTools from './TaskTools.js';
 import { memberHttpUrl } from '../a2a/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/TokenStore.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The a2a_issue_token, a2a_revoke_token and a2a_list_tokens MCP tools, on top
@@ -31,7 +32,7 @@ export async function runTokenTool(name: TokenToolName, args: Record<string, unk
   const label = typeof args.label === 'string' ? args.label.trim() : '';
   if (name !== 'a2a_list_tokens' && !label) throw new Error('label is required');
   const caller = tasks.caller(projectId);
-  if (caller.label !== 'orchestrator') throw new Error(`Not allowed: only the orchestrator of project ${projectId} can ${VERBS[name]} tokens.`);
+  if (caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the orchestrator of project ${projectId} can ${VERBS[name]} tokens.`);
   const tokens = new TokenStore(tasks.projects.home);
 
   if (name === 'a2a_list_tokens') {
@@ -60,7 +61,7 @@ export async function runTokenTool(name: TokenToolName, args: Record<string, unk
     const template = memberHttpUrl(port, projectId, 'MEMBER').replace('MEMBER', '<member>');
     result.agentUrlTemplate = template;
     result.cardUrlTemplate = `${template}.well-known/agent-card.json`;
-    result.members = ['orchestrator', ...tasks.projects.requireProject(projectId).sessions.filter(s => s.kind === 'agent').map(s => s.label)];
+    result.members = [ORCHESTRATOR_LABEL, ...tasks.projects.requireProject(projectId).sessions.filter(s => s.kind === 'agent').map(s => s.label)];
   } catch (error) {
     result.warning = `The token is issued, but the A2A daemon could not be started: ${(error as Error).message}`;
   }

@@ -1,10 +1,11 @@
 // The project registry: reads and writes projects.json and keeps each project's team file and cards in step. Rendering lives in teamFile.ts and agentCard.ts.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync, existsSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { AgentCard } from '../a2a/types.js';
 import { defaultHome } from '../shared/paths.js';
-import { slugify } from '../shared/ids.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { slugify, ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';
 import type { AgentRecord, Project, ProjectSession, RemoteMember, SessionKind } from './types.js';
@@ -144,7 +145,7 @@ export default class ProjectStore {
   ): ProjectSession {
     const label = input.label?.trim();
     if (!label) throw new Error('label is required');
-    if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
+    if (label === ORCHESTRATOR_LABEL) throw new Error('"orchestrator" is reserved; pick another label.');
     return this.mutate((data, touch) => {
       const project = projectIn(data, projectId);
       const sessionId = `remote:${label}`;
@@ -313,10 +314,7 @@ export default class ProjectStore {
 
   /** Saves the registry, then brings the team file, context.json and Agent Cards of the `touched` projects in step with it. */
   private persist(data: StoreFile, touched: Iterable<string>): void {
-    mkdirSync(this.home, { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-    renameSync(tmp, this.file);
+    writeFileAtomic(this.file, JSON.stringify(data, null, 2) + '\n');
     const ids = new Set(touched);
     for (const project of data.projects) {
       if (!ids.has(project.id)) continue;
@@ -331,7 +329,7 @@ export default class ProjectStore {
       try {
         const file = this.teamFilePath(project.id);
         const text = renderTeamFile(project, file, cards);
-        if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileSync(file, text);
+        if (!existsSync(file) || readFileSync(file, 'utf8') !== text) writeFileAtomic(file, text);
       } catch {
         // The registry is the source of truth; a failed team-file write is not fatal.
       }

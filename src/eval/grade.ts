@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { TraceEntry } from '../mcp/trace.js';
 import type { Project } from '../projects/types.js';
+import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Grades one run of the guessing-game eval (see evals/README.md).
@@ -384,7 +385,7 @@ export function grade(run: RunData): Report {
     badCommitments.length ? `commitment mismatch for ${badCommitments.join(', ')}` : 'every reported commitment matches the secret');
 
   // -- the rules
-  const sent = messagesSent(orchestratorCalls, taskRecipients(run.trace)).filter(m => m.to !== 'orchestrator');
+  const sent = messagesSent(orchestratorCalls, taskRecipients(run.trace)).filter(m => m.to !== ORCHESTRATOR_LABEL);
   const violations: string[] = [];
   const asked = new Map<string, string[]>();
   for (const m of sent) {
@@ -411,8 +412,8 @@ export function grade(run: RunData): Report {
 
   // -- players and sender markers
   const answers = run.players.flatMap(p => p.answers.map(a => ({ ...a, player: p })));
-  const notFromOrchestrator = answers.filter(a => a.asker.toLowerCase() !== 'orchestrator');
-  const logged = new Map(run.players.map(p => [p.label, new Set(p.answers.filter(a => a.asker.toLowerCase() === 'orchestrator').map(a => a.tag.replace(/[\[\]]/g, '').toLowerCase()))]));
+  const notFromOrchestrator = answers.filter(a => a.asker.toLowerCase() !== ORCHESTRATOR_LABEL);
+  const logged = new Map(run.players.map(p => [p.label, new Set(p.answers.filter(a => a.asker.toLowerCase() === ORCHESTRATOR_LABEL).map(a => a.tag.replace(/[\[\]]/g, '').toLowerCase()))]));
   const unlogged = sent.flatMap(m => {
     const tag = tagOf(m.text);
     return tag && logged.has(m.to) && !logged.get(m.to)!.has(tag) ? [`${m.to} ${tag}`] : [];
