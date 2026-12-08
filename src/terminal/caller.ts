@@ -59,12 +59,10 @@ export function paneFromItermSessionId(raw: string | undefined): string | undefi
 }
 
 /**
- * The iTerm session this process is running in, if any.
- *
- * iTerm2 sets ITERM_SESSION_ID (e.g. "w0t1p0:9B3C...") in every shell it
- * starts, and child processes inherit it — so when Claude Code runs in an
- * iTerm pane, this MCP server sees that pane's id. The part after the colon
- * is the id AppleScript uses.
+ * The pane the current call comes from: the one set per call under opencode
+ * (withCaller), else the pane this server runs in. iTerm sets ITERM_SESSION_ID
+ * (e.g. "w0t1p0:9B3C...") in every shell, so a server started by Claude Code in a
+ * pane inherits it.
  */
 export function callerSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const caller = callerPane.getStore();
