@@ -1,9 +1,9 @@
 import { join } from 'node:path';
 import { readRemoteCard } from '../projects/agentCard.js';
-import type ProjectStore from '../projects/ProjectStore.js';
+import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/types.js';
 import type { AgentCard } from './types.js';
-import { fetchAgentCard } from './client.js';
+import { fetchAgentCard } from './A2AClient.js';
 
 const CARD_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 

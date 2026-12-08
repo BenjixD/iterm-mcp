@@ -2,19 +2,20 @@
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/ItermScript.js';
+import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
+import { ownSessionId } from '../terminal/caller.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js';
 import { slugify } from '../shared/ids.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
-import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
+import SessionIO from '../terminal/SessionIO.js';
+import { CLAUDE_UI_PATTERN, contentLines, detectApprovalPrompt, detectUi, hasAgentReply, readPane } from '../terminal/paneState.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 import { paneRunsAgent } from './opencodeCaller.js';
-import { contentLines, detectUi, hasAgentReply } from '../terminal/PaneState.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
 export type LaunchTiming = BriefWatchOptions & {

@@ -1,16 +1,18 @@
 #!/usr/bin/env node
 
 import { randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ProjectStore from '../projects/ProjectStore.js';
 import { defaultHome } from '../shared/paths.js';
 import TaskStore from '../tasks/TaskStore.js';
 import EventLog from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
 import TaskService from '../tasks/TaskService.js';
 import AgentPanes from '../terminal/AgentPanes.js';
-import { PaneRead, defaultRunner, readPanes } from '../terminal/ItermScript.js';
+import { defaultRunner } from '../terminal/applescript.js';
+import { PaneRead, readPanes } from '../terminal/paneReads.js';
 import SessionManager from '../terminal/SessionManager.js';
 import WorkerMonitor from '../tasks/WorkerMonitor.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
@@ -21,13 +23,13 @@ import type { A2AServer } from './server.js';
 import type { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 
 /**
- * The A2A daemon (docs/a2a-phase2.md, section 1, and docs/a2a-local.md): one
- * process per $ITERM_MCP_HOME. It serves the JSON-RPC binding and the
- * executor API, hosts the remote gateway, runs the pane monitor, and is the
- * only writer of tasks. Its state is in the project files; what it keeps in
- * memory (open streams, followed tasks) is rebuilt at start. It listens on loopback only,
- * records itself in $ITERM_MCP_HOME/a2a/daemon.json (mode 0600), and exits
- * after IDLE_MS with nothing to do.
+ * The A2A daemon: one process per $ITERM_MCP_HOME. It serves the JSON-RPC
+ * binding and the executor API, hosts the remote gateway, runs the pane
+ * monitor, and is the only writer of tasks. Its state is in the project files;
+ * what it keeps in memory (open streams, followed tasks) is rebuilt at start.
+ * It listens on loopback only, records itself in
+ * $ITERM_MCP_HOME/a2a/daemon.json (mode 0600), and exits after IDLE_MS with
+ * nothing to do.
  *
  * Run it with `iterm-mcp-a2a`, or let an iterm-mcp process start it
  * (daemonClient.ts).
@@ -35,6 +37,7 @@ import type { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 
 const IDLE_MS = 30 * 60 * 1000;
 const IDLE_CHECK_MS = 60 * 1000;
+const DEFAULT_MONITOR_POLL_MS = 4_000;
 
 export interface DaemonOptions {
   home?: string;
@@ -72,13 +75,6 @@ export class AlreadyRunningError extends Error {
   constructor(readonly info?: DaemonInfo) {
     super(info ? `An A2A daemon is already running (pid ${info.pid}, port ${info.port})` : 'Another A2A daemon is starting');
   }
-}
-
-function writePrivate(file: string, text: string): void {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, { mode: 0o600 });
-  renameSync(tmp, file);
-  chmodSync(file, 0o600);
 }
 
 /** Homes with a daemon started in this process (the pid checks below can't tell that apart from a stale file). */
@@ -153,6 +149,46 @@ function preferredPort(home: string, options: DaemonOptions): { port: number; ex
   return { port: 0, explicit: false };
 }
 
+/** Polls the pane monitor now and then every `intervalMs`, one round at a time. */
+function startMonitorPolling(monitor: Pick<WorkerMonitor, 'poll'>, intervalMs: number): NodeJS.Timeout {
+  let polling = false;
+  const round = async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      await monitor.poll();
+    } catch {
+      // A failed round (iTerm busy, a pane gone) is retried on the next tick.
+    } finally {
+      polling = false;
+    }
+  };
+  const timer = setInterval(() => void round(), intervalMs);
+  timer.unref();
+  void round();
+  return timer;
+}
+
+/** Calls `stop` once `isBusy` has been false for `idleMs`. */
+function startIdleWatch(isBusy: () => Promise<boolean>, stop: () => Promise<void>, { idleMs, checkMs, now }: { idleMs: number; checkMs: number; now: () => number }): NodeJS.Timeout {
+  let idleSince = now();
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      if (await isBusy()) idleSince = now();
+      else if (now() - idleSince >= idleMs) await stop();
+    } catch (error) {
+      console.error(`[iterm-mcp-a2a] idle check failed: ${(error as Error).message}`);
+    } finally {
+      checking = false;
+    }
+  }, checkMs);
+  timer.unref();
+  return timer;
+}
+
 /** Starts the daemon in this process. Throws AlreadyRunningError if another one is up. */
 export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> {
   const home = options.home ?? defaultHome();
@@ -191,8 +227,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     }
 
     const info: DaemonInfo = { pid: process.pid, port, startedAt: new Date().toISOString(), adminToken };
-    writePrivate(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n');
-    writePrivate(join(dir, 'port'), `${port}\n`);
+    writeFileAtomic(daemonInfoPath(home), JSON.stringify(info, null, 2) + '\n', { mode: 0o600 });
+    writeFileAtomic(join(dir, 'port'), `${port}\n`, { mode: 0o600 });
 
     try {
       await gateway.resume();
@@ -203,7 +239,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
     const idleMs = options.idleMs ?? IDLE_MS;
     const now = options.now ?? Date.now;
-    let idleSince = now();
     let stopping: Promise<void> | undefined;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -224,38 +259,11 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
 
     if (options.monitor !== false) {
       const monitor = options.monitor ?? defaultMonitor(projects, events, store, options.send);
-      let polling = false;
-      const tick = async () => {
-        if (polling) return;
-        polling = true;
-        try {
-          await monitor.poll();
-        } catch {
-          // A failed round (iTerm busy, a pane gone) is retried on the next tick.
-        } finally {
-          polling = false;
-        }
-      };
-      monitorTimer = setInterval(() => void tick(), options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || 4_000));
-      monitorTimer.unref();
-      void tick();
+      monitorTimer = startMonitorPolling(monitor, options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || DEFAULT_MONITOR_POLL_MS));
     }
 
-    let checking = false;
-    timer = setInterval(async () => {
-      if (checking) return;
-      checking = true;
-      try {
-        const busy = server!.busy() > 0 || gateway!.following() > 0 || await liveMembers();
-        if (busy) idleSince = now();
-        else if (now() - idleSince >= idleMs) await stop();
-      } catch (error) {
-        console.error(`[iterm-mcp-a2a] idle check failed: ${(error as Error).message}`);
-      } finally {
-        checking = false;
-      }
-    }, options.idleCheckMs ?? IDLE_CHECK_MS);
-    timer.unref();
+    const isBusy = async () => server!.busy() > 0 || gateway!.following() > 0 || await liveMembers();
+    timer = startIdleWatch(isBusy, stop, { idleMs, checkMs: options.idleCheckMs ?? IDLE_CHECK_MS, now });
 
     return { info, server, gateway, done, stop };
   } catch (error) {

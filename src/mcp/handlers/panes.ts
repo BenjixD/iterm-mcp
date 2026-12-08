@@ -3,7 +3,7 @@ import { checkOpencodeTab, type TabCheck } from "../../agents/opencodeCaller.js"
 import { dropMemberToken } from "../../auth/members.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import type { WaitResult } from "../../terminal/SessionIO.js";
+import type { WaitResult } from "../../terminal/PaneWaiter.js";
 
 /** The panes registered as agents in any project: checked for an agent that has quit. */
 export function agentPaneIds(store = new ProjectStore()): string[] {

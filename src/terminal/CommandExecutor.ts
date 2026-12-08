@@ -1,11 +1,17 @@
+/**
+ * Runs one command in a pane for write_to_terminal: types it, waits until it
+ * has finished (or a timeout) and reports how much output it made. Not
+ * responsible for choosing the pane or for what the output means.
+ */
+
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
-import { RunAppleScript, defaultRunner, retryTransient, sleep, textExpression, typeAndSubmitBody, withSession } from './ItermScript.js';
+import { RunAppleScript, defaultRunner, retryTransient, sleep, textExpression, typeAndSubmitBody, withSession } from './applescript.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 
-/** The note appended to the output when executeCommand gave up waiting starts with this. */
-export const TIMEOUT_NOTE_PREFIX = '[iterm-mcp: ';
+/** The note appended to the output when executeCommand gave up waiting starts with this (writeToTerminalReply cuts it off again). */
+const TIMEOUT_NOTE_PREFIX = '[iterm-mcp: ';
 
 /** The wait between checks that a command is still running: starts here, grows by half each time, up to the cap. */
 const POLL_START_MS = 100;
@@ -116,6 +122,24 @@ class CommandExecutor {
       throw new Error(`Failed to check processing status: ${(error as Error).message}`);
     }
   }
+}
+
+/**
+ * The reply of write_to_terminal: how many lines the pane gained, from the
+ * buffers before and after the command. If executeCommand gave up waiting, its
+ * buffer ends with a note (two extra lines); that note is cut off before
+ * counting, and the reply says the command may still be running.
+ */
+export function writeToTerminalReply(before: string, after: string): string {
+  const noteAt = after.lastIndexOf(`\n\n${TIMEOUT_NOTE_PREFIX}`);
+  const timedOut = noteAt >= 0;
+  if (timedOut) after = after.slice(0, noteAt);
+  const outputLines = after.split('\n').length - before.split('\n').length;
+  const running = timedOut ? ' Timed out: the command may still be running.' : '';
+  return (outputLines > 0
+    ? `${outputLines} new lines. Read the last ${outputLines} lines to check; don't assume it ran or succeeded.`
+    : `No new lines (normal for an app that redraws its screen). Read the terminal to check; don't assume it ran.`)
+    + running;
 }
 
 export default CommandExecutor;

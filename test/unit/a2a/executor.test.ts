@@ -8,7 +8,7 @@ import EventLog from '../../../src/events/EventLog.js';
 import { A2A_ERROR_CODES, TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { memberExecutorUrl } from '../../../src/a2a/contracts.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
-import { TokenStore, issueRemoteToken } from '../../../src/auth/tokens.js';
+import { TokenStore, issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { userMessage } from '../../helpers/a2a.js';
 import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';

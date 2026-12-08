@@ -2,7 +2,7 @@
 import TaskTools from './TaskTools.js';
 import { memberHttpUrl } from '../a2a/contracts.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
-import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/tokens.js';
+import { TokenStore, issueRemoteToken, listTokens, revokeRemoteToken } from '../auth/TokenStore.js';
 
 /**
  * The a2a_issue_token, a2a_revoke_token and a2a_list_tokens MCP tools, on top

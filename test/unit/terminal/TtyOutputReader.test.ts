@@ -1,5 +1,5 @@
 import { describe, expect, test, jest } from '@jest/globals';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import TtyOutputReader from '../../../src/terminal/TtyOutputReader.js';
 
 const FS = '\u001f';

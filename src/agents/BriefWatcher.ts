@@ -1,7 +1,8 @@
 // Watchers for a freshly launched agent: types Claude's brief once its input box is ready, and checks that opencode took its brief.
-import { sleep } from '../terminal/ItermScript.js';
-import { CLAUDE_UI_PATTERN, readPane } from '../terminal/PaneState.js';
-import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
+import { sleep } from '../terminal/applescript.js';
+import { CLAUDE_UI_PATTERN, readPane } from '../terminal/paneState.js';
+import SessionIO from '../terminal/SessionIO.js';
+import { detectApprovalPrompt } from '../terminal/paneState.js';
 
 /** An agent that started but can't work: its model is unavailable in its directory, or its brief sits unsent. */
 export interface LaunchProblem {

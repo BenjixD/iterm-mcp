@@ -1,7 +1,7 @@
 import { jest, describe, expect, test } from '@jest/globals';
 import AgentPanes, { exitedError } from '../../../src/terminal/AgentPanes.js';
 import type ProcessTracker from '../../../src/terminal/ProcessTracker.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 /** The panes only call the one or two tracker methods the doubles below provide. */
 const asTracker = (double: object) => double as unknown as ProcessTracker;

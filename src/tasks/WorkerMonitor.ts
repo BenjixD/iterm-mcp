@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
+import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
-import { PaneRead } from '../terminal/ItermScript.js';
-import { PaneReading, readPane } from '../terminal/PaneState.js';
-import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { PaneRead } from '../terminal/paneReads.js';
+import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
+import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
 import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
 
@@ -18,11 +20,11 @@ import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
  *   model opencode can't use, an agent whose process has quit (exited), or
  *   an agent that stopped for a long time with a task still open.
  *
- * It also looks for stalled tasks (docs/a2a-design.md, "Events and the
- * monitor"): an agent pane idle for a minute while it has an open task nobody
- * updated gets one nudge; if it is still idle and the task still not updated
- * two minutes later, the task is flagged stalled and worker.attention (kind
- * stalled) is written. The orchestrator is never nudged or flagged.
+ * It also looks for stalled tasks: an agent pane idle for a minute while it
+ * has an open task nobody updated gets one nudge; if it is still idle and the
+ * task still not updated two minutes later, the task is flagged stalled and
+ * worker.attention (kind stalled) is written. The orchestrator is never
+ * nudged or flagged.
  *
  * Only confirmed readings count: the same reading on two polls in a row.
  * Low-confidence states (unsent, starting) never produce events. What was
@@ -30,22 +32,6 @@ import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
  * server neither repeats old events nor misses a change made while it was
  * down.
  */
-
-type AttentionKind = 'approval' | 'model-unavailable' | 'exited' | 'stopped' | 'stalled';
-
-interface WorkerEventData {
-  projectId: string;
-  label: string;
-  sessionId: string;
-  /** What happened: approval, model-unavailable, exited, stopped, stalled. */
-  kind: AttentionKind;
-  /** The pane's state when it was seen. */
-  state: string;
-  /** Why the pane is in this state, or the prompt it shows (for stalled: the task id). */
-  reason?: string;
-  /** Always "confirmed": seen on two polls in a row. */
-  confidence: 'confirmed';
-}
 
 interface PaneMemory {
   /** The attention condition last reported, so it isn't repeated while it lasts. */
@@ -144,11 +130,7 @@ export default class WorkerMonitor {
   }
 
   private save(projectId: string, data: MonitorFile): void {
-    const file = stateFile(this.deps.log.home, projectId);
-    mkdirSync(join(this.deps.log.home, 'projects', projectId), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n');
-    renameSync(tmp, file);
+    writeFileAtomic(stateFile(this.deps.log.home, projectId), JSON.stringify(data, null, 2) + '\n');
   }
 
   /** Looks at every live agent pane of the given projects (all if omitted) once. Returns the events written. */

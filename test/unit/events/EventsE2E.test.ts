@@ -14,6 +14,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
+import { box } from '../../helpers/opencodeScreens.js';
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const V = '2026-07-28';
@@ -23,10 +24,7 @@ const meta = {
   'io.modelcontextprotocol/clientInfo': { name: 'e2e', version: '1' },
 };
 
-const screen = (body: string[]) => [
-  ...body.map(l => `     ${l}`), '', '  ┃', '  ┃  Build · Claude Sonnet 5.5 Anthropic', '  ╹' + '▀'.repeat(80), '  …/repo  ctrl+p commands',
-].join('\n');
-const approval = (what: string) => screen([what, '△ Permission required', '  $ git push origin feature', '  Allow once   Always allow   Reject']);
+const approval = (what: string) => box([what, '△ Permission required', '  $ git push origin feature', '  Allow once   Always allow   Reject']);
 
 let home: string;
 let screens: string;
@@ -97,7 +95,7 @@ beforeAll(() => {
   const store = new ProjectStore(home);
   store.create({ name: 'Team' });
   store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
-  writeFileSync(join(screens, 'W1'), screen(['Working on it.']));
+  writeFileSync(join(screens, 'W1'), box(['Working on it.']));
   daemon = startDaemon();
 }, 120_000);
 afterAll(() => {

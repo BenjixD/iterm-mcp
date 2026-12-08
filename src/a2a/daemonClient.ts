@@ -6,9 +6,9 @@ import { defaultHome } from '../shared/paths.js';
 import { DaemonInfo } from './contracts.js';
 
 /**
- * How an iterm-mcp process reaches the A2A daemon (docs/a2a-phase2.md,
- * section 1): find it through $ITERM_MCP_HOME/a2a/daemon.json, start it
- * detached when it is not running, and check it with /_admin/ping.
+ * How an iterm-mcp process reaches the A2A daemon: find it through
+ * $ITERM_MCP_HOME/a2a/daemon.json, start it detached when it is not running,
+ * and check it with /_admin/ping.
  */
 
 interface DaemonClientOptions {

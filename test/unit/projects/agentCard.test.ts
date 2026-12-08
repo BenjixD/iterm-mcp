@@ -8,7 +8,7 @@ import {
   buildAgentCard, buildContextMessage, packageVersion, parseSkills, writeTeamArtifacts,
 } from '../../../src/projects/agentCard.js';
 import { ORCHESTRATOR_LABEL } from '../../../src/shared/ids.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import { JSONRPC_BINDING, TEAM_EXTENSION_URI, memberInterfaceUrl } from '../../../src/a2a/types.js';
 
 process.env.ITERM_MCP_AGENT_COMMAND = 'claude';

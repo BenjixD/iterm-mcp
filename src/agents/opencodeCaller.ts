@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
 import { recordSpawn } from '../shared/spawns.js';
-import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/ItermScript.js';
+import { RunAppleScript, defaultRunner, retryTransient, validateSessionId, withSession } from '../terminal/applescript.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import SessionManager from '../terminal/SessionManager.js';
 import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';

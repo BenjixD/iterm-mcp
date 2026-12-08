@@ -1,5 +1,5 @@
 // Reads and checks the arguments of tool calls. Knows nothing about panes or projects beyond their ids.
-import { normalizeSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId } from "../../terminal/caller.js";
 import { parseSkills } from "../../projects/agentCard.js";
 import type { Args } from "./shared.js";
 

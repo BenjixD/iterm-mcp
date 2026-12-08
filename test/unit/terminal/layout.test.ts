@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { planLayout } from '../../../src/terminal/Layout.js';
+import { planLayout } from '../../../src/terminal/layout.js';
 import SessionManager from '../../../src/terminal/SessionManager.js';
 
 describe('planLayout', () => {

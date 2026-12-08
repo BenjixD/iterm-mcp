@@ -1,6 +1,6 @@
 // Handlers that create, list and close iTerm panes.
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { paneRow } from "../replies.js";
 import { optionalString, parseLayout, requireSessionId, toCreateOptions } from "./args.js";

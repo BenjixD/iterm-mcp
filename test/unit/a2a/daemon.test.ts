@@ -153,7 +153,7 @@ describe('idle exit', () => {
   test('stays up while a stream is open', async () => {
     const projects = new ProjectStore(home);
     projects.create({ name: 'Team', orchestratorSessionId: 'O' });
-    const { issueRemoteToken, TokenStore } = await import('../../../src/auth/tokens.js');
+    const { issueRemoteToken, TokenStore } = await import('../../../src/auth/TokenStore.js');
     const token = issueRemoteToken(projects, new TokenStore(home), 'team', 'guest').token;
     const d = await start({ idleMs: 400, pollMs: 10 });
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };

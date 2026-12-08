@@ -3,9 +3,9 @@ import ProjectStore from '../projects/ProjectStore.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './agentKind.js';
 import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './opencodeApi.js';
-import { readPane } from '../terminal/PaneState.js';
-import { detectApprovalPrompt } from '../terminal/SessionIO.js';
-import { ownSessionId } from '../terminal/ItermScript.js';
+import { readPane } from '../terminal/paneState.js';
+import { detectApprovalPrompt } from '../terminal/paneState.js';
+import { ownSessionId } from '../terminal/caller.js';
 
 /**
  * Switches a running worker to another model without restarting it: through

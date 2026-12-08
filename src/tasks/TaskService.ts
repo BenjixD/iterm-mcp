@@ -1,10 +1,11 @@
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../events/EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
-import { markMessage } from './Sender.js';
+import { markMessage } from './sender.js';
 import AgentPanes from '../terminal/AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
-import TaskStore, { ArtifactInput, MessageContent, TaskEventData, summarize } from './TaskStore.js';
+import type { TaskEventData } from '../events/types.js';
+import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore.js';
 import { Args, str } from '../shared/args.js';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
@@ -26,7 +27,7 @@ import {
 } from '../a2a/types.js';
 
 /**
- * The task rules, in the daemon (docs/a2a-local.md, "Daemon-side core"): who
+ * The task rules, in the daemon: who
  * may do what to a task, the nudge typed into the other side's pane, compact
  * views, paging and waits. The A2A server (server.ts) and the executor API
  * (executor.ts) both call it, and it is the only writer of tasks.
@@ -573,7 +574,7 @@ export default class TaskService {
     const watchedTasks = (ordered = true): Task[] => explicit
       ? [...explicit].map(id => this.store.get(project.id, id)).filter((t): t is Task => Boolean(t))
       : this.store.list(project.id, ordered ? {} : { unordered: true }).filter(t => watchesByDefault(itermMeta(t).from, itermMeta(t).to));
-    const relevant = (d: TaskEventData) => explicit ? explicit.has(d.taskId) : watchesByDefault(d.from, d.to);
+    const relevant = (update: TaskEventData) => explicit ? explicit.has(update.taskId) : watchesByDefault(update.from, update.to);
 
     let allSet: Task[] | undefined;
     if (returnWhen === 'all') {
@@ -628,15 +629,15 @@ export default class TaskService {
   }
 
   /** Ids of watched tasks with a change by someone else in `events`, oldest change first. */
-  private changedIds(events: LoggedEvent[], relevant: (d: TaskEventData) => boolean, label: string): string[] {
+  private changedIds(events: LoggedEvent[], relevant: (update: TaskEventData) => boolean, label: string): string[] {
     const ids: string[] = [];
-    for (const e of events) {
-      if (e.name !== 'task.updated') continue;
-      const d = e.data as unknown as TaskEventData;
-      if (d.by === label || !relevant(d)) continue;
-      const at = ids.indexOf(d.taskId);
+    for (const event of events) {
+      if (event.name !== 'task.updated') continue;
+      const update = event.data as unknown as TaskEventData;
+      if (update.by === label || !relevant(update)) continue;
+      const at = ids.indexOf(update.taskId);
       if (at >= 0) ids.splice(at, 1);
-      ids.push(d.taskId);
+      ids.push(update.taskId);
     }
     return ids;
   }

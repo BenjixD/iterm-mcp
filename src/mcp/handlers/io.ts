@@ -1,16 +1,15 @@
 // Handlers that read from, type into and wait on panes.
-import CommandExecutor from "../../terminal/CommandExecutor.js";
+import CommandExecutor, { writeToTerminalReply } from "../../terminal/CommandExecutor.js";
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
-import { writeToTerminalReply } from "../../terminal/WriteResult.js";
 import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
+import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
-import { markMessage, senderMarkFor } from "../../tasks/Sender.js";
+import { markMessage, senderMarkFor } from "../../tasks/sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";
-import { formatWaitResults } from "../../terminal/WaitFormat.js";
+import { formatWaitResults } from "../../terminal/waitFormat.js";
 import { clamp, optionalString, requireSessionId } from "./args.js";
 import { agentPaneIds, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";

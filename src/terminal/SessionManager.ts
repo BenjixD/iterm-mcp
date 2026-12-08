@@ -1,6 +1,18 @@
-import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, ownSessionId, retryTransient, sleep, validateSessionId, withSession } from './ItermScript.js';
+/**
+ * Creates, lists, names and closes iTerm windows, tabs and panes, including
+ * the grids of worker panes (sized by layout.ts). Not responsible for typing
+ * into or reading panes.
+ */
 
-import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './Layout.js';
+import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
+import { ownSessionId } from './caller.js';
+
+import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './layout.js';
+
+/** Pause after splitting, before reading the new panes' sizes: iTerm resizes them a moment later. */
+const SPLIT_SETTLE_SECONDS = 0.2;
+/** How often a new window's size is read before giving up on it settling. */
+const MAX_WINDOW_SIZE_CHECKS = 8;
 
 export const MAX_ROWS = 3;
 export const MAX_COLUMNS = 4;
@@ -83,6 +95,68 @@ function profileClause(profile?: string): string {
 function outputLines(stdout: string): string[] {
   return stdout.trim().split(/\r?\n/).map(l => l.trim()).filter(Boolean);
 }
+
+/**
+ * Lists every pane as "ROW<tab>window<tab>tab<tab>id<tab>name<tab>tty<tab>isCurrent" lines, and
+ * every window, tab or pane it fails to read as an "ERR<tab>message" line, so one broken window
+ * doesn't hide the rest. Windows are read by unique id, tabs and panes by position inside each
+ * window (see findSessionLines).
+ */
+const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
+  set sep to (ASCII character 9)
+  set currentId to ""
+  try
+    set currentId to id of current session of current window
+  end try
+  set out to ""
+  -- Windows by unique id, read once; tabs and panes by position inside each
+  -- window (see findSessionLines). Errors are reported, not swallowed.
+  set winIds to (get id of windows)
+  repeat with wi from 1 to (count of winIds)
+    set wid to item wi of winIds
+    try
+      set w to window id wid
+      repeat with ti from 1 to (count of tabs of w)
+        -- One Apple event per property and tab, not per pane; if that fails,
+        -- fall back to reading the panes of this tab one at a time.
+        set bulk to false
+        try
+          set paneIds to (get id of sessions of tab ti of w)
+          set paneNames to (get name of sessions of tab ti of w)
+          set paneTtys to (get tty of sessions of tab ti of w)
+          set bulk to ((count of paneNames) is (count of paneIds)) and ((count of paneTtys) is (count of paneIds))
+        end try
+        if bulk then
+          repeat with si from 1 to (count of paneIds)
+            try
+              set sid to item si of paneIds
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        else
+          repeat with si from 1 to (count of sessions of tab ti of w)
+            try
+              set s to session si of tab ti of w
+              set sid to id of s
+              set isCur to "false"
+              if sid is currentId then set isCur to "true"
+              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+            on error errMsg number errNum
+              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
+            end try
+          end repeat
+        end if
+      end repeat
+    on error errMsg number errNum
+      set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed
+    end try
+  end repeat
+  return out
+end tell`;
 
 function validateDimension(name: string, value: number, max: number): number {
   if (!Number.isInteger(value) || value < 1 || value > max) {
@@ -296,7 +370,7 @@ end tell`;
     const split = stack ? 'split horizontally' : 'split vertically';
     const lines = [`set lookupErrors to ""`, ...findSessionLines(validateSessionId(target.sessionId), 'c_0', 'targetWindow'), notFoundLine(target.sessionId, 'c_0')];
     for (let i = 1; i <= workers; i++) lines.push(`tell c_${i - 1} to set c_${i} to (${split} ${withProfile})`);
-    lines.push('delay 0.2');
+    lines.push(`delay ${SPLIT_SETTLE_SECONDS}`);
     const out = [`((id of targetWindow) as string) & "|"`];
     for (let i = 1; i <= workers; i++) out.push(`(id of c_${i}) & "|0|${i}|" & (columns of c_${i}) & "x" & (rows of c_${i})`);
     lines.push(`return ${out.join(' & linefeed & ')}`);
@@ -312,10 +386,10 @@ end tell`;
   private async openWindow(profile?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
     const sessionId = (await this.run(`tell application "iTerm2"\n  activate\n  set w to (create window ${profileClause(profile)})\n  return id of current session of w\nend tell`)).trim();
     let last = await this.paneSize(sessionId);
-    for (let i = 0; i < 8; i++) {
+    for (let check = 0; check < MAX_WINDOW_SIZE_CHECKS; check++) {
       await sleep(this.settlePollMs);
       const now = await this.paneSize(sessionId);
-      if (now.columns === last.columns && now.rows === last.rows && i > 0) return now;
+      if (now.columns === last.columns && now.rows === last.rows && check > 0) return now;
       last = now;
     }
     return last;
@@ -368,7 +442,7 @@ end tell`;
       for (let i = 1; i < count; i++) lines.push(`tell c_${s}_${i - 1} to set c_${s}_${i} to (${cellSplit} ${withProfile})`);
     });
     if (plan.layout !== 'window') lines.push(`tell orch to select`);
-    lines.push(`delay 0.2`);
+    lines.push(`delay ${SPLIT_SETTLE_SECONDS}`);
     const out = [`((id of targetWindow) as string) & "|" & ${plan.layout === 'window' ? '""' : '(id of orch)'}`];
     plan.strips.forEach((count, s) => {
       for (let i = 0; i < count; i++) {
@@ -385,63 +459,7 @@ end tell`;
 
   /** Lists every session in every iTerm2 window. */
   async listSessions(): Promise<SessionInfo[]> {
-    const script = `tell application "iTerm2"
-  set sep to (ASCII character 9)
-  set currentId to ""
-  try
-    set currentId to id of current session of current window
-  end try
-  set out to ""
-  -- Windows by unique id, read once; tabs and panes by position inside each
-  -- window (see findSessionLines). Errors are reported, not swallowed.
-  set winIds to (get id of windows)
-  repeat with wi from 1 to (count of winIds)
-    set wid to item wi of winIds
-    try
-      set w to window id wid
-      repeat with ti from 1 to (count of tabs of w)
-        -- One Apple event per property and tab, not per pane; if that fails,
-        -- fall back to reading the panes of this tab one at a time.
-        set bulk to false
-        try
-          set paneIds to (get id of sessions of tab ti of w)
-          set paneNames to (get name of sessions of tab ti of w)
-          set paneTtys to (get tty of sessions of tab ti of w)
-          set bulk to ((count of paneNames) is (count of paneIds)) and ((count of paneTtys) is (count of paneIds))
-        end try
-        if bulk then
-          repeat with si from 1 to (count of paneIds)
-            try
-              set sid to item si of paneIds
-              set isCur to "false"
-              if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
-            on error errMsg number errNum
-              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-            end try
-          end repeat
-        else
-          repeat with si from 1 to (count of sessions of tab ti of w)
-            try
-              set s to session si of tab ti of w
-              set sid to id of s
-              set isCur to "false"
-              if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
-            on error errMsg number errNum
-              set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
-            end try
-          end repeat
-        end if
-      end repeat
-    on error errMsg number errNum
-      set out to out & "ERR" & sep & "window " & wid & ": " & errMsg & " (" & errNum & ")" & linefeed
-    end try
-  end repeat
-  return out
-end tell`;
-
-    const stdout = await retryTransient(() => this.run(script));
+    const stdout = await retryTransient(() => this.run(LIST_SESSIONS_SCRIPT));
     const all = stdout.split(/\r?\n/).filter(line => line.trim() !== '');
     const errors = all.filter(l => l.startsWith('ERR\t')).map(l => l.slice(4));
     const rows = all.filter(l => l.startsWith('ROW\t')).map(l => l.slice(4));

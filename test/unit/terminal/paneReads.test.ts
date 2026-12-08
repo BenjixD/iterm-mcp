@@ -1,6 +1,6 @@
 import { describe, expect, test, jest } from '@jest/globals';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
-import { PaneReadBatcher, parsePaneReads, readContentsScript, readPaneTtys, readPanes, readPanesScript, textExpression } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
+import { PaneReadBatcher, parsePaneReads, readContentsScript, readPaneTtys, readPanes, readPanesScript } from '../../../src/terminal/paneReads.js';
 
 const FS = '\u001f';
 const RS = '\u001e';
@@ -126,29 +126,5 @@ describe('PaneReadBatcher', () => {
     const batcher = new PaneReadBatcher(run, 5);
     const results = await Promise.allSettled([batcher.read('A'), batcher.read('B')]);
     expect(results.map(r => r.status)).toEqual(['rejected', 'rejected']);
-  });
-});
-
-describe('textExpression', () => {
-  test('plain text is one quoted literal, with quotes and backslashes escaped', () => {
-    expect(textExpression('echo hi')).toBe('"echo hi"');
-    expect(textExpression('say "hi" \\ it\'s & more')).toBe('"say \\"hi\\" \\\\ it\'s & more"');
-    expect(textExpression('echo 🚀 café 中文')).toBe('"echo 🚀 café 中文"');
-  });
-
-  test('lines are joined with return, in parentheses', () => {
-    expect(textExpression('a\nb')).toBe('("a" & return & "b")');
-    expect(textExpression('a\r\nb')).toBe('("a" & return & "b")');
-    expect(textExpression('"x"\n\'y\'')).toBe('("\\"x\\"" & return & "\'y\'")');
-  });
-
-  test('control characters never become \\u escapes or raw characters', () => {
-    expect(textExpression('a\tb')).toBe('"a\\tb"');
-    expect(textExpression('a\rb')).toBe('("a" & (ASCII character 13) & "b")');
-    expect(textExpression('a\x1bb')).toBe('("a" & (ASCII character 27) & "b")');
-    expect(textExpression('a\x7fb')).toBe('("a" & (ASCII character 127) & "b")');
-    expect(textExpression('a\x00b')).toBe('"ab"');
-    expect(textExpression('a\tb\rc\x1bd\ne\x00f')).toBe('("a\\tb" & (ASCII character 13) & "c" & (ASCII character 27) & "d" & return & "ef")');
-    expect(textExpression('a\tb\rc\x1bd')).not.toMatch(/\\u|[\x00-\x1F\x7F]/);
   });
 });

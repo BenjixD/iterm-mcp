@@ -1,11 +1,12 @@
-import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { withProjectLock } from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { withProjectLock } from '../shared/lock.js';
 import { defaultHome } from '../shared/paths.js';
-import { TokenStore } from './tokens.js';
+import { TokenStore } from './TokenStore.js';
 
 /**
- * Bearer tokens of the local members (docs/a2a-local.md, "Member tokens").
+ * Bearer tokens of the local members.
  * Every pane member, the orchestrator included, has one. Its sha256 is in
  * tokens.json like a remote member's, and the token itself is in
  * $ITERM_MCP_HOME/projects/<id>/a2a/members.json (mode 0600, only the same
@@ -38,11 +39,7 @@ function writeMembers(file: string, members: Record<string, string>): void {
     rmSync(file, { force: true });
     return;
   }
-  mkdirSync(join(file, '..'), { recursive: true });
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, JSON.stringify(members, null, 2) + '\n', { mode: 0o600 });
-  renameSync(tmp, file);
-  chmodSync(file, 0o600);
+  writeFileAtomic(file, JSON.stringify(members, null, 2) + '\n', { mode: 0o600 });
 }
 
 /** The member's token as members.json holds it, or undefined if it has none. */

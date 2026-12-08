@@ -1,4 +1,10 @@
-import { RunAppleScript, defaultRunner, readPaneTtys } from './ItermScript.js';
+/**
+ * Tells which registered agent panes have quit their agent (only a shell runs
+ * in them). Not responsible for launching agents or for reading screens.
+ */
+
+import { RunAppleScript, defaultRunner } from './applescript.js';
+import { readPaneTtys } from './paneReads.js';
 import ProcessTracker from './ProcessTracker.js';
 
 /**

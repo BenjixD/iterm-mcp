@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { slugify } from '../../../src/shared/ids.js';
-import { TokenStore } from '../../../src/auth/tokens.js';
+import { TokenStore } from '../../../src/auth/TokenStore.js';
 
 let home: string;
 let store: ProjectStore;

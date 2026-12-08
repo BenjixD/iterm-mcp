@@ -9,7 +9,8 @@ import { TEAM_EXTENSION_URI, messageText, type Message, type Task } from '../../
 import { addRemoteAgent, createRemoteGateway, type AddRemoteAgentInput, type RemoteGatewayExtras } from '../../../src/a2a/remote.js';
 import type { RemoteGateway, RemoteGatewayDeps } from '../../../src/a2a/contracts.js';
 import { createKeychain, type Keychain } from '../../../src/a2a/keychain.js';
-import { startFakeRemote, until, type FakeRemoteOptions } from '../../helpers/fakeRemoteAgent.js';
+import { startFakeRemote, type FakeRemoteOptions } from '../../helpers/fakeRemoteAgent.js';
+import { until } from '../../helpers/until.js';
 
 let home: string;
 let projects: ProjectStore;

@@ -1,14 +1,14 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { withProjectLock } from '../events/EventLog.js';
+import { writeFileAtomic } from '../shared/atomicWrite.js';
+import { withProjectLock } from '../shared/lock.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/types.js';
 import { defaultHome } from '../shared/paths.js';
 
 /**
- * Bearer tokens for A2A callers (docs/a2a-phase2.md, section 3; docs/a2a-local.md,
- * "Tokens"). Only the sha256 of a token is stored, in
+ * Bearer tokens for A2A callers. Only the sha256 of a token is stored, in
  * $ITERM_MCP_HOME/projects/<id>/a2a/tokens.json (mode 0600). The token decides
  * who the sender is: the label it was issued for.
  *
@@ -131,12 +131,7 @@ export class TokenStore {
   }
 
   private write(projectId: string, data: TokenFile): void {
-    const file = this.file(projectId);
-    mkdirSync(join(file, '..'), { recursive: true });
-    const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
-    renameSync(tmp, file);
-    chmodSync(file, 0o600);
+    writeFileAtomic(this.file(projectId), JSON.stringify(data, null, 2) + '\n', { mode: 0o600 });
   }
 
   /** An entry that was rotated out and whose grace window is over: it no longer exists. */

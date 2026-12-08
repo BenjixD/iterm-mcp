@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import type { Project } from '../../../src/projects/types.js';
-import { senderMarkFor, markMessage } from '../../../src/tasks/Sender.js';
+import { senderMarkFor, markMessage } from '../../../src/tasks/sender.js';
 
 let home: string;
 let store: ProjectStore;

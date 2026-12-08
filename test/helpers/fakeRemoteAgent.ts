@@ -159,13 +159,3 @@ export async function startFakeRemote(options: FakeRemoteOptions = {}) {
   };
   return agent;
 }
-
-export const until = async <T>(check: () => T | Promise<T>, ms = 4000) => {
-  const end = Date.now() + ms;
-  for (;;) {
-    const v = await check();
-    if (v) return v;
-    if (Date.now() > end) throw new Error('timed out waiting for a condition');
-    await new Promise(r => setTimeout(r, 10));
-  }
-};

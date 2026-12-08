@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { renderTeamFile } from '../../../src/projects/teamFile.js';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
-import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';
+import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 
