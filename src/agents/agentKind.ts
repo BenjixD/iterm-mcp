@@ -7,7 +7,7 @@ import ProcessTracker, { type ProcessEntry, processAncestors } from '../terminal
 /** Agent CLIs that launch_agent knows how to start and hand a brief to. */
 export type AgentKind = 'claude' | 'opencode';
 
-export const DEFAULT_AGENT_COMMAND: Record<AgentKind, string> = {
+const DEFAULT_AGENT_COMMAND: Record<AgentKind, string> = {
   claude: 'claude',
   opencode: 'opencode',
 };
@@ -158,7 +158,7 @@ export async function ttyRunsOpencode(tty: string, processes = new ProcessTracke
 let cached: AgentKind | undefined | null = null;
 
 /** detectOrchestratorAgent, worked out once per server. */
-export function orchestratorAgent(): AgentKind | undefined {
+function orchestratorAgent(): AgentKind | undefined {
   if (cached === null) cached = detectOrchestratorAgent();
   return cached;
 }

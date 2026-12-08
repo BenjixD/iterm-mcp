@@ -20,7 +20,7 @@ import type { Project } from '../projects/types.js';
  * orchestrator reports.
  */
 
-export interface PlayerTruth {
+interface PlayerTruth {
   label: string;
   number?: number;
   salt?: string;
@@ -35,7 +35,7 @@ export interface AnswerLine {
   answer: string;
 }
 
-export interface ResultPlayer {
+interface ResultPlayer {
   label: string;
   commitment?: string;
   number?: number;

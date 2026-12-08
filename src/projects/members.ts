@@ -2,7 +2,7 @@
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 import type { Member, Project } from './types.js';
 
-export const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
+const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';
 
 /** Its sessionId is empty while the project has no orchestrator pane. */
 function orchestratorOf(project: Project): Member {
