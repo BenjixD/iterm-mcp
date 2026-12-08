@@ -31,6 +31,7 @@ function buildGraph(): Map<string, string[]> {
 }
 
 const layerOf = (file: string): number => LAYERS.indexOf(file.split('/')[0]);
+const folderOf = (file: string): string | undefined => (file.includes('/') ? file.split('/')[0] : undefined);
 
 function findCycles(graph: Map<string, string[]>): string[] {
   const cycles = new Set<string>();
@@ -73,6 +74,18 @@ describe('source layers', () => {
       }
     }
     expect(violations).toEqual([]);
+  });
+
+  test('other folders are imported only through the folder index', () => {
+    const bypasses = [...graph].flatMap(([from, deps]) =>
+      deps.filter(to => folderOf(to) && folderOf(to) !== folderOf(from) && to !== `${folderOf(to)}/index.ts`).map(to => `${from} -> ${to}`));
+    expect(bypasses).toEqual([]);
+  });
+
+  test('no file imports the index of its own folder', () => {
+    const selfImports = [...graph].flatMap(([from, deps]) =>
+      deps.filter(to => folderOf(from) && to === `${folderOf(from)}/index.ts`).map(to => `${from} -> ${to}`));
+    expect(selfImports).toEqual([]);
   });
 
   test('every top-level folder is a known layer', () => {

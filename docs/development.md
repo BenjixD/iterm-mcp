@@ -9,7 +9,7 @@ yarn typecheck   # type-checks src/ and test/
 yarn test
 ```
 
-Before committing, build, typecheck and test must pass. The tests include a layer check (`test/unit/layers.test.ts`): a folder may import only from itself and the folders below it, so a new import that points upward fails the test. For import cycles run `npx madge --circular --extensions ts src`.
+Before committing, build, typecheck and test must pass. The tests include a layer check (`test/unit/layers.test.ts`): a folder may import only from itself and the folders below it, and only through that folder's `index.ts`. Add a name to the `index.ts` when another folder needs it. A new import that points upward, or past an `index.ts`, fails the test. For import cycles run `npx madge --circular --extensions ts src`.
 
 ## Measuring token cost
 

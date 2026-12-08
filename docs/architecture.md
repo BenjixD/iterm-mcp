@@ -16,10 +16,10 @@ Paths are under `src/`.
 | Agent | A running agent CLI (Claude Code or opencode) in a pane. | `agent` | `agents/agentKind.ts: AgentKind` |
 | Worker | An agent member that is not the orchestrator. | `worker` | `Member`, `kind: 'agent'`; `workersOf()` |
 | Brief | The starting instructions an agent gets at launch, as a file. | `briefPath` | `Member.briefPath` |
-| Task | Work one member gives another: an A2A task with state, messages and artifacts. | `taskId` (`T-n`; `R-n` for a remote agent's) | `a2a/types.ts: Task` |
+| Task | Work one member gives another: an A2A task with state, messages and artifacts. | `taskId` (`T-n`; `R-n` for a remote agent's) | `protocol/types.ts: Task` |
 | Caller | The member making a tool call, found from the calling pane or token, never from arguments. | `caller` | `tasks/types.ts: Caller` |
 | Team file | `TEAM.md`: the project's context, roster and task rules. | `teamFile` | `projects/teamFile.ts` |
-| Agent Card | The A2A description of one member. Holds no pane ids or paths. | `agentCard` | `a2a/types.ts: AgentCard` |
+| Agent Card | The A2A description of one member. Holds no pane ids or paths. | `agentCard` | `protocol/types.ts: AgentCard` |
 | Daemon | The one `iterm-mcp-a2a` process per home. Serves A2A on loopback, is the only writer of tasks, runs the pane monitor. | `daemon` | `a2a/daemon.ts: Daemon` |
 | Event | An entry in a project's append-only log: `task.updated` or `worker.attention`. Pushed to MCP clients. | `event` | `events/EventLog.ts: LoggedEvent` |
 | Remote agent | An A2A agent outside iTerm, with no pane. | `remote` | `Member`, `kind: 'remote'` |
@@ -64,24 +64,25 @@ Opencode sessions are mapped to panes twice on purpose: `AgentRecord` covers eve
 
 ## 4. Folder map
 
-Layers, lowest first; a folder imports only from itself and earlier folders (`test/unit/layers.test.ts` enforces it, and forbids cycles):
+Layers, lowest first; a folder imports only from itself and earlier folders:
 
-`shared` → `terminal` → `projects` → `events` → `auth` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
+`shared` → `protocol` → `terminal` → `projects` → `events` → `auth` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
 
-`a2a/types.ts`, `a2a/itermMeta.ts` and `a2a/contracts.ts` are type and constant leaves that any layer may import. Entry points: `src/index.ts`, `a2a/daemon.ts`, `eval/cli.ts`.
+A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts`, `a2a/daemon.ts` (run as a script, so not in the `a2a` barrel), `eval/cli.ts`.
 
-| Folder | Purpose | Main interface |
+| Folder | Purpose | Main exports of its `index.ts` |
 | --- | --- | --- |
-| `shared/` | Utilities that know nothing of iTerm or projects. | every file |
-| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, `caller.ts`, `paneState.ts`, `layout.ts`, `waitFormat.ts` |
-| `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `types.ts`, `members.ts`, `agentCard.ts` |
-| `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, `types.ts` |
-| `auth/` | Who may call the daemon: token storage. | `TokenStore`, `memberTokens.ts` |
-| `tasks/` | Task storage and rules, delivery to panes, waiting, the worker monitor. | `TaskStore`, `TaskService`, `TaskWaiter`, `views.ts`, `types.ts`, `WorkerMonitor` |
-| `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `fanout.ts`, `ModelSwitcher`, `opencodeCaller.ts` |
-| `a2a/` | The A2A protocol and the daemon: server, executor API, client, remote agents. | `daemonClient.ts`, `A2AClient`, `remote.ts`, wire types |
-| `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `handlers/index.ts` (`runTool`), `toolSchemas.ts`, `instructions.ts`, `TaskTools` |
-| `eval/` | The eval grader. | `cli.ts` (a bin) |
+| `shared/` | Utilities that know nothing of iTerm or projects. | argument parsing, ids, paths, atomic writes, project lock, spawn counts |
+| `protocol/` | The vocabulary of A2A and of the daemon: wire types, iterm metadata, daemon and executor contracts. No behavior to speak of. | `Task`, `AgentCard`, `itermMeta`, `DaemonInfo`, `ExecutorMethod` |
+| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, caller and pane-state functions |
+| `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `Project`, `Member`, member and card helpers |
+| `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
+| `auth/` | Who may call the daemon: token storage. | `TokenStore`, member token functions |
+| `tasks/` | Task storage and rules, delivery to panes, the worker monitor. | `TaskStore`, `TaskService`, `WorkerMonitor`, `Caller`, sender marks, views |
+| `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, the opencode caller functions |
+| `a2a/` | The A2A server and client and the daemon. | `ensureDaemon`, `addRemoteAgent`, `errorNameFor` |
+| `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `runTool`, `listTools`, `SERVER_INSTRUCTIONS`, tool errors, tracing |
+| `eval/` | The eval grader. | none: nothing imports it, `cli.ts` is a bin |
 
 ## 5. How a request flows
 
@@ -102,7 +103,3 @@ In the daemon, the A2A server resolves the token to the sender's label and passe
 The worker's own `iterm-mcp` process then calls `task_get` and `task_update`, which go to the daemon's executor API with the worker's member token. `TaskService` applies each change and logs another event. If the worker goes quiet, `WorkerMonitor` nudges once, then flags the task stalled.
 
 The orchestrator learns of changes through `task_wait` (answered by `TaskWaiter`), or under opencode through a subscribed `task.updated` event pushed by `EventHub`. Its pane is never typed into.
-
-## Next steps
-
-Folder `index.ts` barrels and a bottom-layer `protocol/` folder (for `a2a/types.ts` and friends) were considered and deferred.
