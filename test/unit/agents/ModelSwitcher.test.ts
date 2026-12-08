@@ -23,6 +23,7 @@ beforeEach(() => {
 });
 afterEach(() => { cancelScheduledSwitches(); rmSync(home, { recursive: true, force: true }); });
 
+const noTasks = () => { throw new Error('this test does not use tasks'); };
 const available = async () => ['google/gemini-3.8-flash', 'openrouter/anthropic/claude-sonnet-5', 'openrouter/anthropic/claude-sonnet-5.5'];
 
 describe('set_agent_model', () => {
@@ -34,6 +35,7 @@ describe('set_agent_model', () => {
       listModels: available,
       switchModel: async (id, model) => { switched.push([id, model]); current = model; },
       getSession: async () => ({ model: current, directory: '/repo' }),
+      tasks: noTasks,
     });
     await expect(ms.setModel({ sessionId: 'OC', model: 'anthropic/claude-haiku-5-5' })).rejects.toThrow(/not available to opencode in \/repo.*Pick one of: openrouter\/anthropic\/claude-sonnet-5, /);
     const r = await ms.setModel({ sessionId: 'OC', model: 'anthropic/claude-sonnet-5-5' });
@@ -46,7 +48,7 @@ describe('set_agent_model', () => {
     let screen = claude(['⏺ Done.'], true);
     const typed: string[] = [];
     const io = new SessionIO(async (script: string) => { if (script.includes('write text "')) typed.push(script.match(/write text "([^"]*)"/)![1]); return script.includes('return contents') ? screen : ''; });
-    const ms = new ModelSwitcher(store, io);
+    const ms = new ModelSwitcher(store, io, { tasks: noTasks });
     await expect(ms.setModel({ sessionId: 'CL', model: 'claude-sonnet-5-5' })).rejects.toThrow(/is working/);
     screen = claude(['⏺ Done.']);
     const r = await ms.setModel({ sessionId: 'CL', model: 'anthropic/claude-sonnet-5-5' });

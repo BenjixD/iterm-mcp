@@ -251,7 +251,7 @@ async function activeOpencodeSessions(): Promise<Set<string>> {
   return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
 }
 
-interface TabCheck {
+export interface TabCheck {
   /** The title of the session the pane shows, from its name. */
   showing: string;
   /** The title of the session the agent was launched on. */

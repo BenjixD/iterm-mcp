@@ -10,7 +10,9 @@ import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";
 import { formatWaitResults } from "../../terminal/WaitFormat.js";
-import { Handler, agentPaneIds, clamp, markOtherTabs, optionalString, requireSessionId, text } from "./shared.js";
+import { clamp, optionalString, requireSessionId } from "./args.js";
+import { agentPaneIds, markOtherTabs } from "./panes.js";
+import { Handler, text } from "./shared.js";
 
 export const writeToTerminal: Handler = async (args) => {
   const sessionId = normalizeSessionId(args.sessionId);

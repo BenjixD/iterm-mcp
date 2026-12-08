@@ -3,6 +3,7 @@ import { handlers, runTool } from '../../../src/mcp/handlers/index.js';
 import { listTools } from '../../../src/mcp/toolSchemas.js';
 import { isTaskTool } from '../../../src/mcp/taskTools.js';
 import { isTokenTool } from '../../../src/mcp/tokenTools.js';
+import { toolError } from '../../../src/mcp/handlers/shared.js';
 
 // Tools a handler still accepts but tools/list no longer shows.
 const UNLISTED = ['close_session', 'launch_agent'];
@@ -33,5 +34,18 @@ describe('tool dispatch', () => {
     await expect(runTool('send_keys', {})).rejects.toThrow('sessionId is required');
     await expect(runTool('close_session', {})).rejects.toThrow('sessionId is required');
     await expect(runTool('set_agent_model', {})).rejects.toThrow('sessionId is required');
+  });
+});
+
+describe('toolError', () => {
+  test('cuts a failed osascript down to the line that says what went wrong', () => {
+    const script = 'on lookupDetail(errs)\n  return errs\nend lookupDetail\n' + 'x'.repeat(1500);
+    const error = new Error(`Command failed: osascript -e '${script}'\n${script.length}:${script.length}: execution error: iTerm session not found: ABC-1 (1)\n`);
+    expect((toolError(error) as Error).message).toBe('iTerm session not found: ABC-1');
+  });
+
+  test('passes any other error through untouched', () => {
+    const error = new Error('Unknown project: nope. Use list_projects to see existing projects.');
+    expect(toolError(error)).toBe(error);
   });
 });

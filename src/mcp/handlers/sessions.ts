@@ -2,7 +2,9 @@ import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { paneRow } from "../replies.js";
-import { Handler, forgetClosedPanes, optionalString, parseLayout, requireSessionId, text, toCreateOptions } from "./shared.js";
+import { optionalString, parseLayout, requireSessionId, toCreateOptions } from "./args.js";
+import { forgetClosedPanes } from "./panes.js";
+import { Handler, text } from "./shared.js";
 
 export const createSession: Handler = async (args) => {
   const manager = new SessionManager();

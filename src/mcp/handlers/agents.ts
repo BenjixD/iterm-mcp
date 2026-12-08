@@ -5,10 +5,13 @@ import { parseSkills } from "../../projects/agentCard.js";
 import ModelSwitcher, { cancelScheduledSwitch } from "../../agents/ModelSwitcher.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import AgentPanes from "../../terminal/AgentPanes.js";
+import ProjectStore from "../../projects/ProjectStore.js";
 import TaskTools from "../taskTools.js";
 import { addRemoteAgent } from "../../a2a/remote.js";
 import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../../agents/Fanout.js";
-import { Handler, agentPaneIds, markOtherTabs, optionalString, parseLayout, requireSessionId, text, toLaunchOptions } from "./shared.js";
+import { optionalString, parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
+import { agentPaneIds, markOtherTabs } from "./panes.js";
+import { Handler, text } from "./shared.js";
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;
@@ -121,7 +124,9 @@ export const setAgentModel: Handler = async (args) => {
       ? `Cancelled the pending switch of ${cancelled.label ? `"${cancelled.label}" (${sessionId})` : sessionId} to ${cancelled.model}.`
       : `No switch is pending for ${sessionId}.`);
   }
-  const r = await new ModelSwitcher().setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
+  const store = new ProjectStore();
+  const switcher = new ModelSwitcher(store, new SessionIO(), { tasks: self => new TaskTools({ projects: store, self: () => self }) });
+  const r = await switcher.setModel({ sessionId, model: String(args.model ?? ""), when: when as "now" | "after-task" | undefined });
   const who = r.label ? `"${r.label}" (${sessionId})` : sessionId;
   return text(`${r.scheduled ? `Will switch ${who} to ${r.model} once its current task is finished.` : `Switched ${who} to ${r.model}${r.ui === "claude" ? " (typed /model; read the pane to confirm)" : ""}.`}${r.warning ? `\nWarning: ${r.warning}` : ""}`);
 };

@@ -5,7 +5,6 @@ import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './O
 import { readPane } from '../terminal/PaneState.js';
 import { detectApprovalPrompt } from '../terminal/SessionIO.js';
 import { ownSessionId } from '../terminal/ItermScript.js';
-import TaskTools from '../mcp/taskTools.js';
 
 /**
  * Switches a running worker to another model without restarting it: through
@@ -15,12 +14,17 @@ import TaskTools from '../mcp/taskTools.js';
  * switching; it reads that task from the A2A daemon through the task tools.
  */
 
+/** The part of the task tools that ModelSwitcher uses: listing and reading a member's tasks. */
+export interface TaskReader {
+  call(name: 'task_list' | 'task_get', args: Record<string, unknown>): Promise<unknown>;
+}
+
 export interface ModelSwitchDeps {
   listModels: typeof listOpencodeModels;
   switchModel: typeof switchOpencodeModel;
   getSession: typeof getOpencodeSession;
-  /** The task tools, as the caller who scheduled a switch. Default: TaskTools for the caller's pane. */
-  tasks: (self: string | undefined) => Pick<TaskTools, 'call'>;
+  /** The task tools, as the caller who scheduled a switch (`self` is the caller's pane). */
+  tasks: (self: string | undefined) => TaskReader;
 }
 
 interface SetModelOptions {
@@ -80,10 +84,10 @@ export default class ModelSwitcher {
   private pollMs: number;
   private maxWaitMs: number;
 
-  constructor(store = new ProjectStore(), io = new SessionIO(), deps: Partial<ModelSwitchDeps> = {}, timing: { pollMs?: number; maxWaitMs?: number } = {}) {
+  constructor(store: ProjectStore, io: SessionIO, deps: Partial<ModelSwitchDeps> & Pick<ModelSwitchDeps, 'tasks'>, timing: { pollMs?: number; maxWaitMs?: number } = {}) {
     this.store = store;
     this.io = io;
-    this.deps = { listModels: listOpencodeModels, switchModel: switchOpencodeModel, getSession: getOpencodeSession, tasks: self => new TaskTools({ projects: this.store, self: () => self }), ...deps };
+    this.deps = { listModels: listOpencodeModels, switchModel: switchOpencodeModel, getSession: getOpencodeSession, ...deps };
     this.pollMs = timing.pollMs ?? 5_000;
     this.maxWaitMs = timing.maxWaitMs ?? 8 * 60 * 60_000;
   }
@@ -159,7 +163,7 @@ export default class ModelSwitcher {
   }
 
   /** Switches once `taskIds` are all finished (polling the task tools), replacing any pending switch of the pane. */
-  private scheduleAfterTasks(sessionId: string, prepared: Prepared, tasks: Pick<TaskTools, 'call'>, projectId: string, taskIds: string[]): void {
+  private scheduleAfterTasks(sessionId: string, prepared: Prepared, tasks: TaskReader, projectId: string, taskIds: string[]): void {
     scheduled.get(sessionId)?.cancel();
     let stopped = false;
     const entry: ScheduledSwitch & { cancel: () => void } = {
@@ -192,7 +196,7 @@ export default class ModelSwitcher {
   }
 
   /** The ids of the tasks assigned to `label` that are still being worked on (submitted or working). */
-  private async openTasks(tasks: Pick<TaskTools, 'call'>, projectId: string, label: string): Promise<string[]> {
+  private async openTasks(tasks: TaskReader, projectId: string, label: string): Promise<string[]> {
     const ids: string[] = [];
     for (const state of ['submitted', 'working']) {
       const listed = await tasks.call('task_list', { projectId, to: label, state }) as { tasks?: Array<{ id: string }> };
@@ -202,7 +206,7 @@ export default class ModelSwitcher {
   }
 
   /** Which of the tasks are still open, or undefined if the daemon could not be asked (try again later). */
-  private async stillOpen(tasks: Pick<TaskTools, 'call'>, projectId: string, ids: string[]): Promise<string[] | undefined> {
+  private async stillOpen(tasks: TaskReader, projectId: string, ids: string[]): Promise<string[] | undefined> {
     try {
       const open: string[] = [];
       for (const taskId of ids) {

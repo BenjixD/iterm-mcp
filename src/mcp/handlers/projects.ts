@@ -5,10 +5,10 @@ import { checkClaimedPane } from "../../agents/OpencodeCaller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import type { Project } from "../../projects/types.js";
 import { scheduledSwitches } from "../../agents/ModelSwitcher.js";
-import { toolError } from "../ToolError.js";
 import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from "../../auth/members.js";
-import { Handler, optionalString, requireSessionId, text } from "./shared.js";
+import { optionalString, requireSessionId } from "./args.js";
+import { Handler, text, toolError } from "./shared.js";
 
 /** Adds live status (and optionally recent output) to each session in a project. */
 async function describeProject(project: Project, outputLines = 0) {
