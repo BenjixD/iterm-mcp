@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
+import type { WorkerEventData } from '../events/types.js';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/ItermScript.js';
@@ -30,22 +31,6 @@ import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
  * server neither repeats old events nor misses a change made while it was
  * down.
  */
-
-type AttentionKind = 'approval' | 'model-unavailable' | 'exited' | 'stopped' | 'stalled';
-
-interface WorkerEventData {
-  projectId: string;
-  label: string;
-  sessionId: string;
-  /** What happened: approval, model-unavailable, exited, stopped, stalled. */
-  kind: AttentionKind;
-  /** The pane's state when it was seen. */
-  state: string;
-  /** Why the pane is in this state, or the prompt it shows (for stalled: the task id). */
-  reason?: string;
-  /** Always "confirmed": seen on two polls in a row. */
-  confidence: 'confirmed';
-}
 
 interface PaneMemory {
   /** The attention condition last reported, so it isn't repeated while it lasts. */

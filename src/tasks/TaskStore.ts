@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { defaultHome } from '../projects/ProjectStore.js';
 import EventLog from '../events/EventLog.js';
+import type { TaskEventData } from '../events/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
 import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText, toShortState } from '../a2a/types.js';
@@ -23,7 +24,7 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  * - a2a-log.md            the human-readable team log (one line per change),
  *                         for a `tail -f` pane
  * - events.jsonl          the existing EventLog: every change appends a
- *                         `task.updated` event (TaskEventData)
+ *                         `task.updated` event (TaskEventData, events/types.ts)
  *
  * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
  * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
@@ -84,24 +85,6 @@ export interface TaskFilter {
   statusTimestampAfter?: string;
   /** The caller doesn't need the order: skip the stat of each file and return the tasks in directory order. */
   unordered?: boolean;
-}
-
-/** Data of the `task.updated` event written to the project's EventLog on every create and update. */
-export interface TaskEventData {
-  projectId: string;
-  taskId: string;
-  contextId: string;
-  /** The task's status after the change (A2A TaskStatusUpdateEvent.status). */
-  status: { state: TaskState; timestamp: string };
-  from: string;
-  to: string;
-  /** Who made this change. */
-  by: string;
-  /** First line of the message this change added, cut to ~120 chars. */
-  summary?: string;
-  /** artifactIds and names added by this change. */
-  artifacts?: Array<{ artifactId: string; name?: string }>;
-  stalled?: boolean;
 }
 
 /** The first line of `text`, cut to `max` characters with an ellipsis. */

@@ -2,7 +2,7 @@ import type { ServerResponse } from 'node:http';
 import { withProjectLock } from '../shared/lock.js';
 import type EventLog from '../events/EventLog.js';
 import type TaskStore from '../tasks/TaskStore.js';
-import type { TaskEventData } from '../tasks/TaskStore.js';
+import type { TaskEventData } from '../events/types.js';
 import { StreamResponse, Task, isInterruptedState, isTerminalState } from './types.js';
 import { RpcId, rpcResult } from './jsonrpc.js';
 import { stripStreamResponse } from './visibility.js';

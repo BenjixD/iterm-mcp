@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
+import { ATTENTION_KINDS } from './types.js';
 import { SHORT_STATES, TASK_STATES, toShortState, type TaskState } from '../a2a/types.js';
 
 /**
@@ -30,7 +31,7 @@ const workerPayloadSchema = {
     projectId: { type: 'string' },
     label: { type: 'string', description: 'The worker\'s label in the project.' },
     sessionId: { type: 'string', description: 'The worker\'s iTerm pane.' },
-    kind: { type: 'string', enum: ['approval', 'model-unavailable', 'exited', 'stopped', 'stalled'] },
+    kind: { type: 'string', enum: [...ATTENTION_KINDS] },
     state: { type: 'string', description: 'The pane state when it was seen.' },
     reason: { type: 'string', description: 'Why it needs attention, or the prompt it shows.' },
     confidence: { type: 'string', enum: ['confirmed'] },
@@ -38,7 +39,7 @@ const workerPayloadSchema = {
   required: ['projectId', 'label', 'sessionId', 'kind', 'state', 'confidence'],
 };
 
-/** Matches TaskEventData (src/TaskStore.ts). */
+/** Matches TaskEventData (events/types.ts). */
 const taskPayloadSchema = {
   type: 'object',
   properties: {

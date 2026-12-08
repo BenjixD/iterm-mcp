@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildContextMessage, refreshCard } from '../projects/agentCard.js';
 import EventLog from '../events/EventLog.js';
+import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { ProjectSession } from '../projects/ProjectStore.js';
 import TaskStore from '../tasks/TaskStore.js';
@@ -172,7 +173,8 @@ export function createRemoteGateway(deps: RemoteGatewayDeps & RemoteGatewayExtra
     try {
       store.update(projectId, task.id, { by: 'system', message: `Lost contact with ${label} after ${entry.failures} failed attempts: ${describe(error)}` });
       store.update(projectId, task.id, { by: 'system', stalled: true });
-      events.append(projectId, 'worker.attention', { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' });
+      const attention: WorkerEventData = { projectId, label, sessionId: `remote:${label}`, kind: 'stalled', state: 'remote', reason: task.id, confidence: 'confirmed' };
+      events.append(projectId, 'worker.attention', { ...attention });
     } catch {
       // The task changed under us; the next failure tries again.
     }
