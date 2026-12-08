@@ -1,36 +1,31 @@
 import { describe, expect, test } from '@jest/globals';
-import { countSpawns, recordSpawn, totalSpawns } from '../../src/Spawns.js';
+import { countSpawns, recordSpawn } from '../../src/Spawns.js';
 import { buildTraceEntry } from '../../src/Trace.js';
 
 describe('countSpawns', () => {
   test('counts what is spawned inside the call, across awaits, and nothing from outside', async () => {
     recordSpawn('ps');
-    const { counts, value } = await countSpawns(async () => {
+    const counts = {};
+    const value = await countSpawns(async () => {
       recordSpawn('osascript');
       await new Promise(resolve => setTimeout(resolve, 5));
       recordSpawn('osascript');
       recordSpawn('ps');
       return 'done';
-    });
+    }, counts);
     expect(value).toBe('done');
     expect(counts).toEqual({ osascript: 2, ps: 1 });
   });
 
-  test('concurrent calls are counted apart, and the total adds them up', async () => {
-    const before = totalSpawns().osascript ?? 0;
-    const [a, b] = await Promise.all([
-      countSpawns(async () => { recordSpawn('osascript'); await new Promise(r => setTimeout(r, 5)); recordSpawn('osascript'); }),
-      countSpawns(async () => { await new Promise(r => setTimeout(r, 2)); recordSpawn('osascript'); }),
+  test('concurrent calls are counted apart', async () => {
+    const a = {};
+    const b = {};
+    await Promise.all([
+      countSpawns(async () => { recordSpawn('osascript'); await new Promise(r => setTimeout(r, 5)); recordSpawn('osascript'); }, a),
+      countSpawns(async () => { await new Promise(r => setTimeout(r, 2)); recordSpawn('osascript'); }, b),
     ]);
-    expect(a.counts).toEqual({ osascript: 2 });
-    expect(b.counts).toEqual({ osascript: 1 });
-    expect(totalSpawns().osascript).toBe(before + 3);
-  });
-
-  test('counts into a given object, for callers that report them later', async () => {
-    const into = {};
-    await countSpawns(async () => recordSpawn('opencode'), into);
-    expect(into).toEqual({ opencode: 1 });
+    expect(a).toEqual({ osascript: 2 });
+    expect(b).toEqual({ osascript: 1 });
   });
 });
 

@@ -62,7 +62,7 @@ export function opencodeModelRef(model: string): OpencodeModelRef {
   return { providerID, id, ...(variant ? { variant } : {}) };
 }
 
-export type ModelCheck =
+type ModelCheck =
   | { ok: true; model: string; replaced?: boolean }
   | { ok: false; suggestions: string[] };
 
@@ -90,6 +90,21 @@ export function checkOpencodeModel(model: string, available: string[]): ModelChe
   const kin = startingWith(family);
   const vendor = kin.length ? kin : startingWith(family.split('-')[0]);
   return { ok: false, suggestions: (vendor.length ? vendor : listed).slice(0, 8) };
+}
+
+/**
+ * The model to start or switch an opencode agent on in `directory`, given the
+ * models opencode allows there: the one asked for, or the same model through
+ * another allowed provider (with a warning). Throws, listing alternatives,
+ * if it is not available at all.
+ */
+export function allowedOpencodeModel(model: string, available: string[], directory: string): { model: string; warning?: string } {
+  const check = checkOpencodeModel(model, available);
+  if (!check.ok) {
+    throw new Error(`The model ${model} is not available to opencode in ${directory} (its config may not allow that provider; see \`opencode models\` there). Pick one of: ${check.suggestions.join(', ')}`);
+  }
+  if (!check.replaced) return { model };
+  return { model: check.model, warning: `${model} is not available in ${directory}, so the same model through another provider is used: ${check.model}.` };
 }
 
 export interface ProcessEntry {

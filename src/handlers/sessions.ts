@@ -1,16 +1,13 @@
 import SessionManager from "../SessionManager.js";
-import { WorkerLayout } from "../Layout.js";
 import { normalizeSessionId, ownSessionId } from "../ItermScript.js";
 import ProjectStore from "../ProjectStore.js";
 import { paneRow } from "../Replies.js";
-import { Handler, dropTokensOfPanes, optionalString, text, toCreateOptions } from "./shared.js";
+import { Handler, forgetClosedPanes, optionalString, parseLayout, requireSessionId, text, toCreateOptions } from "./shared.js";
 
 export const createSession: Handler = async (args) => {
   const manager = new SessionManager();
   if (args.workers !== undefined) {
-    const layout = optionalString(args.layout) as WorkerLayout | "auto" | undefined;
-    if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
-    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout, sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile) });
+    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout: parseLayout(args.layout), sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile) });
     const where = r.addedTo
       ? `next to worker pane ${r.addedTo}, in the same group`
       : r.layout === "window"
@@ -23,13 +20,7 @@ export const createSession: Handler = async (args) => {
   const where = result.location === "current"
     ? `Split the original pane (session ${result.sessions[0].sessionId}, kept at row 0, column 0) into a ${result.rows}x${result.columns} grid in window ${result.windowId}. The original pane is still active; if it is your own pane, do not launch agents or type into it.${fallback}`
     : `Created a new ${result.location} (window id ${result.windowId}) with a ${result.rows}x${result.columns} grid. The top-left pane is now active.`;
-
-  return {
-    content: [{
-      type: "text",
-      text: `${where}\n${JSON.stringify(result.sessions)}`
-    }]
-  };
+  return text(`${where}\n${JSON.stringify(result.sessions)}`);
 };
 
 export const listSessions: Handler = async (args) => {
@@ -52,20 +43,10 @@ export const listSessions: Handler = async (args) => {
 };
 
 export const closeSession: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) {
-    throw new Error("sessionId is required");
-  }
-  const manager = new SessionManager();
-  await manager.closeSession(sessionId);
-  new ProjectStore().forgetAgentPanes([sessionId]);
-  dropTokensOfPanes(new ProjectStore(), [sessionId]);
-  return {
-    content: [{
-      type: "text",
-      text: "Closed."
-    }]
-  };
+  const sessionId = requireSessionId(args);
+  await new SessionManager().closeSession(sessionId);
+  forgetClosedPanes([sessionId]);
+  return text("Closed.");
 };
 
 export const createSessions: Handler = async (args) => {
@@ -78,9 +59,8 @@ export const createSessions: Handler = async (args) => {
 export const closeSessions: Handler = async (args) => {
   const ids = Array.isArray(args.sessionIds) ? args.sessionIds.map((v: unknown) => normalizeSessionId(v) ?? "") : [];
   const results = await new SessionManager().closeSessions(ids);
-  new ProjectStore().forgetAgentPanes(results.filter(r => r.ok).map(r => r.sessionId));
-  dropTokensOfPanes(new ProjectStore(), results.filter(r => r.ok).map(r => r.sessionId));
-  const ok = results.filter(r => r.ok).length;
+  const closed = results.filter(r => r.ok);
+  forgetClosedPanes(closed.map(r => r.sessionId));
   const notable = results.filter(r => !r.ok || r.alreadyClosed);
-  return text(`Closed ${ok} of ${results.length} session(s).${notable.length ? `\n${JSON.stringify(notable)}` : ""}`);
+  return text(`Closed ${closed.length} of ${results.length} session(s).${notable.length ? `\n${JSON.stringify(notable)}` : ""}`);
 };

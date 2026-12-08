@@ -7,21 +7,32 @@ import SessionIO from "../SessionIO.js";
 import AgentPanes from "../AgentPanes.js";
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from "../a2a/remote.js";
-import { launchFanout, type FanoutEntry, type FanoutOptions, type TaskSendOutcome } from "../Fanout.js";
-import { Handler, agentPaneIds, markOtherTabs, optionalString, text, toLaunchOptions } from "./shared.js";
+import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../Fanout.js";
+import { Handler, agentPaneIds, markOtherTabs, optionalString, parseLayout, requireSessionId, text, toLaunchOptions } from "./shared.js";
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;
+
+/** The panes (of `ids`) whose agent has taken over the foreground, once all have or AGENT_START_WAIT_MS has passed. */
+async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
+  const panes = new AgentPanes();
+  const deadline = Date.now() + AGENT_START_WAIT_MS;
+  let down = new Set(ids);
+  while (down.size > 0) {
+    down = await panes.exitedMany([...down]);
+    if (down.size === 0 || Date.now() >= deadline) break;
+    await new Promise(resolve => setTimeout(resolve, 500));
+  }
+  return new Set(ids.filter(id => !down.has(id)));
+}
 
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
     ? args.agents.map((a: any) => ({ ...toLaunchOptions(a), sessionId: normalizeSessionId(a?.sessionId), task: optionalString(a?.task) }))
     : [];
   const launcher = new AgentLauncher();
-  const layout = optionalString(args.layout) as FanoutOptions["layout"];
-  if (layout && !["auto", "side", "bottom", "window"].includes(layout)) throw new Error('layout must be "auto", "side", "bottom" or "window"');
   const flow = await launchFanout(entries, {
-    layout,
+    layout: parseLayout(args.layout),
     addTo: normalizeSessionId(args.addTo),
     orchestratorSessionId: normalizeSessionId(args.orchestratorSessionId),
   }, {
@@ -32,17 +43,7 @@ export const launchAgents: Handler = async (args) => {
     launchMany: list => launcher.launchMany(list),
     closePanes: async ids => { await new SessionManager().closeSessions(ids); },
     briefDelivery: id => launcher.briefDelivery(id),
-    agentsUp: async ids => {
-      const panes = new AgentPanes();
-      const deadline = Date.now() + AGENT_START_WAIT_MS;
-      let down = new Set(ids);
-      while (down.size > 0) {
-        down = await panes.exitedMany([...down]);
-        if (down.size === 0 || Date.now() >= deadline) break;
-        await new Promise(resolve => setTimeout(resolve, 500));
-      }
-      return new Set(ids.filter(id => !down.has(id)));
-    },
+    agentsUp: panesWithAgentUp,
     wait: async ids => {
       const results = await new SessionIO().wait({
         sessionIds: ids, timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, returnOnApproval: true,
@@ -53,6 +54,11 @@ export const launchAgents: Handler = async (args) => {
     },
     sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
   });
+  return text(fanoutReply(flow, entries.some(a => a.projectId)));
+};
+
+/** launch_agents' reply: what started, what each agent needs next, and per-agent results as JSON. */
+function fanoutReply(flow: FanoutResult, registered: boolean): string {
   const results = flow.entries.map(e => e.launch);
   const ok = results.filter(r => r.ok).length;
   const brief = flow.entries.map(e => {
@@ -73,12 +79,11 @@ export const launchAgents: Handler = async (args) => {
     : "";
   const followUp = tasked ? "" : " wait_for_sessions to check they came up (they may stop at a trust or permission prompt).";
   const taskNote = tasked ? ` ${flow.entries.filter(e => e.task && "taskId" in e.task && e.task.taskId).length} task(s) sent.` : "";
-  return text(`${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${entries.some(a => a.projectId) ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(brief)}`);
-};
+  return `${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${registered ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(brief)}`;
+}
 
 export const launchAgent: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const result = await new AgentLauncher().launch(toLaunchOptions(args));
   if (result.problem) {
     return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
@@ -87,8 +92,7 @@ export const launchAgent: Handler = async (args) => {
 };
 
 export const relaunchAgent: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const result = await new AgentLauncher().relaunch({
     sessionId,
     projectId: optionalString(args.projectId),
@@ -108,8 +112,7 @@ export const relaunchAgent: Handler = async (args) => {
 };
 
 export const setAgentModel: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const when = optionalString(args.when);
   if (when !== undefined && when !== "now" && when !== "after-task" && when !== "cancel") throw new Error('when must be "now", "after-task" or "cancel"');
   if (when === "cancel") {

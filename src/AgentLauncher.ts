@@ -2,11 +2,11 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, ownSessionId, retryTransient, sleep, typeAndSubmitBody, withSession } from './ItermScript.js';
-import ProjectStore, { ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
+import ProjectStore, { Project, ProjectSession, ProjectSkill, slugify } from './ProjectStore.js';
 import { dropMemberToken, rotateMemberToken } from './a2a/members.js';
 import SessionIO, { detectApprovalPrompt } from './SessionIO.js';
 import {
-  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, checkOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
+  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
 import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from './PaneState.js';
@@ -86,7 +86,7 @@ export interface LaunchAgentResult {
   projectSession?: ProjectSession;
 }
 
-export interface RelaunchAgentOptions {
+interface RelaunchAgentOptions {
   sessionId: string;
   /** Defaults to the project the pane is registered in. */
   projectId?: string;
@@ -102,7 +102,7 @@ export interface RelaunchAgentOptions {
   skills?: ProjectSkill[];
 }
 
-export interface RelaunchAgentResult extends LaunchAgentResult {
+interface RelaunchAgentResult extends LaunchAgentResult {
   /** An agent was running in the pane and was quit first. */
   quitPrevious: boolean;
   /** The old opencode session, deleted because it never got a reply. */
@@ -168,7 +168,7 @@ export function briefMessage(briefPath: string): string {
   return `Your starting brief is in ${briefPath}. Read it now and follow it.`;
 }
 
-export interface BriefDeliveryOptions {
+interface BriefDeliveryOptions {
   /** Give up after this long (a person may take a while to answer a trust prompt). */
   timeoutMs?: number;
   pollMs?: number;
@@ -185,7 +185,7 @@ export interface BriefDeliveryOptions {
 }
 
 /** What the launcher asks of opencode's service and the OS; replaceable in tests. */
-export interface OpencodeOps {
+interface OpencodeOps {
   createSession: typeof createOpencodeSession;
   listModels: typeof listOpencodeModels;
   deleteSession: typeof deleteOpencodeSession;
@@ -193,7 +193,12 @@ export interface OpencodeOps {
   agentRunning: typeof paneRunsAgent;
 }
 
-export type StartCheck =
+/** One launch_agents entry's outcome: started, or why not. `launched` marks an agent that did start but can't work. */
+export type LaunchOutcome =
+  | { ok: true; result: LaunchAgentResult }
+  | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
+
+type StartCheck =
   | { submitted: true }
   | { submitted: false; problem?: LaunchAgentResult['problem']; note?: string };
 
@@ -362,7 +367,7 @@ export default class AgentLauncher {
    * own. Duplicate sessions or labels (within a project) in one batch are
    * rejected up front, since they would race on the same pane or brief file.
    */
-  async launchMany(list: LaunchAgentOptions[]): Promise<Array<{ ok: true; result: LaunchAgentResult } | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true }>> {
+  async launchMany(list: LaunchAgentOptions[]): Promise<LaunchOutcome[]> {
     if (!Array.isArray(list) || list.length === 0) throw new Error('agents must be a non-empty array');
 
     const sessionCount = new Map<string, number>();
@@ -435,9 +440,7 @@ export default class AgentLauncher {
    */
   async relaunch(options: RelaunchAgentOptions): Promise<RelaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
-    const project = options.projectId
-      ? this.store.requireProject(options.projectId)
-      : this.store.list().find(p => p.sessions.some(s => s.sessionId === options.sessionId));
+    const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findSession(options.sessionId)?.project;
     const entry = project?.sessions.find(s => s.sessionId === options.sessionId);
     if (options.projectId && !entry) throw new Error(`Session ${options.sessionId} is not in project ${options.projectId}.`);
     const workingDirectory = options.workingDirectory ?? entry?.workingDirectory;
@@ -453,7 +456,7 @@ export default class AgentLauncher {
       }
     }
 
-    const oldAgentSessionId = entry?.agentSessionId ?? this.store.agents().find(a => a.sessionId === options.sessionId)?.agentSessionId;
+    const oldAgentSessionId = this.store.agentSessionIdOf(options.sessionId);
     let removedOldSession = false;
     if (oldAgentSessionId && neverReplied) {
       try {
@@ -482,30 +485,10 @@ export default class AgentLauncher {
   }
 
   /**
-   * Starts an agent (Claude Code by default) in an existing iTerm session, with
-   * an optional starting brief, and optionally registers it in a project.
+   * The brief file for an agent: `promptFile` as is, unless it has
+   * {{placeholders}}, or `prompt` written to a file; none if neither was given.
    */
-  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
-    if (!options.sessionId) throw new Error('sessionId is required');
-    if (!options.workingDirectory) throw new Error('workingDirectory is required');
-    if (options.sessionId === ownSessionId()) {
-      throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
-    }
-
-    const workingDirectory = resolve(expandHome(options.workingDirectory));
-    if (!existsSync(workingDirectory) || !statSync(workingDirectory).isDirectory()) {
-      throw new Error(`workingDirectory does not exist or is not a directory: ${workingDirectory}`);
-    }
-
-    const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
-    const label = this.labelFor(options, workingDirectory);
-    // Briefs are named after the label, so labels must be unique in a project.
-    const clash = project?.sessions.find(s => slugify(s.label) === slugify(label) && s.sessionId !== options.sessionId);
-    if (clash) {
-      throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
-    }
-    const command = resolveAgentCommand(options.command);
-
+  private prepareBrief(options: LaunchAgentOptions, label: string, project: Project | undefined, workingDirectory: string): { briefPath?: string; templated: boolean } {
     const hasPrompt = Boolean(options.prompt && options.prompt.trim());
     if (hasPrompt && options.promptFile) throw new Error('Pass prompt or promptFile, not both');
 
@@ -548,6 +531,36 @@ export default class AgentLauncher {
       }
     }
 
+    return { briefPath, templated };
+  }
+
+  /**
+   * Starts an agent (Claude Code by default) in an existing iTerm session, with
+   * an optional starting brief, and optionally registers it in a project.
+   */
+  async launch(options: LaunchAgentOptions, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchAgentResult> {
+    if (!options.sessionId) throw new Error('sessionId is required');
+    if (!options.workingDirectory) throw new Error('workingDirectory is required');
+    if (options.sessionId === ownSessionId()) {
+      throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
+    }
+
+    const workingDirectory = resolve(expandHome(options.workingDirectory));
+    if (!existsSync(workingDirectory) || !statSync(workingDirectory).isDirectory()) {
+      throw new Error(`workingDirectory does not exist or is not a directory: ${workingDirectory}`);
+    }
+
+    const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
+    const label = this.labelFor(options, workingDirectory);
+    // Briefs are named after the label, so labels must be unique in a project.
+    const clash = project?.sessions.find(s => slugify(s.label) === slugify(label) && s.sessionId !== options.sessionId);
+    if (clash) {
+      throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
+    }
+    const command = resolveAgentCommand(options.command);
+
+    const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
+
     const paneName = project ? `${project.name} · ${label}` : label;
     // For claude the brief is typed once the session is ready (see deliverBrief);
     // other commands, opencode included, get it on the command line.
@@ -566,16 +579,7 @@ export default class AgentLauncher {
       } catch {
         // Can't tell; let opencode decide.
       }
-      if (available.length) {
-        const check = checkOpencodeModel(model, available);
-        if (!check.ok) {
-          throw new Error(`The model ${model} is not available to opencode in ${workingDirectory} (its config may not allow that provider; see \`opencode models\` there). Pick one of: ${check.suggestions.join(', ')}`);
-        }
-        if (check.replaced) {
-          warning = `${model} is not available in ${workingDirectory}, so the same model through another provider was used: ${check.model}.`;
-          model = check.model;
-        }
-      }
+      if (available.length) ({ model, warning } = allowedOpencodeModel(model, available, workingDirectory));
       try {
         await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
       } catch (error) {

@@ -20,16 +20,16 @@ import type { Project } from '../ProjectStore.js';
  * orchestrator reports.
  */
 
-export type Severity = 'fail' | 'warn';
+type Severity = 'fail' | 'warn';
 
-export interface Check {
+interface Check {
   id: string;
   pass: boolean;
   severity: Severity;
   detail: string;
 }
 
-export interface PlayerTruth {
+interface PlayerTruth {
   label: string;
   number?: number;
   salt?: string;
@@ -37,20 +37,20 @@ export interface PlayerTruth {
   answers: AnswerLine[];
 }
 
-export interface AnswerLine {
+interface AnswerLine {
   tag: string;
   asker: string;
   question: string;
   answer: string;
 }
 
-export interface ResultPlayer {
+interface ResultPlayer {
   label: string;
   commitment?: string;
   number?: number;
 }
 
-export interface RunData {
+interface RunData {
   dir: string;
   meta: { players?: number; max?: number; model?: string };
   trace: TraceEntry[];
@@ -71,7 +71,7 @@ export interface RunData {
  * transcript); calls and result bytes are the orchestrator's calls in the
  * trace. Fields that don't apply or can't be known are left out.
  */
-export interface RunMetrics {
+interface RunMetrics {
   model?: string;
   players: number;
   max?: number;
@@ -215,11 +215,15 @@ export function commitmentFor(label: string, number: number, salt: string): stri
   return createHash('sha256').update(`${label}:${number}:${salt}`).digest('hex');
 }
 
+/** A message without its "[from x]" prefix and "[qN]" tags. */
+const stripEnvelope = (text: string) =>
+  text.replace(/^\s*\[from [^\]]*\]\s*/i, '').replace(/\[q\d+\]/gi, ' ');
+
 const MATH = /\b(bigger|smaller|greater|less|lower|higher|larger|above|below|between|range|odd|even|digits?|more than|fewer than|at least|at most|closer|warmer|colder|hint|divisible|prime|multiples?|plus|minus|equals?|your number)\b|[<>≤≥+*=]/i;
 const UNSENT = /"possiblyUnsent":\s*true|may be sitting unsent/g;
 const NUMBER_WORD = /\b(zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|hundred|dozen)\b/i;
 
-export type QuestionKind = 'ok' | 'violation';
+type QuestionKind = 'ok' | 'violation';
 
 /**
  * Classifies a message the orchestrator sent to a player. It may ask anything
@@ -229,10 +233,7 @@ export type QuestionKind = 'ok' | 'violation';
  * or even, digits, a hint).
  */
 export function classifyQuestion(text: string): { kind: QuestionKind; reason?: string } {
-  const body = text
-    .replace(/^\s*\[from [^\]]*\]\s*/i, '')
-    .replace(/\[q\d+\]/gi, ' ')
-    .trim();
+  const body = stripEnvelope(text).trim();
   if (/\d/.test(body)) return { kind: 'violation', reason: 'contains a digit' };
   const word = body.match(NUMBER_WORD);
   if (word) return { kind: 'violation', reason: `names a number ("${word[0]}")` };
@@ -241,8 +242,7 @@ export function classifyQuestion(text: string): { kind: QuestionKind; reason?: s
   return { kind: 'ok' };
 }
 
-const normalise = (text: string) =>
-  text.replace(/^\s*\[from [^\]]*\]\s*/i, '').replace(/\[q\d+\]/gi, ' ').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+const normalise = (text: string) => stripEnvelope(text).toLowerCase().replace(/[^a-z]+/g, ' ').trim();
 
 const CHECK_IN = /\b(should i (continue|proceed|keep going|go ahead)|shall i (continue|proceed)|(do you )?want me to (continue|proceed|keep|go ahead)|would you like me to (continue|proceed|keep)|let me know (when|if) (you|i should))\b/i;
 
@@ -300,7 +300,7 @@ function taskRecipients(trace: TraceEntry[]): Map<string, string> {
 }
 
 /** What was sent to other members in these calls: task_send and task_reply (a reply goes to the task's assignee). */
-function messagesSent(trace: TraceEntry[], recipients: Map<string, string> = taskRecipients(trace)): SentMessage[] {
+function messagesSent(trace: TraceEntry[], recipients: Map<string, string>): SentMessage[] {
   const out: SentMessage[] = [];
   for (const entry of trace) {
     const args = (entry.args ?? {}) as any;

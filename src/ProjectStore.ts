@@ -17,10 +17,10 @@ import { buildAgentCards, buildContextMessage, writeRemoteCard, writeTeamArtifac
  * 'remote': an A2A agent outside iTerm (docs/a2a-phase2.md). It has no pane:
  * its sessionId is a placeholder `remote:<label>` and is never typed into.
  */
-export type SessionKind = 'agent' | 'shell' | 'remote';
+type SessionKind = 'agent' | 'shell' | 'remote';
 
 /** What iterm-mcp knows about a remote member. */
-export interface RemoteMember {
+interface RemoteMember {
   /** Its Agent Card URL, for an assignee we call. Absent for a remote that only sends (token holder). */
   cardUrl?: string;
   /** macOS Keychain item (service "iterm-mcp-a2a", account) holding the credential we send it. Never the credential itself. */
@@ -77,7 +77,7 @@ export interface Project {
  * An agent this server launched with a session id it chose (opencode), so a
  * call carrying that id can be traced to its pane, in a project or not.
  */
-export interface AgentRecord {
+interface AgentRecord {
   agentSessionId: string;
   /** The iTerm pane it runs in. */
   sessionId: string;
@@ -130,6 +130,15 @@ export default class ProjectStore {
 
   get(projectId: string): Project | undefined {
     return this.read().projects.find(p => p.id === projectId);
+  }
+
+  /** The project and member a pane is registered as, if it is in one. */
+  findSession(sessionId: string): { project: Project; session: ProjectSession } | undefined {
+    for (const project of this.list()) {
+      const session = project.sessions.find(s => s.sessionId === sessionId);
+      if (session) return { project, session };
+    }
+    return undefined;
   }
 
   requireProject(projectId: string): Project {
@@ -339,6 +348,11 @@ export default class ProjectStore {
 
   agents(): AgentRecord[] {
     return this.read().agents ?? [];
+  }
+
+  /** The opencode session id of the agent in a pane: from its project entry, else from the launch record. */
+  agentSessionIdOf(sessionId: string): string | undefined {
+    return this.findSession(sessionId)?.session.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
   }
 
   findAgent(agentSessionId: string): AgentRecord | undefined {

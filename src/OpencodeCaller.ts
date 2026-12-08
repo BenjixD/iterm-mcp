@@ -72,12 +72,12 @@ export interface CallerDeps {
  * a pane the orchestrator confirmed); "title" is a unique match of the
  * session title; "focus" is a guess.
  */
-export type CallerSource = 'registry' | 'title' | 'focus' | 'none';
+type CallerSource = 'registry' | 'title' | 'focus' | 'none';
 
 /** The sources `guess` can return; a registry hit never reaches it. */
 type GuessedSource = Exclude<CallerSource, 'registry'>;
 
-export interface ResolvedCaller {
+interface ResolvedCaller {
   pane: string | undefined;
   source: CallerSource;
 }
@@ -227,7 +227,7 @@ export async function listOpencodeModels(directory: string): Promise<string[]> {
   return stdout.split('\n').map(l => l.trim()).filter(l => /^[\w.~-]+\/\S+$/.test(l));
 }
 
-export interface OpencodeSessionInfo {
+interface OpencodeSessionInfo {
   model?: OpencodeModelRef;
   directory?: string;
 }
@@ -249,7 +249,7 @@ async function activeOpencodeSessions(): Promise<Set<string>> {
   return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
 }
 
-export interface TabCheck {
+interface TabCheck {
   /** The title of the session the pane shows, from its name. */
   showing: string;
   /** The title of the session the agent was launched on. */

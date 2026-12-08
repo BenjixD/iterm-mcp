@@ -1,13 +1,13 @@
 import TtyOutputReader from "../TtyOutputReader.js";
 import SessionManager from "../SessionManager.js";
-import { callerAgentSessionId, callerSource, normalizeSessionId, ownSessionId, paneFromItermSessionId } from "../ItermScript.js";
+import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../ItermScript.js";
 import { checkClaimedPane } from "../OpencodeCaller.js";
 import ProjectStore, { Project } from "../ProjectStore.js";
 import { scheduledSwitches } from "../ModelSwitcher.js";
 import { toolError } from "../ToolError.js";
 import { projectView, tidyPaneText } from "../Replies.js";
 import { dropMemberToken, ensureMemberToken } from "../a2a/members.js";
-import { Handler, optionalString, text } from "./shared.js";
+import { Handler, optionalString, requireSessionId, text } from "./shared.js";
 
 /** Adds live status (and optionally recent output) to each session in a project. */
 async function describeProject(project: Project, outputLines = 0) {
@@ -90,7 +90,7 @@ export const createProject: Handler = async (args) => {
     orchestratorAgentSessionId: orchestrator.agentSessionId,
   });
   ensureMemberToken(project.id, "orchestrator", projects.home);
-  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${new ProjectStore().teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}`);
+  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}`);
 };
 
 export const setProjectContext: Handler = async (args) => {
@@ -99,7 +99,7 @@ export const setProjectContext: Handler = async (args) => {
   return text(`Updated the context for project ${project.id}. Team file: ${store.teamFilePath(project.id)}.`);
 };
 
-export const listProjects: Handler = async (args) => {
+export const listProjects: Handler = async () => {
   const projects = new ProjectStore().list().map(p => ({
     id: p.id,
     name: p.name,
@@ -111,19 +111,19 @@ export const listProjects: Handler = async (args) => {
 };
 
 export const getProject: Handler = async (args) => {
-  const project = new ProjectStore().requireProject(String(args.projectId ?? ""));
+  const store = new ProjectStore();
+  const project = store.requireProject(String(args.projectId ?? ""));
   const outputLines = Math.max(0, Math.min(200, Number(args.outputLines) || 0));
   const described = await describeProject(project, outputLines);
   const ids = new Set(project.sessions.map(s => s.sessionId));
   const pending = scheduledSwitches().filter(s => ids.has(s.sessionId));
-  return text(JSON.stringify({ ...described, ...(pending.length ? { scheduledModelSwitches: pending } : {}), teamFile: new ProjectStore().teamFilePath(project.id) }));
+  return text(JSON.stringify({ ...described, ...(pending.length ? { scheduledModelSwitches: pending } : {}), teamFile: store.teamFilePath(project.id) }));
 };
 
 export const addSessionToProject: Handler = async (args) => {
   const store = new ProjectStore();
   const project = store.requireProject(String(args.projectId ?? ""));
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const kind = optionalString(args.kind);
   if (kind !== undefined && kind !== "agent" && kind !== "shell") {
     throw new Error('kind must be "agent" or "shell"');
@@ -148,8 +148,7 @@ export const addSessionToProject: Handler = async (args) => {
 };
 
 export const removeSessionFromProject: Handler = async (args) => {
-  const sessionId = normalizeSessionId(args.sessionId);
-  if (!sessionId) throw new Error("sessionId is required");
+  const sessionId = requireSessionId(args);
   const store = new ProjectStore();
   const projectId = String(args.projectId ?? "");
   const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
