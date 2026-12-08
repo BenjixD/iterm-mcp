@@ -1,42 +1,40 @@
 # Development
 
+For what each folder does and how requests flow, read [architecture.md](architecture.md). Tests: [test/README.md](../test/README.md).
+
 ```bash
 yarn install
-yarn run build   # tsc; `yarn run watch` rebuilds on change
+yarn build       # tsc; `yarn watch` rebuilds on change
+yarn typecheck   # type-checks src/ and test/
 yarn test
 ```
 
-Measure what agents pay for (tools/list, server instructions, skill
-descriptions every turn; skill files, team-file rules and sample tool replies
-when used), in bytes and ~tokens (bytes / 4). It runs offline, without iTerm,
-and gives the same yardstick before and after a change:
-```bash
-yarn measure             # builds first; --no-build to skip, --json for scripts
-```
+Before committing, build, typecheck and test must pass. The tests include a layer check (`test/unit/layers.test.ts`): a folder may import only from itself and the folders below it, and only through that folder's `index.ts`. Add a name to the `index.ts` when another folder needs it. A new import that points upward, or past an `index.ts`, fails the test. For import cycles run `npx madge --circular --extensions ts src`.
 
-End-to-end evals (on a Mac, from an iTerm2 pane): a headless orchestrator plays a multi-agent guessing game in real panes and a grader scores the run. See [evals/README.md](../evals/README.md).
-```bash
-evals/run.sh --players 3
-```
+## Measuring token cost
 
-Routing evals run realistic prompts headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open), checking whether the agent picks iTerm workers or a subagent and how many workers it proposes. See [evals/routing/RESULTS.md](../evals/routing/RESULTS.md).
-```bash
-node evals/routing/run.mjs --cli opencode --repeat 3
-node evals/routing/run.mjs --cli opencode --sizing
-```
+`yarn measure` reports what agents pay for (the tool list, server instructions and skill descriptions every turn; skill files, team-file rules and sample tool replies when used), in bytes and ~tokens (bytes / 4). It runs offline, without iTerm, so you can compare before and after a change. `--no-build` skips the build; `--json` is for scripts.
 
-The server sends instructions in its initialize result (`src/instructions.ts`) that Claude Code and opencode put in the system prompt: when to use iTerm workers instead of built-in subagents. `ITERM_MCP_NO_INSTRUCTIONS=1` leaves them out.
+## Evals
 
-To keep the tool list small, `tools/list` leaves out `watch_project`, `add_remote_agent`, `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` (and the older `launch_agent` and `close_session`, which are folded into `launch_agents` and `close_sessions`). Set `ITERM_MCP_ALL_TOOLS=1` to list the five (needed for remote A2A agents); the server accepts all of them either way, so a client that already knows a name can still call it.
+Both need a Mac and iTerm2.
 
-`ITERM_MCP_TRACE=<file>` logs every tool call as one JSON line (with `spawns`: how many `osascript`, `ps` and `opencode` processes the call started). Agents started with `launch_agents` inherit `ITERM_MCP_TRACE`, `ITERM_MCP_HOME` and `ITERM_MCP_WORKER_MODEL`.
+- End-to-end: a headless orchestrator plays a multi-agent guessing game in real panes and a grader scores the run: `evals/run.sh --players 3`. See [evals/README.md](../evals/README.md).
+- Routing: realistic prompts run headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open), checking whether the agent picks iTerm workers or a subagent: `node evals/routing/run.mjs --cli opencode --repeat 3`. See [evals/routing/RESULTS.md](../evals/routing/RESULTS.md).
 
-#### Debugging
+## Environment variables
 
-Since MCP servers communicate over stdio, debugging can be challenging. We recommend using the [MCP Inspector](https://github.com/modelcontextprotocol/inspector), which is available as a package script:
+| Variable | Effect |
+| --- | --- |
+| `ITERM_MCP_HOME` | Where projects, tasks and tokens live (default `~/.iterm-mcp`). |
+| `ITERM_MCP_TRACE=<file>` | Logs every tool call as one JSON line, with how many `osascript`, `ps` and `opencode` processes it started. |
+| `ITERM_MCP_ALL_TOOLS=1` | Lists the rarely used tools too (`watch_project` and the remote-agent and token tools, see `RARE_TOOLS` in `src/mcp/toolSchemas.ts`). The server accepts them either way. |
+| `ITERM_MCP_NO_INSTRUCTIONS=1` | Leaves out the server instructions that tell the client when to use iTerm workers (`src/mcp/instructions.ts`). |
+| `ITERM_MCP_DRY_RUN=1` | Tool calls run nothing and answer that they were skipped (used by the routing evals). |
+| `ITERM_MCP_WORKER_MODEL`, `ITERM_MCP_AGENT_COMMAND` | Default model and command for launched agents. |
 
-```bash
-yarn run inspector
-```
+Agents started with `launch_agents` inherit `ITERM_MCP_HOME`, `ITERM_MCP_TRACE` and `ITERM_MCP_WORKER_MODEL`.
 
-The Inspector will provide a URL to access debugging tools in your browser.
+## Debugging
+
+MCP servers talk over stdio, so use the [MCP Inspector](https://github.com/modelcontextprotocol/inspector): `yarn inspector` prints a URL for its browser UI.

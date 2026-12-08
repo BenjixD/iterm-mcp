@@ -1,10 +1,14 @@
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { issueRemoteToken } from '../../../src/a2a/tokens.js';
+import { issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { join } from 'node:path';
-import { A2A_ERROR_CODES, ITERM_META, TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
-import type { UpdateTaskInput } from '../../../src/TaskStore.js';
-import { API, ORCH, client, makeWorld, userMessage } from './helpers.js';
+import { A2A_ERROR_CODES } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
+import type { UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
+import { buildAgentCard } from '../../../src/projects/agentCard.js';
+import type { Project } from '../../../src/projects/types.js';
+import { servedCard } from '../../../src/a2a/server.js';
+import { API, client, makeWorld, userMessage } from '../../helpers/a2a.js';
 
 /** JSON-RPC bodies and results: the shape is what each test checks. */
 type Json = Record<string, any>;
@@ -129,7 +133,7 @@ describe('auth and headers', () => {
   });
 
   test('a token for a member that left the roster is 401', async () => {
-    world.projects.removeSession('team', 'remote:guest');
+    world.projects.removeMember('team', 'remote:guest');
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(401);
   });
 
@@ -194,13 +198,13 @@ describe('malformed requests', () => {
 
 describe('SendMessage', () => {
   test('creates a task from the token holder to the URL label and nudges the pane', async () => {
-    const { result } = await send('Add retry to the client', { metadata: { from: 'orchestrator' }, message: { ...userMessage('Add retry to the client'), metadata: { [ITERM_META]: { from: 'orchestrator' } } } });
+    const { result } = await send('Add retry to the client', { metadata: { from: 'orchestrator' }, message: { ...userMessage('Add retry to the client'), metadata: { [TEAM_EXTENSION_URI]: { from: 'orchestrator' } } } });
     const task = result.task;
     expect(task).toMatchObject({ id: 'T-1', status: { state: 'TASK_STATE_SUBMITTED' } });
     expect(task.history[0]).toMatchObject({ role: 'ROLE_USER', parts: [{ text: 'Add retry to the client' }] });
-    expect(task.metadata[ITERM_META]).toEqual({ from: 'guest', to: 'api' });
+    expect(task.metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'guest', to: 'api' });
     const stored = world.store.get('team', 'T-1');
-    expect(stored!.metadata![ITERM_META]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
+    expect(stored!.metadata![TEAM_EXTENSION_URI]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
     expect(world.sent).toHaveLength(1);
     expect(world.sent[0].sessionId).toBe(API);
     expect(world.sent[0].text).toMatch(/^\[from guest\] T-1: Add retry to the client \(task_get T-1\)$/);
@@ -214,7 +218,7 @@ describe('SendMessage', () => {
 
   test('to the orchestrator: a task, and no nudge', async () => {
     const { result } = await send('A question', {}, { label: 'orchestrator' });
-    expect(result.task.metadata[ITERM_META].to).toBe('orchestrator');
+    expect(result.task.metadata[TEAM_EXTENSION_URI].to).toBe('orchestrator');
     expect(world.sent).toHaveLength(0);
   });
 
@@ -271,7 +275,7 @@ describe('SendMessage', () => {
     const { result } = await send('30s', { message: userMessage('30s', { taskId: 'T-1' }) });
     expect(result.task.status.state).toBe('TASK_STATE_WORKING');
     expect(result.task.history.map((m: Json) => m.parts[0].text)).toEqual(['Do it', '30s or 60s?', '30s']);
-    expect(result.task.history[2].metadata[ITERM_META]).toEqual({ from: 'guest' });
+    expect(result.task.history[2].metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'guest' });
     expect(world.sent.at(-1)!.text).toMatch(/^\[from guest\] T-1 reply: 30s /);
   });
 
@@ -289,7 +293,7 @@ describe('SendMessage', () => {
   });
 
   test('to a remote member with a card URL it goes through the gateway', async () => {
-    world.projects.addSession('team', { sessionId: 'remote:cloud', label: 'cloud', kind: 'remote', remote: { cardUrl: 'https://cloud.example/card.json' } });
+    world.projects.addMember('team', { sessionId: 'remote:cloud', label: 'cloud', kind: 'remote', remote: { cardUrl: 'https://cloud.example/card.json' } });
     world.store.create('team', { from: 'guest', to: 'cloud', message: 'mirrored' });
     await world.server.close();
     world.gateway.send = async (input) => { world.gatewayCalls.push(['send', input]); return { taskId: 'T-1', remoteTaskId: 'r-1' }; };
@@ -313,10 +317,10 @@ describe('visibility', () => {
     world.store.update('team', 'T-1', { by: 'system', stalled: true });
     const { body } = await c.call('GetTask', { id: 'T-1' });
     const task = body.result;
-    expect(task.metadata).toEqual({ [ITERM_META]: { from: 'guest', to: 'api' } });
+    expect(task.metadata).toEqual({ [TEAM_EXTENSION_URI]: { from: 'guest', to: 'api' } });
     expect(JSON.stringify(task)).not.toMatch(/toSessionId|stalled|projectId|createdAt|API-PANE/);
-    expect(task.status.message.metadata).toEqual({ [ITERM_META]: { from: 'api' } });
-    expect(task.history[1].metadata).toEqual({ [ITERM_META]: { from: 'api' } });
+    expect(task.status.message.metadata).toEqual({ [TEAM_EXTENSION_URI]: { from: 'api' } });
+    expect(task.history[1].metadata).toEqual({ [TEAM_EXTENSION_URI]: { from: 'api' } });
   });
 
   test('a task between other members is invisible to GetTask, ListTasks and CancelTask', async () => {
@@ -431,7 +435,7 @@ describe('streaming', () => {
     worker('T-1', { state: 'TASK_STATE_COMPLETED', message: 'Done' });
     const rest = await s.all();
     expect(JSON.stringify(rest)).not.toMatch(/toSessionId|API-PANE|projectId/);
-    expect(rest[0].result.statusUpdate.status.message.metadata).toEqual({ [ITERM_META]: { from: 'api' } });
+    expect(rest[0].result.statusUpdate.status.message.metadata).toEqual({ [TEAM_EXTENSION_URI]: { from: 'api' } });
   });
 
   test('SendStreamingMessage with an error before the stream starts answers a plain JSON-RPC error', async () => {
@@ -616,29 +620,9 @@ describe('admin endpoints', () => {
     expect(await ok.json()).toEqual({ ok: true, pid: process.pid });
   });
 
-  test('route to the gateway', async () => {
-    const reply = await admin('/_admin/remote/reply', { projectId: 'team', from: 'orchestrator', taskId: 'R-1', message: 'ok' });
-    expect(await reply.json()).toEqual({ ok: true });
-    await admin('/_admin/remote/cancel', { projectId: 'team', from: 'orchestrator', taskId: 'R-1' });
-    await admin('/_admin/remote/refresh-card', { projectId: 'team', label: 'cloud' });
-    expect(world.gatewayCalls.map(c => c[0])).toEqual(['reply', 'cancel', 'refresh']);
-    expect(world.gatewayCalls[2][1]).toEqual(['team', 'cloud']);
-  });
-
-  test('send returns the gateway result, and errors become { error, a2aError }', async () => {
-    const failed = await admin('/_admin/remote/send', { projectId: 'team', from: 'orchestrator', to: 'cloud', message: 'hi' });
-    expect(failed.status).toBe(400);
-    expect(await failed.json()).toEqual({ error: 'fake gateway', a2aError: 'UnsupportedOperationError' });
-    world.gateway.send = async () => ({ taskId: 'R-1', remoteTaskId: 'abc' });
-    const ok = await admin('/_admin/remote/send', { projectId: 'team', from: 'orchestrator', to: 'cloud', message: 'hi' });
-    expect(await ok.json()).toEqual({ taskId: 'R-1', remoteTaskId: 'abc' });
-    world.gateway.send = async () => { throw new Error('boom'); };
-    expect((await admin('/_admin/remote/send', { projectId: 'team', from: 'a', to: 'b', message: 'c' })).status).toBe(500);
-  });
-
-  test('a missing field is 400, an unknown endpoint 404', async () => {
-    expect((await admin('/_admin/remote/send', { projectId: 'team' })).status).toBe(400);
+  test('an unknown endpoint is 404', async () => {
     expect((await admin('/_admin/nope', {})).status).toBe(404);
+    expect((await admin('/_admin/remote/send', { projectId: 'team' })).status).toBe(404);
   });
 });
 
@@ -657,5 +641,31 @@ describe('open request limit', () => {
     world.store.update('team', 'T-1', { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'done' });
     expect((await held).status).toBe(200);
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(200);
+  });
+});
+
+describe('the served card', () => {
+  const project: Project = { id: 'team', name: 'Team', createdAt: 't', sessions: [{ sessionId: 'A', label: 'api', kind: 'agent', addedAt: 't' }] };
+
+  test('lists only the JSON-RPC interface, at the daemon address', () => {
+    const stored = buildAgentCard(project, project.sessions[0]);
+    const served = servedCard(stored, 4242, 'team', 'api');
+    expect(served.supportedInterfaces).toEqual([{ url: 'http://127.0.0.1:4242/p/team/agents/api/', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }]);
+    expect(stored.supportedInterfaces.map(i => i.protocolBinding)).toEqual(['JSONRPC']);
+    expect(stored.capabilities.streaming).toBe(false);
+    expect(served.capabilities.streaming).toBe(true);
+    expect(served.skills).toEqual(stored.skills);
+  });
+
+  test('replaces an old JSON-RPC interface instead of listing it twice', () => {
+    const stored = servedCard(buildAgentCard(project, project.sessions[0]), 1111, 'team', 'api');
+    const served = servedCard(stored, 2222, 'team', 'api');
+    expect(served.supportedInterfaces.filter(i => i.protocolBinding === 'JSONRPC')).toHaveLength(1);
+    expect(served.supportedInterfaces[0].url).toContain(':2222/');
+  });
+
+  test('encodes labels in the URL', () => {
+    const served = servedCard(buildAgentCard(project, project.sessions[0]), 1, 'team', 'a b');
+    expect(served.supportedInterfaces[0].url).toBe('http://127.0.0.1:1/p/team/agents/a%20b/');
   });
 });

@@ -73,12 +73,12 @@
 
     <rect class="mod" x="490" y="218" width="320" height="58" rx="6" stroke="#9db6ea"/>
     <text x="502" y="238" class="t" font-weight="600">Pane I/O</text>
-    <text x="502" y="255" class="s">ItermScript · CommandExecutor · TtyOutputReader</text>
-    <text x="502" y="270" class="s">PaneState · SessionIO: batched reads, tidied output</text>
+    <text x="502" y="255" class="s">applescript · TerminalWriter · TerminalReader</text>
+    <text x="502" y="270" class="s">paneState · PaneWaiter: batched reads, tidied output</text>
 
     <rect class="mod" x="490" y="286" width="320" height="58" rx="6" stroke="#9db6ea"/>
     <text x="502" y="306" class="t" font-weight="600">Agent launch</text>
-    <text x="502" y="323" class="s">AgentLauncher · Fanout · ModelSwitcher · OpencodeCaller</text>
+    <text x="502" y="323" class="s">AgentLauncher · fanout · ModelSwitcher · opencodeCaller</text>
     <text x="502" y="338" class="s">briefs, trust/permission prompt detection, relaunch</text>
 
     <rect class="mod" x="490" y="354" width="320" height="58" rx="6" stroke="#9db6ea"/>
@@ -119,7 +119,7 @@
     <text x="937" y="354" class="s">pane health every 4 s: 1 osascript + 1 ps for all panes</text>
 
     <rect class="mod" x="925" y="374" width="310" height="48" rx="6" stroke="#8fd1aa"/>
-    <text x="937" y="393" class="t" font-weight="600">Follower + SSE</text>
+    <text x="937" y="393" class="t" font-weight="600">TaskFollower + SSE</text>
     <text x="937" y="410" class="s">tracks tasks given to remote agents; task streams</text>
   </g>
 

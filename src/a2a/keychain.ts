@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process';
 
 /**
- * Credentials we hold for remote A2A agents (docs/a2a-phase2.md, section 3)
- * live in the macOS Keychain, not in projects.json: one generic password per
- * credential, service "iterm-mcp-a2a", account = the credential ref stored
+ * Credentials we hold for remote A2A agents live in the macOS Keychain, not
+ * in projects.json: one generic password per credential, service "iterm-mcp-a2a", account = the credential ref stored
  * with the member. The secret is never logged, returned by a tool or put in
  * an error message, and never in a command line (visible in `ps`): it is
  * written to the stdin of `security -i`.
@@ -18,7 +17,7 @@ interface RunResult {
 }
 
 /** Runs `security` with these arguments, writing `input` to its stdin if given. Tests inject a fake. */
-export type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
+type SecurityRunner = (args: string[], input?: string) => Promise<RunResult>;
 
 const runSecurity: SecurityRunner = (args, input) =>
   new Promise(resolve => {

@@ -1,0 +1,44 @@
+import type { TaskState } from '../protocol/index.js';
+import type { PaneStatus } from '../terminal/index.js';
+
+/**
+ * What the two kinds of events in a project's event log carry (EventLog stores
+ * them, Events serves them, TaskStore and WorkerMonitor write them).
+ */
+
+/** Why a worker.attention event was raised. */
+export const ATTENTION_KINDS = ['approval', 'model-unavailable', 'exited', 'stopped', 'stalled'] as const;
+type AttentionKind = (typeof ATTENTION_KINDS)[number];
+
+/** Data of a `worker.attention` event. */
+export interface WorkerEventData {
+  projectId: string;
+  label: string;
+  sessionId: string;
+  /** What happened. */
+  kind: AttentionKind;
+  /** The pane's status when it was seen; 'remote' for a remote agent, which has no pane. */
+  state: PaneStatus | 'remote';
+  /** Why the pane is in this state, or the prompt it shows (for stalled: the task id). */
+  reason?: string;
+  /** Always "confirmed": seen on two polls in a row. */
+  confidence: 'confirmed';
+}
+
+/** Data of the `task.updated` event written to the project's EventLog on every create and update. */
+export interface TaskEventData {
+  projectId: string;
+  taskId: string;
+  contextId: string;
+  /** The task's status after the change (A2A TaskStatusUpdateEvent.status). */
+  status: { state: TaskState; timestamp: string };
+  from: string;
+  to: string;
+  /** Who made this change. */
+  by: string;
+  /** First line of the message this change added, cut to ~120 chars. */
+  summary?: string;
+  /** artifactIds and names added by this change. */
+  artifacts?: Array<{ artifactId: string; name?: string }>;
+  stalled?: boolean;
+}

@@ -2,16 +2,17 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
-import TaskStore from '../../../src/TaskStore.js';
-import EventLog from '../../../src/EventLog.js';
-import { A2A_ERROR_CODES, ITERM_META } from '../../../src/A2ATypes.js';
-import { memberExecutorUrl } from '../../../src/a2a/contracts.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import EventLog from '../../../src/events/EventLog.js';
+import { A2A_ERROR_CODES } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
+import { memberExecutorUrl } from '../../../src/protocol/contracts.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
-import { TokenStore, issueRemoteToken } from '../../../src/a2a/tokens.js';
-import { userMessage } from './helpers.js';
-import type { RemoteGateway } from '../../../src/a2a/contracts.js';
-import type { OutgoingMessage } from '../../../src/SessionIO.js';
+import { TokenStore, issueRemoteToken } from '../../../src/auth/TokenStore.js';
+import { userMessage } from '../../helpers/a2a.js';
+import type { RemoteGateway } from '../../../src/protocol/contracts.js';
+import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
 
 const ORCH = 'ORCH-PANE';
 const API = 'API-PANE';
@@ -35,7 +36,6 @@ const gateway = (): RemoteGateway => ({
   send: async () => { throw new Error('UnsupportedOperationError: fake gateway'); },
   reply: async () => {},
   cancel: async () => {},
-  refreshCard: async () => {},
   resume: async () => {},
   following: () => 0,
   stop: async () => {},
@@ -48,8 +48,8 @@ beforeEach(async () => {
   log = new EventLog(home);
   tokens = new TokenStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
-  projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
-  projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
+  projects.addMember('team', { sessionId: API, label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   tok = Object.fromEntries(['orchestrator', 'api', 'web'].map(label => [label, tokens.issue('team', label)]));
   tok.guest = issueRemoteToken(projects, tokens, 'team', 'guest').token;
   nudged = [];
@@ -122,7 +122,7 @@ describe('auth', () => {
   });
 
   test('a member that left the roster is 401', async () => {
-    projects.removeSession('team', WEB);
+    projects.removeMember('team', WEB);
     expect((await exec('agent/listTasks', {}, { label: 'web' })).status).toBe(401);
   });
 
@@ -318,8 +318,8 @@ describe('local members on the A2A endpoint', () => {
   test("a local member's token is accepted, and the token decides the sender", async () => {
     const { status, body } = await send('web', 'Review the diff', 'api');
     expect(status).toBe(200);
-    expect(body.result.task.metadata[ITERM_META]).toEqual({ from: 'api', to: 'web' });
-    expect(store.get('team', 'T-1')!.metadata![ITERM_META]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
+    expect(body.result.task.metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'api', to: 'web' });
+    expect(store.get('team', 'T-1')!.metadata![TEAM_EXTENSION_URI]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
     expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get T-1)' }]);
   });
 

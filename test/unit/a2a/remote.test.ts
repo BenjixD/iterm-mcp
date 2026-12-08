@@ -2,14 +2,16 @@ import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
-import TaskStore from '../../../src/TaskStore.js';
-import EventLog from '../../../src/EventLog.js';
-import { ITERM_META, messageText, type Message, type Task } from '../../../src/A2ATypes.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import EventLog from '../../../src/events/EventLog.js';
+import { messageText, type Message, type Task } from '../../../src/protocol/types.js';
+import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import { addRemoteAgent, createRemoteGateway, type AddRemoteAgentInput, type RemoteGatewayExtras } from '../../../src/a2a/remote.js';
-import type { RemoteGateway, RemoteGatewayDeps } from '../../../src/a2a/contracts.js';
+import type { RemoteGateway, RemoteGatewayDeps } from '../../../src/protocol/contracts.js';
 import { createKeychain, type Keychain } from '../../../src/a2a/keychain.js';
-import { startFakeRemote, until, type FakeRemoteOptions } from './fakeRemoteAgent.js';
+import { startFakeRemote, type FakeRemoteOptions } from '../../helpers/fakeRemoteAgent.js';
+import { until } from '../../helpers/until.js';
 
 let home: string;
 let projects: ProjectStore;
@@ -41,7 +43,7 @@ const make = (extra: Partial<RemoteGatewayDeps & RemoteGatewayExtras> = {}) => c
 const task = (id = 'R-1') => store.get('team', id)!;
 const history = (id = 'R-1') => task(id).history!;
 /** The iterm-mcp metadata of a task or message. */
-const itermMeta = (x: Task | Message | undefined) => x!.metadata![ITERM_META] as { from: string; [key: string]: unknown };
+const itermMeta = (x: Task | Message | undefined) => x!.metadata![TEAM_EXTENSION_URI] as { from: string; [key: string]: unknown };
 const state = (id?: string) => task(id).status.state;
 const agentTexts = (id = 'R-1') => history(id).filter(m => itermMeta(m).from === 'helper').map(messageText);
 const remoteEvents = () => events.entries('team').filter(e => e.name === 'task.updated' && e.data.by === 'helper');
@@ -99,7 +101,7 @@ describe('add_remote_agent', () => {
     const e = await errorOf(addRemoteAgent({ projectId: 'team', label: 'helper', cardUrl: agent.cardUrl }, { projects, keychain }));
     expect(e.message).toMatch(/AgentCardError: .*no JSONRPC interface/);
     expect(projects.get('team')!.sessions).toHaveLength(0);
-    projects.addSession('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
     await agent.close();
     agent = await startFakeRemote();
     await expect(addRemoteAgent({ projectId: 'team', label: 'api', cardUrl: agent.cardUrl }, { projects, keychain })).rejects.toThrow(/already a member/);
@@ -217,7 +219,7 @@ describe('contexts (D6)', () => {
   });
 
   test('send errors: not a remote member, unknown label', async () => {
-    projects.addSession('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
     await expect(gateway.send({ projectId: 'team', from: 'orchestrator', to: 'api', message: 'x' })).rejects.toThrow(/not a remote agent/);
     await expect(gateway.send({ projectId: 'team', from: 'orchestrator', to: 'ghost', message: 'x' })).rejects.toThrow(/not a member/);
     expect(store.list('team')).toEqual([]);
@@ -329,8 +331,8 @@ describe('resume', () => {
   });
 });
 
-describe('refreshCard', () => {
-  test('re-fetches the card on demand and when it is older than a day', async () => {
+describe('card refresh', () => {
+  test('re-fetches the card when it is older than a day', async () => {
     await addHelper();
     let clock = Date.now();
     gateway = make({ now: () => clock });
@@ -345,11 +347,6 @@ describe('refreshCard', () => {
     await send('again');
     expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe('Now with more research');
     expect(projects.get('team')!.sessions[0].remote!.cardFetchedAt).toBe(new Date(clock).toISOString());
-
-    agent.card = { ...agent.card, description: 'Forced' };
-    await gateway.refreshCard('team', 'helper');
-    expect(JSON.parse(readFileSync(file, 'utf8')).description).toBe('Forced');
-    await expect(gateway.refreshCard('team', 'ghost')).rejects.toThrow(/not a member/);
   });
 });
 

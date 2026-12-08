@@ -1,23 +1,22 @@
 import { afterEach, beforeEach, describe, expect, jest, test } from '@jest/globals';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { EventEmitter } from 'node:events';
-import type { RemoteGateway } from '../../../src/a2a/contracts.js';
+import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import { AlreadyRunningError, guardAgainstCrashes, startDaemon } from '../../../src/a2a/daemon.js';
-import { daemonInfoPath, daemonRequest, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
+import { daemonInfoPath, ensureDaemon, pidAlive, pingDaemon, readDaemonInfo } from '../../../src/a2a/daemonClient.js';
 
 let home: string;
 let daemons: Array<Awaited<ReturnType<typeof startDaemon>>>;
 let gatewayState: { resumed: number; stopped: number; following: number };
 
 const fakeGateway = (): RemoteGateway => ({
-  send: async (input: { to: string }) => { if (input.to === 'bad') throw new Error('TaskNotFoundError: no such remote'); return { taskId: 'R-1', remoteTaskId: 'x' }; },
+  send: async () => ({ taskId: 'R-1', remoteTaskId: 'x' }),
   reply: async () => {},
   cancel: async () => {},
-  refreshCard: async () => {},
   resume: async () => { gatewayState.resumed++; },
   following: () => gatewayState.following,
   stop: async () => { gatewayState.stopped++; },
@@ -154,7 +153,7 @@ describe('idle exit', () => {
   test('stays up while a stream is open', async () => {
     const projects = new ProjectStore(home);
     projects.create({ name: 'Team', orchestratorSessionId: 'O' });
-    const { issueRemoteToken, TokenStore } = await import('../../../src/a2a/tokens.js');
+    const { issueRemoteToken, TokenStore } = await import('../../../src/auth/TokenStore.js');
     const token = issueRemoteToken(projects, new TokenStore(home), 'team', 'guest').token;
     const d = await start({ idleMs: 400, pollMs: 10 });
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };
@@ -216,15 +215,6 @@ describe('daemonClient', () => {
 
   test('gives up if the daemon never answers', async () => {
     await expect(ensureDaemon({ home, startTimeoutMs: 200, spawnDaemon: () => {} })).rejects.toThrow(/did not start/);
-  });
-
-  test('daemonRequest returns the JSON answer, and throws "<a2aError>: <message>" on failure', async () => {
-    const options = { home, spawnDaemon: (h: string) => void spawnInProcess([])(h) };
-    expect(await daemonRequest('/_admin/ping', {}, options)).toEqual({ ok: true, pid: process.pid });
-    expect(await daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'c', message: 'hi' }, options)).toEqual({ taskId: 'R-1', remoteTaskId: 'x' });
-    await expect(daemonRequest('/_admin/remote/send', { projectId: 'p', from: 'a', to: 'bad', message: 'hi' }, options)).rejects.toThrow('TaskNotFoundError: no such remote');
-    await expect(daemonRequest('/_admin/remote/send', { projectId: 'p' }, options)).rejects.toThrow(/^Error: from is required|^Error: .*required/);
-    await expect(daemonRequest('/_admin/nope', {}, options)).rejects.toThrow(/^Error: Unknown admin endpoint/);
   });
 });
 

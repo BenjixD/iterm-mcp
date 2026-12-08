@@ -1,0 +1,6 @@
+Do you trust the files in this folder?
+
+/Users/me/iterm-game
+
+❯ 1. Yes, proceed
+  2. No, exit

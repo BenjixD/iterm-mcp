@@ -1,0 +1,59 @@
+// Handler helpers that combine live panes with the project registry: agent panes, wrong opencode tabs, closed panes.
+import { checkOpencodeTab, type TabCheck } from '../../agents/index.js';
+import { dropMemberToken } from '../../auth/index.js';
+import { ProjectStore, workersOf } from '../../projects/index.js';
+import { SessionManager, type WaitResult } from '../../terminal/index.js';
+
+/** The panes of every project's workers, to check whether an agent has quit. */
+export function sessionIdsOfAgents(store = new ProjectStore()): string[] {
+  return store.list().flatMap(project => workersOf(project).map(worker => worker.sessionId));
+}
+
+/** Each pane to the opencode session its agent was launched on. */
+function launchedSessionByPane(store: ProjectStore): Map<string, string> {
+  const launchedOn = new Map<string, string>();
+  for (const record of store.agents()) launchedOn.set(record.sessionId, record.agentSessionId);
+  for (const project of store.list()) {
+    for (const session of project.sessions) if (session.agentSessionId) launchedOn.set(session.sessionId, session.agentSessionId);
+  }
+  return launchedOn;
+}
+
+function wrongTabReason(tab: TabCheck): string {
+  const stillWorking = tab.running ? ", which is still working" : "";
+  return `This pane shows another opencode session ("${tab.showing}"), not the one its agent was launched on ("${tab.launched}")${stillWorking}, so the state and output here are of the wrong session. Ask the user to switch that pane back to the "${tab.launched}" tab.`;
+}
+
+/**
+ * Flags opencode panes that show another session (tab) than the one their
+ * agent was launched on, e.g. a stale tab from a failed launch: their screen
+ * state is of the wrong session. Uses opencode's own view of the launched
+ * session where it can.
+ */
+export async function markOtherTabs(results: WaitResult[]): Promise<void> {
+  const launchedOn = launchedSessionByPane(new ProjectStore());
+  const candidates = results.filter(r => r.ui === "opencode" && launchedOn.has(r.sessionId) && !r.error);
+  if (candidates.length === 0) return;
+  const paneTitles = new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
+  await Promise.all(candidates.map(async result => {
+    const paneTitle = paneTitles.get(result.sessionId);
+    if (!paneTitle) return;
+    const tab = await checkOpencodeTab(paneTitle, launchedOn.get(result.sessionId)!).catch(() => undefined);
+    if (!tab) return;
+    result.otherTab = tab;
+    if (tab.running) result.state = "working";
+    result.reason = wrongTabReason(tab);
+  }));
+}
+
+/** Forgets the agent records and the A2A tokens of panes that were closed. */
+export function forgetClosedPanes(paneIds: string[]): void {
+  const store = new ProjectStore();
+  store.forgetAgentPanes(paneIds);
+  const closed = new Set(paneIds);
+  for (const project of store.list()) {
+    for (const worker of workersOf(project)) {
+      if (closed.has(worker.sessionId)) dropMemberToken(project.id, worker.label, store.home);
+    }
+  }
+}

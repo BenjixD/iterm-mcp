@@ -1,67 +1,52 @@
-# Tool reference
+# Tools
 
-Every tool the iterm-mcp server exposes, with its parameters and behaviour. For the overview, see the [README](../README.md).
+Every tool the server offers. Parameters and exact behavior are in the schemas in [`src/mcp/toolSchemas.ts`](../src/mcp/toolSchemas.ts) and [`taskToolSchemas.ts`](../src/mcp/taskToolSchemas.ts); this page says what each group is for. Without `sessionId`, pane tools act on the frontmost window's active pane. Terms (pane, member, brief, task) are defined in [architecture.md](architecture.md).
 
-### Tools
+## Terminal
 
-#### Terminal I/O
-| Tool | Parameters | What it does |
-| --- | --- | --- |
-| `write_to_terminal` | `command`, `sessionId?` | Writes text to a session, usually to run a command. Returns the number of lines of output the command produced. Refuses a registered agent pane whose agent has exited (the pane shows a shell): `relaunch_agent` it first. |
-| `read_terminal_output` | `linesOfOutput`, `sessionId?` | Reads the last N lines from a session. |
-| `send_control_character` | `letter`, `sessionId?` | Sends a control character (e.g. `C` for Ctrl-C, `]` for the telnet escape, `ESC`). |
-| `send_to_sessions` | `messages` (array of `{sessionId, text}`), `collapseNewlines?` | Types into several panes at once and presses Return in each, without waiting. For shell panes and free-form chat only: work between agents is a task (`task_send`). Newlines become spaces by default, so a Claude prompt isn't submitted early. A registered agent pane whose agent has exited (the pane shows a shell) is refused with an error that says to `relaunch_agent`. About a second later it flags agent panes where the message may still be sitting unsent (`possiblyUnsent`); shell panes are never flagged, since a shell echoes what was typed. |
-| `send_keys` | `sessionId`, `keys` | Presses named keys in a pane without adding Return: `Enter`, `Escape`, `Tab`, `ShiftTab`, `Backspace`, `Space`, arrow keys, `Home`, `End`, `PageUp`, `PageDown`, or a single printable character. |
-| `wait_for_sessions` | `sessionIds`, `timeoutSeconds?` (default 120), `settleSeconds?` (default 3), `outputLines?` (default 25), `returnWhen?` (`"all"` or `"any"`, default `"all"`), `newOnly?` (default true), `returnOnApproval?` (default true), `waitThroughApprovals?` (default false) | A pane health check: watches several panes at the same time and says when each has settled. A Claude Code or opencode pane settles about a second after the agent stops working (the server reads the CLI's busy marker, `esc to interrupt` / `esc interrupt`). Other panes settle once they have not changed for `settleSeconds`. With `"all"` it returns when every pane has settled; with `"any"`, as soon as one settles with something new. Agent panes get a `state` (pane health only; what a worker achieved comes from `task_wait`): `working`, `idle`, `approval`, `exited` (the agent has quit and the pane shows a shell; `relaunch_agent` restarts it), plus `starting` (no reply from the agent on screen yet), `unsent` (text, often the brief, sitting unsent in opencode's input box) and `model-unavailable` (opencode shows its model as "(unavailable)", e.g. the repo's config doesn't allow that provider). `exited`, `starting`, `unsent` and `model-unavailable` come with a `reason`; `unsent` and `starting` are guesses from the screen, so they have `confidence: "low"`: read the pane before acting on them. An opencode pane showing a different session (tab) than its agent was launched on is flagged `otherTab`. The input box, footer and opencode's tab bar and sidebar are left out of a pane's output, which by default holds only the lines added since the pane was last returned to the same caller. The reply is a summary line, then per pane one JSON status line and, if it has output, `lines: N` in that line and the output as raw text on the next N lines. It recognises Claude Code and opencode permission and trust prompts: by default it returns as soon as one pane is waiting on one (`needsApproval`, with the prompt's text). With `waitThroughApprovals` it keeps watching until the prompt has been answered, but a prompt still unanswered after `maxApprovalWaitSeconds` (default 180) ends the wait anyway, with `approvalPendingMinutes`. |
+| Tool | Use |
+| --- | --- |
+| `write_to_terminal` | Type a command into a pane and wait until it goes quiet. Refuses an agent pane whose agent has exited: `relaunch_agent` it. |
+| `read_terminal_output` | Read the last N lines of a pane. |
+| `send_control_character`, `send_keys` | Send Ctrl-C and the like, or named keys (`Enter`, `Escape`, arrows...) without Return. |
+| `send_to_sessions` | Type into several panes at once, for shell panes and free-form chat. Work for an agent is a task (`task_send`). Flags agent panes where the text may still be sitting unsent. |
+| `wait_for_sessions` | Health check of several panes: returns when they settle, with the new output and, for agents, a `state` (`working`, `idle`, `approval`, `exited`, `starting`, `unsent`, `model-unavailable`). Returns early at a permission or trust prompt (`needsApproval`) so you can tell the user. It says nothing about what a worker achieved: that comes from `task_wait`. |
+| `watch_project` | The same for every live agent of a project; returns on the first news. Listed only with `ITERM_MCP_ALL_TOOLS=1`. |
 
-If `sessionId` is left out, these act on the active session of the frontmost window.
+Text and Return are typed 300 ms apart (`ITERM_MCP_SUBMIT_DELAY_MS`), because Claude Code treats a burst as a paste and a newline in a paste doesn't submit.
 
-`write_to_terminal` waits until the pane goes quiet, which suits shell commands. Don't use it, or `send_to_sessions`, to give an agent work: send it a task.
+## Layout
 
-Text and Return are sent as two separate keystrokes, 300 ms apart (set `ITERM_MCP_SUBMIT_DELAY_MS` to change it). Claude Code treats text that arrives in one burst as a paste, and a newline inside a paste is inserted rather than submitted, so sending them together sometimes left messages unsent.
+| Tool | Use |
+| --- | --- |
+| `create_session` | With `workers: N`, open N grouped worker panes beside your pane (below it, or in a new window if they would be too small), leaving your pane at least half the window. Without it, split a pane into a `rows` x `columns` grid, or open a window or tab. |
+| `create_sessions` | Several of those in one call. |
+| `list_sessions` | All panes with window, tab, tty, project and label; your own pane is marked `isSelf`. |
+| `close_sessions` | Close panes. |
 
-The server finds "the pane Claude is running in" from `ITERM_SESSION_ID`, which iTerm sets in every shell and which the server inherits from Claude Code. If Claude isn't running inside iTerm (Claude Desktop, for example), `"current"` splits the focused pane instead. `launch_agents` refuses to start an agent in the server's own pane.
+iTerm halves a pane on every split: grids of 1, 2 or 4 columns come out even, 3 come out 1/4, 1/4, 1/2 (*Window → Arrange Split Panes Evenly* fixes it).
 
-#### Session management
-| Tool | Parameters | What it does |
-| --- | --- | --- |
-| `create_session` | `workers?` (1-12), `layout?` (`"auto"`, `"side"`, `"bottom"`, `"window"`), `addTo?`, `location?` (`"current"`, `"window"` or `"tab"`, default `"current"`), `rows?` (1-3, default 1), `columns?` (1-4, default 1), `profile?`, `sessionId?` | With `workers: N`, opens exactly N panes for agent workers, grouped together, and returns only those. It reads your pane's size: up to about 4 workers stack beside your pane, 5-6 go below it, and more (or any that wouldn't stay at least 80x12 characters) go to a new window, planned at that window's real size. Your pane keeps at least half the window and at least 80x20. `addTo` adds workers to an existing group by splitting one of its panes, so your pane isn't split again. Without `workers`, it splits a pane into a `rows` x `columns` grid. With `"current"` it splits the pane Claude is running in, in place: that pane stays top-left (marked `isOriginal: true`) and keeps focus, and the other panes are new. `sessionId` picks a different pane to split. `"window"` and `"tab"` open a fresh window or tab instead. Returns each pane's `row`, `column` and `sessionId`. |
-| `list_sessions` | `projectId?` | Lists every pane in every window and tab, with its `windowId`, `tabIndex`, `sessionId`, `name`, `tty` and `isCurrent` (only when true). Panes in a project also show `projectId` and `label`, and the server's own pane is marked `isSelf`. `projectId` lists only that project's panes. |
-| `create_sessions` | `layouts` (array of `create_session` arguments) | Makes several grids in one call, for example your own pane split plus a second window. Layouts run in order, since each can change which window is current. |
-| `close_sessions` | `sessionIds` | Closes one or more panes. (`close_session` with a single `sessionId` still works but is no longer listed, to keep the tool list small.) |
+## Projects and agents
 
-Example `create_session` result for `rows: 1, columns: 2`, splitting the current pane:
+| Tool | Use |
+| --- | --- |
+| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project` | A project is a named team. The pane that creates it is the orchestrator. `get_project` lists members (`alive: false` once a pane is closed) and pending model switches; `delete_project` archives its folder under `$ITERM_MCP_HOME/archive/`. |
+| `add_session_to_project`, `remove_session_from_project` | Register an existing pane as a member, or unregister it. |
+| `launch_agents` | Start agents in panes, one entry per agent; see below. |
+| `relaunch_agent` | Quit the agent in a pane and start it again from the same brief, optionally on another model. For a worker whose model is unavailable, whose brief never went in, or that should start over. |
+| `set_agent_model` | Switch a running worker's model in place, now or `after-task`. |
 
-```json
-[
-  { "row": 0, "column": 0, "sessionId": "8F1C4E2A-...", "isOriginal": true },
-  { "row": 0, "column": 1, "sessionId": "0B7D93C5-..." }
-]
-```
+Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestrator's context, the roster and the task rules, rewritten whenever the project changes. Messages the server types into an agent's pane start with the sender, from the registry and not from the model: `[from orchestrator]`, or `[from p2] T-7: <summary>` for a task nudge.
 
-#### Projects and agents
-| Tool | Parameters | What it does |
-| --- | --- | --- |
-| `create_project` | `name`, `description?`, `designDoc?`, `context?` | Creates a project: a named group of sessions. Returns its `id`. The pane it's called from is recorded as the orchestrator. |
-| `set_project_context` | `projectId`, `context` | Replaces the general context in the project's team file. |
-| `list_projects` | none | Lists projects and their session counts. |
-| `get_project` | `projectId`, `outputLines?` (0-200) | Shows each session in the project (`alive: false` when its pane is closed, otherwise omitted) and optionally its last N lines of output. The team context and members' skills are in the team file. |
-| `add_session_to_project` | `projectId`, `sessionId`, `label`, `kind?` (`"agent"` or `"shell"`), `role?`, `workingDirectory?`, `notes?` | Adds a session to a project (a session belongs to at most one) and names the pane `<project> · <label>`. |
-| `remove_session_from_project` | `projectId`, `sessionId` | Removes a session from a project without closing it. Its brief file is kept. To restart an agent, use `relaunch_agent` instead. |
-| `delete_project` | `projectId`, `closeSessions?` | Deletes the project and moves its folder (tokens, tasks, events) to `$ITERM_MCP_HOME/archive/<id>-<timestamp>/`. If `closeSessions` is `true`, also closes its open panes, concurrently. If any pane fails to close, the project is kept. |
-| `launch_agents` | `agents`: an array with one entry per agent, each `{ sessionId?, workingDirectory, prompt? or promptFile?, task?, label?, role?, skills?, projectId?, extraArgs?, model?, command? }` (one entry for a single agent); `layout?`, `addTo?`, `orchestratorSessionId?` for entries without `sessionId` | Runs `cd <dir> && claude --name '<pane name>' [extraArgs]` in the pane. `prompt` is saved to a brief file first, so long multi-line prompts are safe. The brief is not passed on the command line (it would fire before any trust or permission prompt is answered and be lost): once the pane shows Claude's input box with no prompt up, the server types "Your starting brief is in <file>. Read it now and follow it." (`opencode` gets it with `--prompt`, since it has no trust prompt to wait for; other commands get it as an argument). Registers the pane in the project. Returns immediately. `promptFile` uses an existing file as the brief, so several agents can share one. A brief may contain `{{label}}`, `{{role}}`, `{{teamFile}}`, `{{sessionId}}`, `{{projectId}}`, `{{projectName}}` and `{{workingDirectory}}`; each agent gets its own copy with them filled in. Agents in a project start with `--add-dir` for the project folder, so they can read the team file without a permission prompt. Labels must be unique within a project. An entry without `sessionId` gets a new worker pane, opened as `create_session` with `workers` would (so no separate call). An entry with `task` (needs `projectId`) is sent that task with `task_send` once the agent is up: the server first checks the agents came up, as `wait_for_sessions` does (up to 60 s), and an agent stopped at a permission or trust prompt is not sent its task but comes back with `health.needsApproval`. Entries start concurrently and each succeeds or fails on its own; the same pane, or the same label in one project, twice in a batch is rejected. (The older single-agent `launch_agent` still works but is no longer listed, to keep the tool list small.) |
-| `relaunch_agent` | `sessionId`, `model?`, `extraArgs?`, `command?`, `projectId?` (plus `workingDirectory?`, `promptFile?`, `label?`, `role?` for a pane outside any project or to change them) | Restarts the agent in a pane with the same label, role, brief, working directory and project entry: presses Ctrl-C until the agent process has exited, then launches it again from its brief, optionally on another model or with other flags (same checks and result as `launch_agents`). An opencode session that never got a reply is deleted, so failed starts don't pile up as tabs. The new agent doesn't keep the old conversation. |
-| `set_agent_model` | `sessionId`, `model` (not for `"cancel"`), `when?` (`"now"`, `"after-task"` or `"cancel"`) | Switches a running worker to another model in place, keeping its conversation: opencode workers through opencode's API (`POST /api/session/{id}/model`), Claude Code by typing `/model <name>` (only when it's idle). For opencode the model is checked against `opencode models` in the worker's directory first, like at launch. With `"after-task"` the server switches once the worker's current task is completed, failed, canceled, rejected or waiting for input, e.g. "move it to Sonnet when the plan is done". Scheduled switches are kept in memory, so a server restart drops them; `"cancel"` drops a pane's pending switch, and `get_project` lists pending ones as `scheduledModelSwitches`. |
-| `watch_project` | (listed only with `ITERM_MCP_ALL_TOOLS=1`) `projectId` or `projectIds`, `sessionIds?` (extra panes), `timeoutSeconds?` (default 60), `outputLines?` (default 15), `waitThroughApprovals?` | A pane health watch over every live agent in one or more projects: returns as soon as one has news: a pause with new output, a prompt, an agent that can't work (`model-unavailable`, `unsent`) or one that has exited. Task progress comes from `task_wait` and the `task.updated` events, not from here. |
+### Launching agents
 
-##### Team file and sender markers
+`launch_agents` opens a pane for each entry without a `sessionId`, writes the entry's `prompt` (or `promptFile`) to a brief file, starts the agent, and registers it in the project. Placeholders in a brief (`{{label}}`, `{{role}}`, `{{teamFile}}`, ...) are filled in per agent. An entry with a `task` is sent that task once its agent is up; an agent stopped at a permission or trust prompt is not, and comes back with `health.needsApproval`.
 
-Each project has a shared team file at `~/.iterm-mcp/projects/<id>/TEAM.md`. It holds the orchestrator's general context, a roster of every member (remote A2A members too) with their role, repo and pane, who is talking to you, and the task rules: work arrives as a task, you report only through `task_update`, requests to the orchestrator or a peer are `task_send`. The server rewrites it whenever the project changes.
+* **CLI:** workers run the same CLI as the orchestrator (`claude` or `opencode`), found from the process tree and then the environment. `ITERM_MCP_AGENT_COMMAND`, or `command` on an entry, overrides it.
+* **Model:** Claude Sonnet 5.5 unless `ITERM_MCP_WORKER_MODEL` or the entry's `model` says otherwise; `default` leaves it to the CLI. For opencode (`provider/model`, `anthropic` assumed) the model is checked against `opencode models` in the working directory: the same model through another allowed provider is used with a warning, and an unavailable one fails before anything is typed.
+* **Brief delivery:** Claude Code is told to read the brief file once its input box is ready (passing it on the command line fired before trust prompts and was lost); opencode gets it with `--prompt`.
+* **Problems:** an agent that starts but can't work (opencode shows its model as unavailable, or leaves the brief unsent) comes back `ok: false, launched: true` with a `state` and reason. It is running and registered: fix it with `relaunch_agent`.
 
-When a task tool nudges an agent in a project, or `send_to_sessions` or `write_to_terminal` types into one, the server puts the sender in front: `[from orchestrator]`, or a member's label such as `[from p2]` (a task nudge looks like `[from orchestrator] T-7: <summary>`). The sender comes from the project registry, not from the model; text you type has no marker, and shell panes get their text unchanged. A model could still try to fake a marker, but the real one always comes first.
+## Tasks, tokens and remote agents
 
-Projects are saved in `~/.iterm-mcp/projects.json` and briefs in `~/.iterm-mcp/projects/<id>/briefs/`. Set `ITERM_MCP_HOME` to use another folder.
-
-Workers run the same agent CLI as the orchestrator (`claude` or `opencode`, overridable with `ITERM_MCP_AGENT_COMMAND` or `command`) on Claude Sonnet 5.5 by default (`ITERM_MCP_WORKER_MODEL` or `model` to change it). How the CLI and model are chosen, and how an opencode launch is checked and watched: [docs/launching-agents.md](launching-agents.md).
-
-> **Pane sizes:** iTerm halves a pane on every split. Grids with 1, 2 or 4 columns and 1 or 2 rows come out even; 3 columns or 3 rows come out 1/4, 1/4, 1/2. Use iTerm's *Window → Arrange Split Panes Evenly* to even them out.
+The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work; see [a2a.md](a2a.md). `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.

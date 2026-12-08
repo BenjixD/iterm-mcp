@@ -1,0 +1,347 @@
+import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { join } from 'node:path';
+import { defaultHome, withProjectLock, writeFileAtomic } from '../shared/index.js';
+import { EventLog, type TaskEventData } from '../events/index.js';
+import { type Artifact, isTerminalState, type ItermMessageMeta, type ItermTaskMeta, type Message, messageText, type Part, PART_FIELDS, type Role, type Task, type TaskState, TEAM_EXTENSION_URI, toTaskStateName } from '../protocol/index.js';
+
+/**
+ * Tasks between members of a project, stored as A2A Task objects, plus the
+ * event and log line each change writes. Only the daemon writes. Under
+ * $ITERM_MCP_HOME/projects/<projectId>/:
+ *
+ * - tasks/<taskId>.json  one Task per file, replaced atomically
+ * - a2a-log.md           the human-readable team log, one line per change
+ * - events.jsonl         a `task.updated` event per change (events/types.ts)
+ *
+ * Ids are T-<n> for tasks between members and R-<n> for tasks mirrored from a
+ * remote agent. Every change runs under the project lock. The store doesn't
+ * decide who may do what (TaskService does); it only refuses changes to a
+ * finished task, except the monitor's stalled flags.
+ */
+
+/** Content for a new message: plain text, or A2A parts. */
+export type MessageContent = string | Part[];
+
+/** An artifact to attach. artifactId is generated if missing. */
+export type ArtifactInput = Omit<Artifact, 'artifactId'> & { artifactId?: string };
+
+interface CreateTaskInput {
+  from: string;
+  to: string;
+  /** Absent for a remote (non-pane) member. */
+  toSessionId?: string;
+  /** The brief. Becomes history[0], role ROLE_USER. */
+  message: MessageContent;
+  /** Defaults to a new UUID. */
+  contextId?: string;
+  referenceTaskIds?: string[];
+  /** Id prefix: 'T' (default) for tasks between members, 'R' for a task mirrored from a remote A2A agent. */
+  idPrefix?: 'T' | 'R';
+  /** Set on a task mirrored from a remote A2A agent. */
+  remote?: NonNullable<ItermTaskMeta['remote']>;
+}
+
+export interface UpdateTaskInput {
+  /** Who makes the change: a member label, or 'system'. */
+  by: string;
+  state?: TaskState;
+  /**
+   * Appended to history. Role is ROLE_AGENT if `by` is the assignee, else
+   * ROLE_USER. If `state` changes too, the same message is also the new
+   * status.message.
+   */
+  message?: MessageContent;
+  artifacts?: ArtifactInput[];
+  /** Monitor only. Any other update clears both flags. */
+  stalled?: boolean;
+  stallNudged?: boolean;
+}
+
+export interface TaskFilter {
+  from?: string;
+  to?: string;
+  states?: TaskState[];
+  contextId?: string;
+  /** Only tasks whose status.timestamp is at or after this (A2A ListTasks statusTimestampAfter). */
+  statusTimestampAfter?: string;
+  /** The caller doesn't need the order: skip the stat of each file and return the tasks in directory order. */
+  unordered?: boolean;
+}
+
+/** The first line of `text`, cut to `max` characters with an ellipsis. */
+export function summarize(text: string, max = 120): string {
+  const line = text.trim().split(/\r?\n/, 1)[0].trim();
+  return line.length > max ? `${line.slice(0, Math.max(0, max - 1)).trimEnd()}…` : line;
+}
+
+function toParts(content: MessageContent, what: string): Part[] {
+  const parts: Part[] = typeof content === 'string' ? [{ text: content }] : content;
+  if (!Array.isArray(parts) || parts.length === 0) throw new Error(`Invalid ${what}: at least one part is required`);
+  for (const part of parts) {
+    const set = PART_FIELDS.filter(f => part?.[f] !== undefined);
+    if (set.length !== 1) throw new Error(`Invalid ${what}: a part needs exactly one of text, raw, url, data (got ${set.length})`);
+  }
+  return parts;
+}
+
+/** Ids end up in file names: no separators, no leading dot. */
+function safeId(id: string): boolean {
+  return typeof id === 'string' && /^[^/\\\0]+$/.test(id) && !id.startsWith('.');
+}
+
+function checkProjectId(projectId: string): void {
+  if (!safeId(projectId)) throw new Error(`Invalid project id: ${JSON.stringify(projectId)}`);
+}
+
+const clockTime = (date: Date) => [date.getHours(), date.getMinutes(), date.getSeconds()].map(part => String(part).padStart(2, '0')).join(':');
+
+/** The artifacts of `inputs` as stored ones, with ids that are new in `task`. */
+function newArtifacts(task: Task, inputs: ArtifactInput[]): Artifact[] {
+  const known = new Set((task.artifacts ?? []).map(artifact => artifact.artifactId));
+  return inputs.map(input => {
+    const artifactId = input.artifactId ?? randomUUID();
+    if (known.has(artifactId)) throw new Error(`Invalid artifact: artifactId ${artifactId} already exists in task ${task.id}`);
+    known.add(artifactId);
+    return { ...input, artifactId, parts: toParts(input.parts, 'artifact') };
+  });
+}
+
+/** The task's iterm metadata after an update: any update clears the stalled flags unless it only sets flags (the monitor). */
+function flagsAfter(meta: ItermTaskMeta, input: UpdateTaskInput, flagsOnly: boolean): ItermTaskMeta {
+  const flags: ItermTaskMeta = { ...meta };
+  if (!flagsOnly) {
+    delete flags.stalled;
+    delete flags.stallNudged;
+  }
+  for (const key of ['stalled', 'stallNudged'] as const) {
+    if (input[key] === true) flags[key] = true;
+    else if (input[key] === false) delete flags[key];
+  }
+  return flags;
+}
+
+/** The short word the team log shows for a change. */
+function changeLabel(input: UpdateTaskInput, hasMessage: boolean, flagsOnly: boolean, fromSender: boolean): string {
+  if (flagsOnly) return input.stalled === true ? 'stalled' : input.stallNudged === true ? 'nudged' : 'unstalled';
+  if (input.state !== undefined) return fromSender && hasMessage && input.state === 'TASK_STATE_WORKING' ? 'reply' : toTaskStateName(input.state);
+  return hasMessage && fromSender ? 'reply' : 'update';
+}
+
+export default class TaskStore {
+  private readonly home: string;
+  private readonly events: EventLog;
+
+  constructor(home: string = defaultHome()) {
+    this.home = home;
+    this.events = new EventLog(home);
+  }
+
+  private projectDir(projectId: string): string {
+    checkProjectId(projectId);
+    return join(this.home, 'projects', projectId);
+  }
+
+  private tasksDir(projectId: string): string {
+    return join(this.projectDir(projectId), 'tasks');
+  }
+
+  private taskFile(projectId: string, taskId: string): string {
+    return join(this.tasksDir(projectId), `${taskId}.json`);
+  }
+
+  /** Path of the human-readable team log (for a `tail -f` pane). */
+  logPath(projectId: string): string {
+    return join(this.projectDir(projectId), 'a2a-log.md');
+  }
+
+  private read(projectId: string, taskId: string): Task | undefined {
+    if (!safeId(taskId)) return undefined;
+    try {
+      return JSON.parse(readFileSync(this.taskFile(projectId, taskId), 'utf8')) as Task;
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return undefined;
+      throw e;
+    }
+  }
+
+  private write(projectId: string, task: Task): void {
+    writeFileAtomic(this.taskFile(projectId, task.id), JSON.stringify(task, null, 2) + '\n');
+  }
+
+  private nextId(projectId: string, prefix: 'T' | 'R'): string {
+    let max = 0;
+    for (const name of readdirSync(this.tasksDir(projectId))) {
+      const m = /^([TR])-(\d+)\.json$/.exec(name);
+      if (m && m[1] === prefix) max = Math.max(max, Number(m[2]));
+    }
+    return `${prefix}-${max + 1}`;
+  }
+
+  private message(task: Pick<Task, 'id' | 'contextId'>, role: Role, from: string, content: MessageContent, referenceTaskIds?: string[]): Message {
+    const msg: Message = {
+      messageId: randomUUID(),
+      ...(task.contextId ? { contextId: task.contextId } : {}),
+      taskId: task.id,
+      role,
+      parts: toParts(content, 'message'),
+      metadata: { [TEAM_EXTENSION_URI]: { from } satisfies ItermMessageMeta },
+      extensions: [TEAM_EXTENSION_URI],
+    };
+    if (referenceTaskIds?.length) msg.referenceTaskIds = [...referenceTaskIds];
+    return msg;
+  }
+
+  /** The log line, the task.updated event; called with the lock held. */
+  private record(task: Task, by: string, label: string, arrowTo: string | undefined, text: string, now: Date, event: Partial<TaskEventData>): void {
+    const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
+    const who = arrowTo ? `${by} → ${arrowTo}` : by;
+    const line = `${clockTime(now)}  ${who.padEnd(17)}  ${task.id} ${label.padEnd(14)}  ${text}`.trimEnd() + '\n';
+    appendFileSync(this.logPath(meta.projectId), line);
+    const data: TaskEventData = {
+      projectId: meta.projectId,
+      taskId: task.id,
+      contextId: task.contextId ?? '',
+      status: { state: task.status.state, timestamp: task.status.timestamp ?? now.toISOString() },
+      from: meta.from,
+      to: meta.to,
+      by,
+      ...event,
+    };
+    this.events.append(meta.projectId, 'task.updated', data as unknown as Record<string, unknown>, now);
+  }
+
+  /** Creates a task in TASK_STATE_SUBMITTED with the next free 'T-<n>' (or 'R-<n>') id. Writes the log line and a task.updated event. */
+  create(projectId: string, input: CreateTaskInput): Task {
+    const dir = this.projectDir(projectId);
+    return withProjectLock(dir, () => {
+      mkdirSync(this.tasksDir(projectId), { recursive: true });
+      const now = new Date();
+      const stamp = now.toISOString();
+      const id = this.nextId(projectId, input.idPrefix ?? 'T');
+      const contextId = input.contextId ?? randomUUID();
+      const brief = this.message({ id, contextId }, 'ROLE_USER', input.from, input.message, input.referenceTaskIds);
+      const meta: ItermTaskMeta = {
+        projectId,
+        from: input.from,
+        to: input.to,
+        ...(input.toSessionId ? { toSessionId: input.toSessionId } : {}),
+        createdAt: stamp,
+        ...(input.remote ? { remote: input.remote } : {}),
+      };
+      const task: Task = {
+        id,
+        contextId,
+        status: { state: 'TASK_STATE_SUBMITTED', timestamp: stamp },
+        history: [brief],
+        metadata: { [TEAM_EXTENSION_URI]: meta },
+      };
+      this.write(projectId, task);
+      const text = summarize(messageText(brief));
+      this.record(task, input.from, 'submitted', input.to, text, now, { summary: text || undefined });
+      return task;
+    });
+  }
+
+  get(projectId: string, taskId: string): Task | undefined {
+    checkProjectId(projectId);
+    return this.read(projectId, taskId);
+  }
+
+  /** Most recently updated first (A2A ListTasks order), unless the filter says `unordered`. Only tasks that pass the filter are stat'ed. */
+  list(projectId: string, filter: TaskFilter = {}): Task[] {
+    const dir = this.tasksDir(projectId);
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch (e: any) {
+      if (e?.code === 'ENOENT') return [];
+      throw e;
+    }
+    const after = filter.statusTimestampAfter === undefined ? undefined : Date.parse(filter.statusTimestampAfter);
+    const found: Array<{ task: Task; updated: number; n: number }> = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      let task: Task;
+      const file = join(dir, name);
+      try {
+        task = JSON.parse(readFileSync(file, 'utf8'));
+      } catch {
+        continue; // replaced or removed while we listed
+      }
+      const meta = task.metadata?.[TEAM_EXTENSION_URI] as ItermTaskMeta | undefined;
+      if (filter.from !== undefined && meta?.from !== filter.from) continue;
+      if (filter.to !== undefined && meta?.to !== filter.to) continue;
+      if (filter.states && !filter.states.includes(task.status.state)) continue;
+      if (filter.contextId !== undefined && task.contextId !== filter.contextId) continue;
+      if (after !== undefined && !(Date.parse(task.status.timestamp ?? '') >= after)) continue;
+      let updated = 0;
+      if (!filter.unordered) {
+        try {
+          updated = statSync(file).mtimeMs;
+        } catch {
+          continue; // removed while we listed
+        }
+      }
+      found.push({ task, updated, n: Number(/^[TR]-(\d+)$/.exec(task.id)?.[1] ?? 0) });
+    }
+    if (filter.unordered) return found.map(f => f.task);
+    found.sort((a, b) => b.updated - a.updated || b.n - a.n || (a.task.id < b.task.id ? 1 : -1));
+    return found.map(f => f.task);
+  }
+
+  /**
+   * Applies the change under the project lock and writes the log line and a
+   * task.updated event. Naming a state, even the current one, is a new status:
+   * new timestamp, and the message becomes status.message. Throws if the task
+   * doesn't exist, or is terminal and the change is more than the stalled flags.
+   */
+  update(projectId: string, taskId: string, input: UpdateTaskInput): Task {
+    return withProjectLock(this.projectDir(projectId), () => {
+      const task = this.read(projectId, taskId);
+      if (!task) throw new Error(`TaskNotFoundError: task ${taskId} not found in project ${projectId}`);
+      const meta = task.metadata![TEAM_EXTENSION_URI] as ItermTaskMeta;
+      const hasContent = input.state !== undefined || input.message !== undefined || (input.artifacts?.length ?? 0) > 0;
+      if (hasContent && isTerminalState(task.status.state)) {
+        throw new Error(`UnsupportedOperationError: task ${taskId} is ${toTaskStateName(task.status.state)} and can't be changed`);
+      }
+      const flagsOnly = !hasContent && (input.stalled !== undefined || input.stallNudged !== undefined);
+      const now = new Date();
+      const stamp = now.toISOString();
+      const isAssignee = input.by === meta.to;
+
+      const message = input.message === undefined
+        ? undefined
+        : this.message(task, isAssignee ? 'ROLE_AGENT' : 'ROLE_USER', input.by, input.message);
+
+      const added = newArtifacts(task, input.artifacts ?? []);
+
+      if (message) task.history = [...(task.history ?? []), message];
+      if (added.length) task.artifacts = [...(task.artifacts ?? []), ...added];
+      if (input.state !== undefined) {
+        task.status = { state: input.state, ...(message ? { message } : {}), timestamp: stamp };
+      }
+
+      const flags = flagsAfter(meta, input, flagsOnly);
+      task.metadata![TEAM_EXTENSION_URI] = flags;
+
+      const fromSender = !isAssignee && input.by !== 'system';
+      const label = changeLabel(input, Boolean(message), flagsOnly, fromSender);
+
+      // The arrow marks a change addressed to the other side: a question, a reply, a cancel.
+      const directed = ['input-required', 'auth-required', 'reply'].includes(label) || (label === 'canceled' && fromSender);
+      const counterpart = isAssignee ? meta.from : meta.to;
+      const names = added.map(a => a.name ?? a.artifactId);
+      const text = [summarize(messageText(message)), names.length ? `[${names.join(', ')}]` : ''].filter(Boolean).join(' ');
+
+      this.write(projectId, task);
+      const summary = message ? summarize(messageText(message)) : '';
+      this.record(task, input.by, label, directed ? counterpart : undefined, text, now, {
+        ...(summary ? { summary } : {}),
+        ...(added.length ? { artifacts: added.map(a => ({ artifactId: a.artifactId, ...(a.name ? { name: a.name } : {}) })) } : {}),
+        ...(flags.stalled === true || input.stalled === false ? { stalled: flags.stalled === true } : {}),
+      });
+      return task;
+    });
+  }
+}

@@ -9,9 +9,6 @@
     "esModuleInterop": true,
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
-    "allowJs": true,
-    "checkJs": true,
-    "resolveJsonModule": true,
     "isolatedModules": true
   },
   "include": ["src/**/*"],
