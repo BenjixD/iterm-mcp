@@ -2,81 +2,12 @@ import { describe, expect, jest, test, beforeEach, afterEach } from '@jest/globa
 import { mkdtempSync, readFileSync, rmSync, existsSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import AgentLauncher, { resolveAgentCommand, shellQuote, renderBrief } from '../../../src/agents/AgentLauncher.js';
+import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
-const build = (dir: string, cmd: string, extra?: string, brief?: string, name?: string, addDir?: string) =>
-  new AgentLauncher(new ProjectStore('/nonexistent'), async () => '').buildCommandLine(dir, cmd, extra, brief, name, addDir, {});
-
-describe('buildCommandLine brief placement', () => {
-  test('addDir + brief: -- precedes the brief so --add-dir does not swallow it', () => {
-    expect(build('/r', 'claude', undefined, '/b.md', 'N', '/p'))
-      .toBe(`cd '/r' && claude --name 'N' --add-dir '/p' -- "$(cat '/b.md')"`);
-  });
-
-  test('addDir + extraArgs + brief', () => {
-    expect(build('/r', 'claude', '--permission-mode plan', '/b.md', 'N', '/p'))
-      .toBe(`cd '/r' && claude --name 'N' --add-dir '/p' --permission-mode plan -- "$(cat '/b.md')"`);
-  });
-
-  test('extraArgs already ending in -- does not get a second --', () => {
-    expect(build('/r', 'claude', '--model x --', '/b.md', 'N', '/p'))
-      .toBe(`cd '/r' && claude --name 'N' --add-dir '/p' --model x -- "$(cat '/b.md')"`);
-    expect(build('/r', 'claude', '--', '/b.md'))
-      .toBe(`cd '/r' && claude -- "$(cat '/b.md')"`);
-  });
-
-  test('without addDir the brief still follows --', () => {
-    expect(build('/r', 'claude', undefined, '/b.md'))
-      .toBe(`cd '/r' && claude -- "$(cat '/b.md')"`);
-  });
-
-  test('no brief: no --', () => {
-    expect(build('/r', 'claude', '--model x', undefined, 'N', '/p'))
-      .toBe(`cd '/r' && claude --name 'N' --add-dir '/p' --model x`);
-  });
-
-  test('non-claude command is left alone', () => {
-    expect(build('/r', 'bash', '-x', '/b.md', 'N', '/p'))
-      .toBe(`cd '/r' && bash -x "$(cat '/b.md')"`);
-  });
-
-  test('opencode gets the brief through --prompt and no claude-only flags', () => {
-    expect(build('/r', 'opencode', undefined, '/b.md', 'N', '/p'))
-      .toBe(`cd '/r' && opencode --prompt "$(cat '/b.md')"`);
-    expect(build('/r', '/usr/local/bin/opencode', '--auto', '/b.md'))
-      .toBe(`cd '/r' && /usr/local/bin/opencode --auto --prompt "$(cat '/b.md')"`);
-    expect(build('/r', 'opencode', undefined, undefined, 'N', '/p'))
-      .toBe(`cd '/r' && opencode`);
-  });
-
-  test('opencode is started with the session id chosen for it', () => {
-    expect(new AgentLauncher(new ProjectStore('/nonexistent'), async () => '')
-      .buildCommandLine('/r', 'opencode', undefined, '/b.md', 'N', undefined, {}, 'ses_abc'))
-      .toBe(`cd '/r' && opencode --session 'ses_abc' --prompt "$(cat '/b.md')"`);
-    expect(new AgentLauncher(new ProjectStore('/nonexistent'), async () => '')
-      .buildCommandLine('/r', 'claude', undefined, undefined, undefined, undefined, {}, 'ses_abc'))
-      .toBe(`cd '/r' && claude`);
-  });
-});
 
 
-describe('resolveAgentCommand', () => {
-  test('explicit command wins', () => {
-    expect(resolveAgentCommand('claude', { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('claude');
-  });
-  test('env override beats detection', () => {
-    expect(resolveAgentCommand(undefined, { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('x');
-  });
-  test('follows the orchestrator', () => {
-    expect(resolveAgentCommand(undefined, {}, () => 'opencode')).toBe('opencode');
-    expect(resolveAgentCommand(undefined, {}, () => 'claude')).toBe('claude');
-  });
-  test('falls back to claude', () => {
-    expect(resolveAgentCommand('  ', {}, () => undefined)).toBe('claude');
-  });
-});
 
 describe('launchMany with opencode', () => {
   test('agents in the same directory share one `opencode models` run', async () => {
@@ -123,10 +54,6 @@ afterEach(() => {
 });
 
 describe('AgentLauncher', () => {
-  test('shellQuote escapes single quotes', () => {
-    expect(shellQuote("it's")).toBe(`'it'\\''s'`);
-  });
-
   test('writes the brief, types the command, names the pane and registers the session', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const project = store.create({ name: 'Big Thing' });
@@ -404,19 +331,6 @@ describe('AgentLauncher.launchMany', () => {
 });
 
 describe('brief placeholders', () => {
-  // Not every placeholder has a value here, on purpose.
-  const values = { label: 'p2', sessionId: 'S-2', projectId: 'guess-game', projectName: 'Guess Game', workingDirectory: '/w' } as Parameters<typeof renderBrief>[1];
-
-  test('renderBrief fills known placeholders and ignores briefs without any', () => {
-    expect(renderBrief('You are {{label}} in {{ projectName }} ({{projectId}}) at {{workingDirectory}}, pane {{sessionId}}.', values))
-      .toBe('You are p2 in Guess Game (guess-game) at /w, pane S-2.');
-    expect(renderBrief('no placeholders here', values)).toBeNull();
-  });
-
-  test('renderBrief rejects unknown placeholders', () => {
-    expect(() => renderBrief('Hi {{lable}} and {{name}}', values)).toThrow('Unknown placeholder(s) in brief: {{lable}}, {{name}}');
-  });
-
   test('a shared promptFile with {{label}} gives each agent its own filled-in brief', async () => {
     const runner = jest.fn(async (script: string) => READ_SCRIPT.test(script) ? '  ? for shortcuts' : '');
     const project = store.create({ name: 'Guess Game' });

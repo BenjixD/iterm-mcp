@@ -1,7 +1,7 @@
 import { describe, expect, jest, test } from '@jest/globals';
 import type ProcessTracker from '../../../src/terminal/ProcessTracker.js';
 import {
-  agentKindOf, agentKindOfProcess, checkOpencodeModel, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, paneRunsAgent, resolveWorkerModel, ttyRunsOpencode,
+  agentKindOf, agentKindOfProcess, checkOpencodeModel, choosesModel, claudeModelName, detectOrchestratorAgent, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel, ttyRunsOpencode,
 } from '../../../src/agents/agentKind.js';
 
 describe('worker models', () => {
@@ -105,5 +105,21 @@ describe('paneRunsAgent and ttyRunsOpencode, with processes on the tty', () => {
   test('ttyRunsOpencode only recognises opencode', async () => {
     expect(await ttyRunsOpencode('/dev/ttys003', processes(['/opt/bin/opencode']))).toBe(true);
     expect(await ttyRunsOpencode('/dev/ttys003', processes(['claude']))).toBe(false);
+  });
+});
+
+describe('resolveAgentCommand', () => {
+  test('explicit command wins', () => {
+    expect(resolveAgentCommand('claude', { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('claude');
+  });
+  test('env override beats detection', () => {
+    expect(resolveAgentCommand(undefined, { ITERM_MCP_AGENT_COMMAND: 'x' }, () => 'opencode')).toBe('x');
+  });
+  test('follows the orchestrator', () => {
+    expect(resolveAgentCommand(undefined, {}, () => 'opencode')).toBe('opencode');
+    expect(resolveAgentCommand(undefined, {}, () => 'claude')).toBe('claude');
+  });
+  test('falls back to claude', () => {
+    expect(resolveAgentCommand('  ', {}, () => undefined)).toBe('claude');
   });
 });

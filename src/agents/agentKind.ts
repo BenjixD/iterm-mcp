@@ -168,3 +168,14 @@ export function orchestratorAgent(): AgentKind | undefined {
   if (cached === null) cached = detectOrchestratorAgent();
   return cached;
 }
+
+/** The command a new agent runs: explicit, then env override, then the orchestrator's own CLI. */
+export function resolveAgentCommand(
+  explicit?: string,
+  env: NodeJS.ProcessEnv = process.env,
+  detect: () => AgentKind | undefined = orchestratorAgent,
+): string {
+  return explicit?.trim()
+    || env.ITERM_MCP_AGENT_COMMAND?.trim()
+    || DEFAULT_AGENT_COMMAND[detect() ?? 'claude'];
+}

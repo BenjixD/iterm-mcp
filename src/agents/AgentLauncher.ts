@@ -1,20 +1,22 @@
 // Starts agent CLIs in existing panes (and restarts them): builds the command line, writes the brief, registers the agent in its project. Watching the start is BriefWatcher's job.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
 import { ownSessionId } from '../terminal/caller.js';
 import { findMemberBySessionId, membersOf } from '../projects/members.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, Member, ProjectSkill } from '../projects/types.js';
+import { expandHome } from '../shared/paths.js';
 import { slugify } from '../shared/ids.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
 import SessionIO from '../terminal/SessionIO.js';
 import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
 import {
-  AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, paneRunsAgent, resolveWorkerModel,
+  AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
+import { renderBrief } from './brief.js';
+import { buildCommandLine } from './commandLine.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
@@ -58,17 +60,6 @@ export interface LaunchRequest {
    * agent this server runs under (claude or opencode), then to "claude".
    */
   command?: string;
-}
-
-/** The command a new agent runs: explicit, then env override, then the orchestrator's own CLI. */
-export function resolveAgentCommand(
-  explicit?: string,
-  env: NodeJS.ProcessEnv = process.env,
-  detect: () => AgentKind | undefined = orchestratorAgent,
-): string {
-  return explicit?.trim()
-    || env.ITERM_MCP_AGENT_COMMAND?.trim()
-    || DEFAULT_AGENT_COMMAND[detect() ?? 'claude'];
 }
 
 export interface LaunchResult {
@@ -121,43 +112,6 @@ interface RelaunchResult extends LaunchResult {
   removedAgentSessionId?: string;
 }
 
-const BRIEF_PLACEHOLDERS = ['label', 'role', 'sessionId', 'projectId', 'projectName', 'workingDirectory', 'teamFile'] as const;
-
-/**
- * Fills {{label}}, {{role}}, {{sessionId}}, {{projectId}}, {{projectName}},
- * {{workingDirectory}} and {{teamFile}} in a brief. Unknown {{names}} are an error, so a typo
- * isn't passed to the agent as literal text. Returns null if the brief has
- * no placeholders.
- */
-export function renderBrief(template: string, values: Record<(typeof BRIEF_PLACEHOLDERS)[number], string>): string | null {
-  // A fresh regex each time: a shared global regex keeps lastIndex between
-  // calls, which made matchAll skip the first placeholder.
-  const pattern = () => /\{\{\s*([A-Za-z]+)\s*\}\}/g;
-  const names = [...template.matchAll(pattern())].map(m => m[1]);
-  if (names.length === 0) return null;
-  const unknown = names.filter(n => !(BRIEF_PLACEHOLDERS as readonly string[]).includes(n));
-  if (unknown.length) {
-    throw new Error(`Unknown placeholder(s) in brief: ${[...new Set(unknown)].map(n => `{{${n}}}`).join(', ')}. Supported: ${BRIEF_PLACEHOLDERS.map(n => `{{${n}}}`).join(', ')}`);
-  }
-  return template.replace(pattern(), (_, name: (typeof BRIEF_PLACEHOLDERS)[number]) => values[name]);
-}
-
-/** Quotes a value for POSIX shells (bash, zsh). */
-export function shellQuote(value: string): string {
-  return `'${value.replace(/'/g, `'\\''`)}'`;
-}
-
-function expandHome(path: string): string {
-  if (path === '~') return homedir();
-  if (path.startsWith('~/')) return join(homedir(), path.slice(2));
-  return path;
-}
-
-/**
- * Environment variables passed on to launched agents, so their copy of this
- * server uses the same project registry and trace file as the launcher.
- */
-const FORWARDED_ENV = ['ITERM_MCP_HOME', 'ITERM_MCP_TRACE', 'ITERM_MCP_WORKER_MODEL'] as const;
 
 /** What the launcher asks of opencode's service and the OS; replaceable in tests. */
 interface OpencodeOps {
@@ -200,35 +154,6 @@ export default class AgentLauncher {
     this.timing = timing;
     this.watcher = new BriefWatcher(this.io, timing);
     this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
-  }
-
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, paneTitle?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string, model?: string): string {
-    const kind = agentKindOf(command);
-    const parts = [command];
-    // opencode gets its model through the session it opens (see launch).
-    if (model && kind === 'claude' && !choosesModel(extraArgs)) parts.push(`--model ${shellQuote(claudeModelName(model))}`);
-    // A session id chosen here lets the shared server tell which pane an
-    // opencode worker's calls come from (see OpencodeCaller).
-    if (agentSessionId && kind === 'opencode') parts.push(`--session ${shellQuote(agentSessionId)}`);
-    // Claude Code's --name sets the title shown in /resume and the terminal.
-    if (paneTitle && kind === 'claude') parts.push(`--name ${shellQuote(paneTitle)}`);
-    // --add-dir lets the agent read the project folder (team file, briefs)
-    // without a permission prompt, though it is outside its repo.
-    if (addDir && kind === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
-    const extra = extraArgs?.trim();
-    if (extra) parts.push(extra);
-    // --add-dir (and other variadic flags) swallow following positionals, so
-    // end option parsing before the brief; skip it if extraArgs already did.
-    if (briefPath && kind === 'claude' && !(extra && /(^|\s)--$/.test(extra))) parts.push('--');
-    // opencode's positional argument is a directory; the prompt is a flag.
-    if (briefPath && kind === 'opencode') parts.push(`--prompt "$(cat ${shellQuote(briefPath)})"`);
-    else if (briefPath) parts.push(`"$(cat ${shellQuote(briefPath)})"`);
-    // New panes start from iTerm's login shell, not this process, so pass on
-    // the settings that must match across the team (registry, trace file).
-    const env = FORWARDED_ENV
-      .filter(name => forwardEnv[name])
-      .map(name => `${name}=${shellQuote(forwardEnv[name]!)}`);
-    return `cd ${shellQuote(workingDirectory)} && ${[...env, ...parts].join(' ')}`;
   }
 
   private labelFor(options: LaunchRequest, workingDirectory?: string): string {
@@ -501,10 +426,10 @@ export default class AgentLauncher {
     const chosen = await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels);
     const model = chosen.model;
 
-    const commandLine = this.buildCommandLine(
-      workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneTitle,
-      project ? this.store.projectDir(project.id) : undefined, process.env, agentSessionId, model
-    );
+    const commandLine = buildCommandLine({
+      workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle,
+      addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model,
+    });
 
     // Recorded before the agent starts, so its first call is already traceable.
     if (agentSessionId) {

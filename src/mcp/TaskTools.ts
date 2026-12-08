@@ -12,7 +12,6 @@ import type { ExecutorMethod } from '../a2a/contracts.js';
 import type { NudgeResult } from '../tasks/TaskService.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { ensureMemberToken } from '../auth/members.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The task_* MCP tools, as thin clients of the A2A daemon.

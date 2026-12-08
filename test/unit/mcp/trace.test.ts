@@ -28,3 +28,11 @@ describe('trace redaction', () => {
     expect(buildTraceEntry('a2a_issue_token', {}, 0, undefined, new Error('boom'), 1, 'P').error).toBe('boom');
   });
 });
+
+describe('trace entry', () => {
+  test('buildTraceEntry records the result text or the error', () => {
+    expect(buildTraceEntry('t', { a: 1 }, 100, { content: [{ type: 'text', text: 'hi' }] }, undefined, 150, 'ME'))
+      .toEqual({ ts: new Date(150).toISOString(), self: 'ME', tool: 't', args: { a: 1 }, ok: true, ms: 50, result: 'hi' });
+    expect(buildTraceEntry('t', undefined, 0, undefined, new Error('boom'), 1, 'ME')).toMatchObject({ ok: false, error: 'boom', args: {} });
+  });
+});
