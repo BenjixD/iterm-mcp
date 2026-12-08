@@ -11,10 +11,10 @@ export default class TtyOutputReader {
    * `call` for several panes with one AppleScript instead of one per pane. A
    * pane that can't be read has an `error` instead of `text`.
    */
-  static async callMany(sessionIds: string[], linesOfOutput?: number, run: RunAppleScript = defaultRunner): Promise<Map<string, { text: string } | { error: string }>> {
+  static async callMany(sessionIds: string[], run: RunAppleScript = defaultRunner): Promise<Map<string, { text: string } | { error: string }>> {
     const out = new Map<string, { text: string } | { error: string }>();
     for (const [id, read] of await readPanes(run, sessionIds)) {
-      out.set(id, 'error' in read ? read : { text: this.format(read.contents.trim(), linesOfOutput) });
+      out.set(id, 'error' in read ? read : { text: this.format(read.contents.trim()) });
     }
     return out;
   }

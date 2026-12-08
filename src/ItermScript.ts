@@ -250,6 +250,9 @@ export async function readPanes(run: RunAppleScript, sessionIds: string[], tailL
   return parsePaneReads(stdout, ids);
 }
 
+/** Who is waiting for each pane's text. */
+type Waiters = Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>>;
+
 /**
  * Reads of single panes that happen close together share one AppleScript.
  * Several agents being started each poll their own pane every second or so;
@@ -259,7 +262,7 @@ export async function readPanes(run: RunAppleScript, sessionIds: string[], tailL
 export class PaneReadBatcher {
   private run: RunAppleScript;
   private windowMs: number;
-  private groups = new Map<string, { tailLines?: number; waiters: Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>> }>();
+  private groups = new Map<string, { tailLines?: number; waiters: Waiters }>();
   private timer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(run: RunAppleScript, windowMs = 30) {
@@ -286,7 +289,7 @@ export class PaneReadBatcher {
     for (const { tailLines, waiters } of groups) void this.readGroup(tailLines, waiters);
   }
 
-  private async readGroup(tailLines: number | undefined, waiters: Map<string, Array<{ resolve: (text: string) => void; reject: (error: Error) => void }>>): Promise<void> {
+  private async readGroup(tailLines: number | undefined, waiters: Waiters): Promise<void> {
     const ids = [...waiters.keys()];
     const settle = (id: string, outcome: { text: string } | { error: Error }) => {
       for (const w of waiters.get(id) ?? []) 'text' in outcome ? w.resolve(outcome.text) : w.reject(outcome.error);
