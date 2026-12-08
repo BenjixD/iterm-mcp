@@ -9,7 +9,8 @@ import { PaneRead } from '../terminal/paneReads.js';
 import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
 import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
-import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
+import { Task } from '../a2a/types.js';
+import { TEAM_EXTENSION_URI, ItermTaskMeta } from '../a2a/itermMeta.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**

@@ -1,5 +1,6 @@
-import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText } from './types.js';
-import type { Artifact, ItermMessageMeta, Message, Part, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from './types.js';
+import { PART_FIELDS, isTerminalState, messageText } from './types.js';
+import { TEAM_EXTENSION_URI, type ItermMessageMeta } from './itermMeta.js';
+import type { Artifact, Message, Part, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from './types.js';
 import type TaskStore from '../tasks/TaskStore.js';
 
 /**

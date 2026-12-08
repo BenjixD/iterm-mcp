@@ -10,22 +10,8 @@ import { Args, str } from '../shared/args.js';
 import { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 import type { RemoteGateway } from '../a2a/contracts.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import {
-  TASK_STATE_NAMES,
-  TEAM_EXTENSION_URI,
-  ItermMessageMeta,
-  Message,
-  Part,
-  TaskStateName,
-  Task,
-  TaskState,
-  isInterruptedState,
-  isTerminalState,
-  itermMeta,
-  messageText,
-  toTaskStateName,
-  toTaskState,
-} from '../a2a/types.js';
+import { TASK_STATE_NAMES, Message, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../a2a/types.js';
+import { TEAM_EXTENSION_URI, ItermMessageMeta, itermMeta } from '../a2a/itermMeta.js';
 
 /**
  * The task rules, in the daemon: who

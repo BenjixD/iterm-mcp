@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 const LAYERS = ['shared', 'terminal', 'projects', 'events', 'auth', 'tasks', 'agents', 'a2a', 'mcp', 'eval'];
 
 // Pure type/constant leaves that any layer may import.
-const LEAVES = new Set(['a2a/types.ts', 'a2a/contracts.ts']);
+const LEAVES = new Set(['a2a/types.ts', 'a2a/itermMeta.ts', 'a2a/contracts.ts']);
 
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 
