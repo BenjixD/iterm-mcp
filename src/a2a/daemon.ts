@@ -23,16 +23,11 @@ import type { A2AServer } from './server.js';
 import type { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 
 /**
- * The A2A daemon: one process per $ITERM_MCP_HOME. It serves the JSON-RPC
- * binding and the executor API, hosts the remote gateway, runs the pane
- * monitor, and is the only writer of tasks. Its state is in the project files;
- * what it keeps in memory (open streams, followed tasks) is rebuilt at start.
- * It listens on loopback only, records itself in
- * $ITERM_MCP_HOME/a2a/daemon.json (mode 0600), and exits after IDLE_MS with
- * nothing to do.
- *
- * Run it with `iterm-mcp-a2a`, or let an iterm-mcp process start it
- * (daemonClient.ts).
+ * The A2A daemon (bin iterm-mcp-a2a): one process per $ITERM_MCP_HOME, on
+ * loopback only. It serves the A2A and executor APIs, hosts the remote
+ * gateway, runs the pane monitor, and is the only writer of tasks. It records
+ * itself in $ITERM_MCP_HOME/a2a/daemon.json and exits after IDLE_MS idle;
+ * daemonClient.ts starts it on demand.
  */
 
 const IDLE_MS = 30 * 60 * 1000;

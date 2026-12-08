@@ -16,19 +16,16 @@ import { OpenRequest, OpenRequests } from './OpenRequests.js';
 import { StreamDeps } from './sse.js';
 
 /**
- * The HTTP server of the A2A daemon, on node:http: routing, bearer-token
- * authentication and the JSON-RPC envelope. One server serves every member of
- * every project:
+ * The daemon's HTTP server (node:http): routing, bearer-token authentication and the
+ * JSON-RPC envelope, for every member of every project:
  *
  *   GET  /p/<projectId>/agents/<label>/.well-known/agent-card.json   public
- *   POST /p/<projectId>/agents/<label>/                              A2A JSON-RPC, bearer token of any member
- *   POST /_agent/p/<projectId>/<label>/                              executor API, bearer token of <label>
- *   POST /_admin/ping                                                daemon admin token
+ *   POST /p/<projectId>/agents/<label>/                              A2A JSON-RPC, token of any member
+ *   POST /_agent/p/<projectId>/<label>/                              executor API, token of <label>
+ *   POST /_admin/ping                                                admin token
  *
- * The token decides the sender (auth/TokenStore.ts); on the A2A endpoint the URL's
- * label is the recipient. The methods themselves are in methods.ts and
- * executor.ts; the rules of TaskService decide who may do what, so every
- * caller, a remote agent or a pane, is held to the same rules.
+ * The token names the sender; on the A2A endpoint the URL's label is the
+ * assignee. The methods are in methods.ts and executor.ts, the rules in TaskService.
  */
 
 interface A2AServerDeps {

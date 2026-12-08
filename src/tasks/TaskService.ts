@@ -16,14 +16,10 @@ import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedSt
 import { itermMeta } from '../a2a/itermMeta.js';
 
 /**
- * The task rules, in the daemon: who
- * may do what to a task, the nudge typed into the other side's pane, compact
- * views, paging and waits. The A2A server (server.ts) and the executor API
- * (executor.ts) both call it, and it is the only writer of tasks.
- *
- * The caller is a member of a project, identified by its label ('orchestrator'
- * or a session label), never by a pane. A label is never taken from the
- * arguments of a call: the server maps the caller's token to it.
+ * The task rules, in the daemon: who may do what to a task, the nudge typed
+ * into the other side's pane, paging. The A2A server and the executor API both
+ * call it; it is the only writer of tasks. The caller is a member of a
+ * project (see Caller), never named by the call's arguments.
  */
 
 /** States that need a message (the question, the result, the reason), and whose change the sender must act on, so it gets a nudge if it is a worker. */

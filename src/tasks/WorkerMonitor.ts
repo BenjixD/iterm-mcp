@@ -14,25 +14,14 @@ import { itermMeta } from '../a2a/itermMeta.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
- * Watches the agent panes of projects and writes worker events to each
- * project's event log. It runs in the A2A daemon (src/a2a/daemon.ts), one
- * per $ITERM_MCP_HOME, which polls it for every project with agent panes:
+ * Watches the agent panes of every project and writes `worker.attention`
+ * events: a permission prompt, an unusable model, an exited agent, an agent
+ * that stopped with a task open, or a task that stalled. An idle agent with an
+ * open task nobody updated gets one nudge after a minute, and the task is
+ * flagged stalled two minutes later. The orchestrator is never nudged.
  *
- * - worker.attention: someone has to act: a permission or trust prompt, a
- *   model opencode can't use, an agent whose process has quit (exited), or
- *   an agent that stopped for a long time with a task still open.
- *
- * It also looks for stalled tasks: an agent pane idle for a minute while it
- * has an open task nobody updated gets one nudge; if it is still idle and the
- * task still not updated two minutes later, the task is flagged stalled and
- * worker.attention (kind stalled) is written. The orchestrator is never
- * nudged or flagged.
- *
- * Only confirmed readings count: the same reading on two polls in a row.
- * Low-confidence states (unsent, starting) never produce events. What was
- * last reported for each pane is saved next to the log, so a restarted
- * server neither repeats old events nor misses a change made while it was
- * down.
+ * Only a reading seen on two polls in a row counts. What was last reported per
+ * pane is saved next to the log, so a restart neither repeats nor misses events.
  */
 
 interface PaneMemory {

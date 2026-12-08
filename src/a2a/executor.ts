@@ -6,13 +6,10 @@ import type { ExecutorGetTaskParams, ExecutorListTasksParams, ExecutorMethod, Ex
 import { RPC_CODES, RpcError, invalidParams } from './jsonrpc.js';
 
 /**
- * The executor API: what an agent hosted by the daemon
- * calls to read its tasks, update them and wait for news, as JSON-RPC methods
- * under /_agent/p/<projectId>/<label>/ (server.ts authenticates the member).
- * Each method runs the task rules of TaskService for the caller and returns
- * exactly what the matching task_* tool returned before: agent/getTask the
- * task_get view, agent/listTasks the task_list result, agent/updateTask the
- * task_update result and agent/wait the task_wait result.
+ * The executor API: the JSON-RPC methods an agent's iterm-mcp process calls to
+ * read its tasks, update them and wait for news (agent/getTask, listTasks,
+ * updateTask, wait), under /_agent/p/<projectId>/<label>/. Each runs
+ * TaskService for the caller and returns what the matching task_* tool shows.
  */
 
 export function isExecutorMethod(method: string): method is ExecutorMethod {

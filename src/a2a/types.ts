@@ -1,14 +1,9 @@
 /**
  * The A2A v1.0 data model (https://a2a-protocol.org/v1.0.0/specification,
- * section 4.1), as its JSON serialization: camelCase fields, enums as their
- * proto names (TASK_STATE_*, ROLE_*), timestamps as ISO 8601 UTC with 'Z',
- * no `kind` discriminators (v1.0 removed them).
- *
- * Tasks are stored in exactly these shapes, so an A2A protocol binding
- * (JSON-RPC/HTTP) can serve them without conversion. Anything iterm-mcp
- * needs beyond the spec goes under `metadata[TEAM_EXTENSION_URI]` (itermMeta.ts).
- *
- * Change these types only to follow the spec.
+ * section 4.1) as JSON: camelCase fields, enums as proto names (TASK_STATE_*),
+ * ISO 8601 UTC timestamps, no `kind` discriminators. Tasks are stored in
+ * exactly these shapes. Change them only to follow the spec; iterm-mcp's own
+ * fields are in itermMeta.ts.
  */
 
 export const A2A_PROTOCOL_VERSION = '1.0';

@@ -5,15 +5,10 @@ import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * Works out who is sending a message, so the receiving agent can tell the
- * orchestrator, another team member, and the user apart.
- *
- * The server works out the caller's pane for each call: from ITERM_SESSION_ID
- * when the session runs its own copy of the server (Claude Code), or from the
- * session id opencode sends when one copy serves several sessions (see
- * ownSessionId and opencodeCaller). The sender is looked up from the
- * project registry rather than taken from the caller, so a model can't
- * label its message as coming from someone else. The user types into panes
- * directly, so their messages carry no marker.
+ * orchestrator, another member and the user apart. The sender comes from the
+ * project registry and the caller's pane (terminal/caller.ts), never from the
+ * caller's arguments, so a model can't pose as someone else. The user types
+ * into panes directly, so their messages carry no marker.
  */
 
 export interface SenderMark {

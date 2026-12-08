@@ -11,31 +11,18 @@ import { TEAM_EXTENSION_URI, type ItermMessageMeta, type ItermTaskMeta } from '.
 import type { Artifact, Message, Part, Role, Task, TaskState } from '../a2a/types.js';
 
 /**
- * Tasks between members of a project, stored as A2A v1.0 Task objects
- * (src/a2a/types.ts) so an A2A protocol binding can serve them as they are.
+ * Tasks between members of a project, stored as A2A Task objects, plus the
+ * event and log line each change writes. Only the daemon writes. Under
+ * $ITERM_MCP_HOME/projects/<projectId>/:
  *
- * The A2A daemon (src/a2a/daemon.ts) is the only writer; other iterm-mcp
- * processes may read. The files, under $ITERM_MCP_HOME/projects/<projectId>/:
+ * - tasks/<taskId>.json  one Task per file, replaced atomically
+ * - a2a-log.md           the human-readable team log, one line per change
+ * - events.jsonl         a `task.updated` event per change (events/types.ts)
  *
- * - tasks/<taskId>.json   one A2A Task per file, replaced atomically (tmp + rename)
- * - tasks.lock/           a mkdir lock (stale after ~10 s) around id allocation,
- *                         task writes and event-log appends, so writers never
- *                         collide on a task id or an event seq
- * - a2a-log.md            the human-readable team log (one line per change),
- *                         for a `tail -f` pane
- * - events.jsonl          the existing EventLog: every change appends a
- *                         `task.updated` event (TaskEventData, events/types.ts)
- *
- * Ids: tasks created here get 'T-<n>' (n counts up per project), and tasks
- * mirrored from a remote A2A agent 'R-<n>' (the remote id is kept in
- * metadata). Ids are opaque strings everywhere else. Message and artifact ids
- * are UUIDs (crypto.randomUUID()). Timestamps are ISO 8601 UTC with 'Z'. Every Message
- * lists TEAM_EXTENSION_URI in `extensions`.
- *
- * The store does not decide who may do what; TaskService does.
- * It does reject changes to a task in a terminal state, except the monitor's
- * stalled flags. TaskService, remote.ts (through TaskMirror) and
- * WorkerMonitor write tasks through it.
+ * Ids are T-<n> for tasks between members and R-<n> for tasks mirrored from a
+ * remote agent. Every change runs under the project lock. The store doesn't
+ * decide who may do what (TaskService does); it only refuses changes to a
+ * finished task, except the monitor's stalled flags.
  */
 
 /** Content for a new message: plain text, or A2A parts. */

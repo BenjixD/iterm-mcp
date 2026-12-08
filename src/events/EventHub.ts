@@ -7,16 +7,11 @@ import { ATTENTION_KINDS } from './types.js';
 import { TASK_STATE_NAMES, TASK_STATES, toTaskStateName, type TaskState } from '../a2a/types.js';
 
 /**
- * MCP Events (SEP-3415, extension io.modelcontextprotocol/events) for worker
- * news, with push delivery: the client opens one events/stream request per
- * subscription and gets notifications/events/* on it. opencode uses these as
- * automation triggers, so an orchestrator can end its turn and be woken when
- * a worker needs it, instead of blocking in a watch loop.
- *
- * Events come from the per-project event logs: the daemon's WorkerMonitor
- * writes the worker.* events, and TaskStore writes task.updated. So every
- * event has a durable cursor and a client that resubscribes with its cursor
- * after a restart gets what it missed. This process only tails the logs.
+ * MCP Events (SEP-3415, extension io.modelcontextprotocol/events): pushes
+ * `task.updated` and `worker.attention` events to MCP clients, one
+ * events/stream request per subscription, so an orchestrator can end its turn
+ * and be woken. It only tails the per-project event logs, so a client that
+ * resubscribes with its cursor gets what it missed.
  */
 
 const EVENTS_EXTENSION = 'io.modelcontextprotocol/events';

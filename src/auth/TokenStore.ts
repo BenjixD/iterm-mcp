@@ -9,16 +9,11 @@ import { defaultHome } from '../shared/paths.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
- * Bearer tokens for A2A callers. Only the sha256 of a token is stored, in
- * $ITERM_MCP_HOME/projects/<id>/a2a/tokens.json (mode 0600). The token decides
- * who the sender is: the label it was issued for.
- *
- * A remote token expires; a member token (a local pane's) does not, and is
- * rotated on every launch instead. A remote label that is issued a token again
- * keeps its old token for a grace window, so a caller can switch without
- * downtime.
- * Callers use only issue, resolve, lookup, revoke, has and list; how a token
- * is made and checked stays inside this class.
+ * Bearer tokens for A2A callers. Only the sha256 is stored, in
+ * projects/<id>/a2a/tokens.json (mode 0600); the token names the label it was
+ * issued for. A remote token expires; a member token does not (it is rotated
+ * on every launch). Issuing a label a new token keeps its old one for a grace
+ * window, so a caller can switch without downtime.
  */
 
 type TokenKind = 'member' | 'remote';

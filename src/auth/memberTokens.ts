@@ -6,15 +6,11 @@ import { defaultHome } from '../shared/paths.js';
 import { TokenStore } from './TokenStore.js';
 
 /**
- * Bearer tokens of the local members.
- * Every pane member, the orchestrator included, has one. Its sha256 is in
- * tokens.json like a remote member's, and the token itself is in
- * $ITERM_MCP_HOME/projects/<id>/a2a/members.json (mode 0600, only the same
- * user can read it) as { <label>: token }, so the task tools, which run in
- * the iterm-mcp process of the member's pane, can present it to the daemon.
- *
- * A member token has no expiry. It is rotated (the old one revoked at once)
- * whenever the member is launched or relaunched.
+ * Bearer tokens of the local members (the orchestrator and every pane member).
+ * The hash is in tokens.json like a remote member's; the token itself is in
+ * projects/<id>/a2a/members.json (mode 0600), so the task tools in the member's
+ * pane can present it to the daemon. A member token never expires and is
+ * rotated on every launch.
  */
 
 export function membersFile(projectId: string, home: string = defaultHome()): string {
