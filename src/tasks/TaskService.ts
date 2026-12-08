@@ -1,6 +1,6 @@
 import EventLog from '../events/EventLog.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
+import type { Project, ProjectSession } from '../projects/types.js';
 import { markMessage } from './sender.js';
 import { TaskWaiter } from './TaskWaiter.js';
 import type { Caller } from './types.js';
@@ -204,7 +204,7 @@ export default class TaskService {
   }
 
   /** Why a remote member can't be given a task, if it can't. */
-  private remoteProblem(member: Project['sessions'][number]): string | undefined {
+  private remoteProblem(member: ProjectSession): string | undefined {
     if (!member.remote?.cardUrl) return `${member.label} is a remote member without a card URL (it can only send tasks); add an agent to call with add_remote_agent.`;
     if (!this.gateway) return `${member.label} is a remote A2A agent, and this daemon has no remote gateway.`;
     return undefined;

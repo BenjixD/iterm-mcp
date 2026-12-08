@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
 import type { WorkerEventData } from '../events/types.js';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
+import type { Project, ProjectSession } from '../projects/types.js';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { PaneRead } from '../terminal/paneReads.js';
 import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
@@ -150,7 +150,7 @@ export default class WorkerMonitor {
     return written;
   }
 
-  private async pollProject(project: Project, agents: Project['sessions'], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
+  private async pollProject(project: Project, agents: ProjectSession[], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
     if (agents.length === 0) return 0;
     const memory = this.load(project.id);
     const openFor = this.openTasksLookup(project.id);
@@ -270,7 +270,7 @@ export default class WorkerMonitor {
    */
   private async checkTasks(
     project: Project,
-    agent: Project['sessions'][number],
+    agent: ProjectSession,
     reading: PaneReading,
     approval: string | null,
     pane: PaneMemory,
@@ -348,7 +348,7 @@ export default class WorkerMonitor {
 }
 
 /** Whether `agent` has an open task assigned to its pane (a task without a pane counts for the agent). */
-function hasOpenTask(openFor: (label: string) => Task[], agent: Project['sessions'][number]): boolean {
+function hasOpenTask(openFor: (label: string) => Task[], agent: ProjectSession): boolean {
   try {
     return openFor(agent.label).some(task => (itermMeta(task).toSessionId ?? agent.sessionId) === agent.sessionId);
   } catch {
