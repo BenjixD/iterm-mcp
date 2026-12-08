@@ -1,10 +1,10 @@
 /**
- * Reads an agent pane's screen the way an orchestrator would: which CLI it
- * is, whether it is working or has quit, and which lines are conversation
- * rather than input box, footer or sidebar. Lets wait_for_sessions report a
- * state instead of making the model work it out from raw screen text every
- * round. The state is pane health only; what an agent achieved comes from its
- * tasks (task_wait).
+ * Pure screen analysis, no I/O: reads an agent pane's text the way an
+ * orchestrator would. Which CLI it is (Claude Code or opencode), whether it is
+ * working, waiting on an approval prompt or has quit, which lines are
+ * conversation rather than input box, footer or sidebar, and how to tidy
+ * output for the model. The state is pane health only; what an agent achieved
+ * comes from its tasks (task_wait).
  */
 
 export type AgentUi = 'claude' | 'opencode';
@@ -375,4 +375,119 @@ function collapseBlanks(kept: string[]): string {
   }
   while (collapsed.length && collapsed[collapsed.length - 1].trim() === '') collapsed.pop();
   return collapsed.join('\n');
+}
+
+/** Strips box-drawing characters and collapses whitespace. */
+function plainText(text: string): string {
+  return text.replace(/[\u2500-\u257F]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Does the end of `message` still show in the pane's input box?
+ *
+ * The input box is taken to start at the last line that begins with a prompt
+ * marker (">", "❯" or "›"), and to run until a border line or the end of the
+ * screen. That excludes the echo of an already-submitted message, which sits
+ * above the input box. Without a prompt line, the last two non-empty lines are
+ * checked. A heuristic for flagging panes to look at, not a guarantee.
+ */
+export function looksUnsent(message: string, screen: string): boolean {
+  const tail = plainText(message).slice(-24).replace(/ /g, '');
+  if (tail.length < 4) return false;
+
+  const lines = screen.split('\n');
+  let start = -1;
+  for (let i = lines.length - 1; i >= 0; i--) {
+    if (/^[>❯›]/.test(plainText(lines[i]))) { start = i; break; }
+  }
+
+  let box: string[];
+  if (start === -1) {
+    box = lines.filter(l => plainText(l) !== '').slice(-2);
+  } else {
+    box = [];
+    for (let i = start; i < lines.length && box.length < 8; i++) {
+      if (i > start && plainText(lines[i]) === '') break; // border or blank: end of the box
+      box.push(lines[i]);
+    }
+  }
+  return box.map(plainText).join('').replace(/ /g, '').includes(tail);
+}
+
+const APPROVAL_PATTERNS = [
+  /do you want to (proceed|make this edit|create|run|allow|use|fetch|delete|overwrite)/i,
+  /do you trust the files in this folder/i,
+  /yes, and don'?t ask again/i,
+  /no, and tell claude what to do differently/i,
+  /^\s*[❯>]\s*1\.\s*yes\b/im,
+  // Claude Code, when --add-dir names a folder it hasn't seen.
+  /is this a directory you created or one you trust/i,
+  // The same dialog, whose sentence wraps over two lines in a narrow pane.
+  /adding a new directory/i,
+  /this session hasn'?t worked here before/i,
+  // opencode: "△ Permission required" above "Allow once   Always allow   Reject".
+  /permission required/i,
+  /allow once\s+always allow\s+reject/i,
+  // Claude Code 2.1.337's trust question for a new folder: "Quick safety check: Is this a
+  // project you created or one you trust?" with "Yes, I trust this folder".
+  /is this a project you created or one you trust/i,
+  /quick safety check/i,
+  /yes, i trust this folder/i,
+];
+
+/**
+ * If the bottom of the screen shows a Claude Code or opencode approval prompt
+ * (a permission request or the folder-trust question), return its lines.
+ * A heuristic based on the prompt wording.
+ */
+export function detectApprovalPrompt(screen: string): string | null {
+  const lines = screen.replace(/\s+$/, '').split('\n');
+  const bottom = lines.slice(-30);
+  const hit = bottom.findIndex(line => APPROVAL_PATTERNS.some(p => p.test(line)));
+  if (hit === -1) return null;
+  const from = Math.max(0, hit - 6);
+  return bottom.slice(from, Math.min(bottom.length, hit + 8))
+    .map(l => l.replace(/[\u2500-\u257F]/g, ' ').replace(/\s+$/, ''))
+    .filter(l => l.trim() !== '')
+    .join('\n');
+}
+
+/** Does the screen show Claude Code's hint that its view is scrolled up? */
+export function looksScrolled(screen: string): boolean {
+  return /jump to bottom/i.test(screen.split('\n').slice(-8).join('\n'));
+}
+
+/**
+ * What has to stop changing for a pane to count as settled. opencode's top
+ * line lists recent sessions, with a spinner next to any that is running, so
+ * an idle opencode pane kept changing while any other session (say, the
+ * orchestrator) worked. Spinners there are ignored; spinners anywhere else
+ * still count, since they mean the pane's own agent is busy.
+ */
+export function settleKey(screen: string): string {
+  const nl = screen.indexOf('\n');
+  const first = nl === -1 ? screen : screen.slice(0, nl);
+  const rest = nl === -1 ? '' : screen.slice(nl);
+  return first.replace(/[\u2800-\u28FF]/g, ' ') + rest;
+}
+
+/**
+ * The last `n` lines of a screen, with trailing spaces trimmed and each run
+ * of blank lines collapsed to one. Full-screen apps such as opencode pad the
+ * screen with empty rows (or rows holding only a "┃" gutter) between the
+ * conversation and the input box, which otherwise used up the whole budget.
+ */
+export function tailLines(text: string, n: number): string {
+  const out: string[] = [];
+  for (const raw of text.split('\n')) {
+    const line = raw.replace(/\s+$/, '');
+    const blank = /^[\s┃│]*$/.test(line);
+    if (blank) {
+      if (out.length && out[out.length - 1] !== '') out.push('');
+    } else {
+      out.push(line);
+    }
+  }
+  while (out.length && out[out.length - 1] === '') out.pop();
+  return out.slice(-n).join('\n');
 }

@@ -1,5 +1,5 @@
 import type { LaunchAgentOptions, LaunchOutcome } from "./AgentLauncher.js";
-import type { WaitResult } from "../terminal/SessionIO.js";
+import type { WaitResult } from "../terminal/PaneWaiter.js";
 
 export interface FanoutEntry extends Omit<LaunchAgentOptions, "sessionId"> {
   /** Without it the entry gets a new worker pane. */

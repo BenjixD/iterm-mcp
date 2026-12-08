@@ -5,12 +5,12 @@ import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, 
 import { ownSessionId } from '../terminal/caller.js';
 import ProjectStore, { Project, ProjectSession, ProjectSkill, slugify } from '../projects/ProjectStore.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/members.js';
-import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
+import SessionIO from '../terminal/SessionIO.js';
+import { CLAUDE_UI_PATTERN, contentLines, detectApprovalPrompt, detectUi, hasAgentReply, readPane } from '../terminal/paneState.js';
 import {
   AgentKind, DEFAULT_AGENT_COMMAND, agentKindOf, allowedOpencodeModel, choosesModel, claudeModelName, opencodeModelRef, orchestratorAgent, resolveWorkerModel,
 } from './AgentKind.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, paneRunsAgent } from './OpencodeCaller.js';
-import { CLAUDE_UI_PATTERN, contentLines, detectUi, hasAgentReply, readPane } from '../terminal/paneState.js';
 
 export interface LaunchAgentOptions {
   sessionId: string;

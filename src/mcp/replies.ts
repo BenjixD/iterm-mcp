@@ -1,7 +1,6 @@
 import type { Project, ProjectSession } from '../projects/ProjectStore.js';
 import TtyOutputReader from '../terminal/TtyOutputReader.js';
-import { tidyOutput } from '../terminal/paneState.js';
-import { detectApprovalPrompt, looksScrolled } from '../terminal/SessionIO.js';
+import { detectApprovalPrompt, looksScrolled, tidyOutput } from '../terminal/paneState.js';
 
 /**
  * get_project's view of a project: who is in it and whether their panes are

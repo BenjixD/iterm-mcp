@@ -1,5 +1,7 @@
+/** Turns wait results into the compact text wait_for_sessions returns. Not responsible for producing them (PaneWaiter). */
+
 import { compactOutput } from "./paneState.js";
-import type { WaitResult } from "./SessionIO.js";
+import type { WaitResult } from "./PaneWaiter.js";
 
 /**
  * A wait result as text: one summary line, then per pane (news first) one

@@ -1,6 +1,8 @@
 import { jest, describe, expect, test, beforeEach } from '@jest/globals';
-import { compactOutput, tidyOutput, contentLines, detectUi, isBusy, linesAfter, readPane } from '../../../src/terminal/paneState.js';
-import SessionIO, { resetWaitMemory } from '../../../src/terminal/SessionIO.js';
+import * as fs from 'node:fs';
+import { compactOutput, contentLines, detectApprovalPrompt, detectUi, isBusy, linesAfter, looksScrolled, looksUnsent, readPane, settleKey, tailLines, tidyOutput } from '../../../src/terminal/paneState.js';
+import SessionIO from '../../../src/terminal/SessionIO.js';
+import { resetWaitMemory } from '../../../src/terminal/PaneWaiter.js';
 import { paneRunner } from '../../helpers/paneRunner.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 
@@ -390,5 +392,119 @@ describe('SessionIO.wait on a registered agent pane that has exited', () => {
     const [r] = await io.wait({ sessionIds: ['SH'], settleMs: 20, pollMs: 10, timeoutMs: 2_000 });
     expect(exitedMany).toHaveBeenCalledWith([]);
     expect(r.state).toBeUndefined();
+  });
+});
+
+const PERMISSION = fs.readFileSync(new URL('../../fixtures/approval-bash-permission.txt', import.meta.url), 'utf8');
+const TRUST = fs.readFileSync(new URL('../../fixtures/approval-folder-trust.txt', import.meta.url), 'utf8');
+
+describe('looksUnsent', () => {
+  test('ignores very short messages and text higher up the screen', () => {
+    expect(looksUnsent('y', '> y')).toBe(false);
+    // Submitted: the echo is above an empty input box.
+    expect(looksUnsent('is it 7?', '> is it 7?\n\n⏺ yes\n\n────────\n> \n────────\n  ? for shortcuts\n')).toBe(false);
+    // Unsent, newer style with rules instead of a box.
+    expect(looksUnsent('is it 7?', '⏺ yes\n\n────────\n> is it 7?\n────────\n  ? for shortcuts\n')).toBe(true);
+  });
+
+  test('matches a message wrapped across lines of the input box', () => {
+    const screen = '╭──────────────────────────╮\n│ > please summarise the a │\n│ uth module now           │\n╰──────────────────────────╯\n';
+    expect(looksUnsent('please summarise the auth module now', screen)).toBe(true);
+  });
+});
+
+describe('looksScrolled', () => {
+  test('spots the Jump to bottom hint near the bottom only', () => {
+    expect(looksScrolled('old output\n  Jump to bottom (click)\n')).toBe(true);
+    expect(looksScrolled('Jump to bottom\n' + 'line\n'.repeat(20))).toBe(false);
+    expect(looksScrolled('> \n  ? for shortcuts\n')).toBe(false);
+  });
+});
+
+describe('settleKey', () => {
+  test('ignores spinners in opencode\'s session tab bar only', () => {
+    const tabs = (s: string) => ` ${s} Orchestrator session • Worker   +\n  ┃  ready\n`;
+    expect(settleKey(tabs('⠋'))).toBe(settleKey(tabs('⠸')));
+    const body = (s: string) => ` Worker   +\n  ┃  ${s} npm test\n`;
+    expect(settleKey(body('⠋'))).not.toBe(settleKey(body('⠸')));
+  });
+});
+
+describe('tailLines', () => {
+  test('collapses opencode padding so the budget goes to content', () => {
+    const screen = ['  ┃  [q1] hi', '     [q1] 42', ...Array(30).fill('   '), '  ┃  ', '  ┃  ', '  ┃  Build · model', '  ctrl+p commands   '].join('\n');
+    expect(tailLines(screen, 5)).toBe(['  ┃  [q1] hi', '     [q1] 42', '', '  ┃  Build · model', '  ctrl+p commands'].join('\n'));
+  });
+  test('keeps single blank lines and drops trailing ones', () => {
+    expect(tailLines('a\n\nb\n\n\n', 10)).toBe('a\n\nb');
+  });
+});
+
+describe('detectApprovalPrompt', () => {
+  test('recognises permission and trust prompts and returns their lines', () => {
+    const prompt = detectApprovalPrompt(PERMISSION);
+    expect(prompt).toContain('Do you want to proceed?');
+    expect(prompt).toContain('1. Yes');
+    expect(detectApprovalPrompt(TRUST)).toContain('Do you trust the files in this folder?');
+  });
+
+  test('recognises the real Claude Code 2.1.337 trust question and read permission', () => {
+    const fx = (name: string) => fs.readFileSync(new URL(`../../fixtures/${name}.txt`, import.meta.url), 'utf8');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-trust-prompt'))).toContain('Is this a project you created or one you trust?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-permission-read'))).toContain('Do you want to proceed?');
+    expect(detectApprovalPrompt(fx('claude-2.1.337-ready-accept-edits'))).toBeNull();
+  });
+
+  test('recognises Claude Code\'s add-directory prompt', () => {
+    const ADD_DIR = [
+      ' Adding a new directory:',
+      '',
+      ' /Users/me/.iterm-mcp/projects/exc',
+      '',
+      " This session hasn't worked here before. Is this a directory you created or one you trust?",
+      '',
+      ' ❯ No, start without it',
+      '   Yes, add it',
+      '',
+      ' Enter to confirm · Esc to exit',
+    ].join('\n');
+    expect(detectApprovalPrompt(ADD_DIR)).toContain('Adding a new directory');
+  });
+
+  test('recognises the add-directory prompt when a narrow pane wraps its sentence', () => {
+    const WRAPPED = [
+      ' Adding a new directory:',
+      ' /Users/me/.iterm-mcp/projects/exc',
+      " This session hasn't worked here before. Is this a directory you created or one",
+      ' you trust?',
+      ' ❯ No, start without it',
+      '   Yes, add it',
+    ].join('\n');
+    expect(detectApprovalPrompt(WRAPPED)).toContain('Yes, add it');
+  });
+
+  test('recognises an opencode permission prompt', () => {
+    // As captured from an opencode pane, side panel trimmed.
+    const OPENCODE = [
+      '  ┃  ⠧ ls ~/outside',
+      '     Press ctrl+b to move running work to the background',
+      '  ┃',
+      '  ┃  △ Permission required',
+      '  ┃',
+      '  ┃  $ ls ~/outside',
+      '  ┃',
+      '  ┃   Allow once   Always allow   Reject              ctrl+f fullscreen  ⇆ select  enter confirm',
+      '  ┃                                                    /…/repo',
+    ].join('\n');
+    const prompt = detectApprovalPrompt(OPENCODE);
+    expect(prompt).toContain('Permission required');
+    expect(prompt).toContain('$ ls ~/outside');
+    expect(prompt).toContain('Allow once');
+    expect(detectApprovalPrompt('  ┃  Build · Claude Opus · medium\n  ctrl+p commands\n')).toBeNull();
+  });
+
+  test('ignores ordinary output, and prompts that scrolled far up', () => {
+    expect(detectApprovalPrompt('[q2] yes\n\n> \n  ? for shortcuts\n')).toBeNull();
+    expect(detectApprovalPrompt(PERMISSION + '\n' + 'done\n'.repeat(40))).toBeNull();
   });
 });

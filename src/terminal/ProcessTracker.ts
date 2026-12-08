@@ -1,3 +1,9 @@
+/**
+ * Everything this server asks of `ps`: what runs on a tty and how busy it is,
+ * and this process's ancestors. Not responsible for deciding what an
+ * agent is (that is the agents layer).
+ */
+
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { basename } from 'node:path';

@@ -1,3 +1,5 @@
+/** Types a control character (Ctrl+C and the like) or Escape into a pane, for send_control_character. */
+
 import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 
 /** Control codes for the names that are not a letter. */

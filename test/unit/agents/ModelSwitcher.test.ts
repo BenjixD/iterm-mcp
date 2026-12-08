@@ -3,7 +3,8 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
-import SessionIO, { resetWaitMemory } from '../../../src/terminal/SessionIO.js';
+import SessionIO from '../../../src/terminal/SessionIO.js';
+import { resetWaitMemory } from '../../../src/terminal/PaneWaiter.js';
 import ModelSwitcher, { type ModelSwitchDeps, cancelScheduledSwitch, cancelScheduledSwitches, scheduledSwitches } from '../../../src/agents/ModelSwitcher.js';
 
 const done = readFileSync(new URL('../../fixtures/opencode-done-narrow.txt', import.meta.url), 'utf8');

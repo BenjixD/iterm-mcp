@@ -1,7 +1,8 @@
+/** Reads a pane's text for read_terminal_output and the project views, one pane or many. Screen interpretation is paneState's. */
+
 import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 import { readPanes } from './paneReads.js';
-import { tailLines } from './SessionIO.js';
-import { cropOpencode, detectUi } from './paneState.js';
+import { cropOpencode, detectUi, tailLines } from './paneState.js';
 
 export default class TtyOutputReader {
   static async call(linesOfOutput?: number, sessionId?: string) {
@@ -26,9 +27,8 @@ export default class TtyOutputReader {
     if (!linesOfOutput) {
       return text;
     }
-    // Returns linesOfOutput + 1 lines, on purpose: 674cc95 added the extra line
-    // so the last line is not cut off when a caller reads back the number of
-    // lines a command produced.
+    // One line more than asked, on purpose: so the last line is not cut off
+    // when a caller reads back the number of lines a command produced.
     return tailLines(text, linesOfOutput + 1);
   }
 

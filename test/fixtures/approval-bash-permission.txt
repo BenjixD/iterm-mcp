@@ -1,0 +1,10 @@
+⏺ Bash(jot -r 1 1 10 > ~/iterm-game/secret-p2.txt)
+
+╭──────────────────────────────────────────╮
+│ Bash command                             │
+│   jot -r 1 1 10 > ~/iterm-game/secret-p2 │
+│ Do you want to proceed?                  │
+│ ❯ 1. Yes                                 │
+│   2. Yes, and don't ask again for jot    │
+│   3. No, and tell Claude what to do differently (esc) │
+╰──────────────────────────────────────────╯

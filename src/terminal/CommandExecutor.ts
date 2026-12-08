@@ -1,3 +1,9 @@
+/**
+ * Runs one command in a pane for write_to_terminal: types it, waits until it
+ * has finished (or a timeout) and reports how much output it made. Not
+ * responsible for choosing the pane or for what the output means.
+ */
+
 import ProcessTracker from './ProcessTracker.js';
 import TtyOutputReader from './TtyOutputReader.js';
 import { RunAppleScript, defaultRunner, retryTransient, sleep, textExpression, typeAndSubmitBody, withSession } from './applescript.js';

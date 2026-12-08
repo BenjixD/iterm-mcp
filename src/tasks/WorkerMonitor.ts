@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import EventLog from '../events/EventLog.js';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
 import { PaneRead } from '../terminal/paneReads.js';
-import { PaneReading, readPane } from '../terminal/paneState.js';
-import SessionIO, { detectApprovalPrompt } from '../terminal/SessionIO.js';
+import { detectApprovalPrompt, PaneReading, readPane } from '../terminal/paneState.js';
+import SessionIO from '../terminal/SessionIO.js';
 import TaskStore from './TaskStore.js';
 import { TEAM_EXTENSION_URI, ItermTaskMeta, Task } from '../a2a/types.js';
 

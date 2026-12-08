@@ -4,7 +4,7 @@ import { checkOpencodeTab } from "../../agents/OpencodeCaller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { parseSkills } from "../../projects/agentCard.js";
-import { WaitResult } from "../../terminal/SessionIO.js";
+import { WaitResult } from "../../terminal/PaneWaiter.js";
 import { dropMemberToken } from "../../auth/members.js";
 
 /** The arguments of a tool call (`request.params.arguments`, or {}). */
