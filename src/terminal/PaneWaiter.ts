@@ -8,7 +8,7 @@
 import { RunAppleScript, conciseError, sleep, validateSessionId } from './applescript.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
-import { AgentUi, PaneReading, PaneState, compactOutput, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
+import { AgentUi, PaneReading, PaneStatus, compactOutput, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
 import type AgentPanes from './AgentPanes.js';
 
 export interface WaitOptions {
@@ -81,8 +81,8 @@ export interface WaitResult {
   interrupted?: boolean;
   /** Which agent CLI the pane shows, if recognised. */
   ui?: AgentUi;
-  /** For agent panes: see PaneState (working, idle, approval, starting, model-unavailable, unsent or exited). */
-  state?: PaneState;
+  /** For agent panes: see PaneStatus (working, idle, approval, starting, model-unavailable, unsent or exited). */
+  state?: PaneStatus;
   /** Why the pane is in its state, for exited, model-unavailable, unsent and starting. */
   reason?: string;
   /** "low" when the state is a guess from the screen that may be wrong (see PaneReading). */

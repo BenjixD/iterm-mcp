@@ -20,7 +20,7 @@ export type AgentUi = 'claude' | 'opencode';
  *   up, or waiting for its brief.
  * idle: at its prompt.
  */
-export type PaneState = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
+export type PaneStatus = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
 export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on|· \/effort|← for agents/i;
@@ -222,7 +222,7 @@ export function linesAfter(previous: string[], current: string[]): string[] | un
 export interface PaneReading {
   ui?: AgentUi;
   /** Only set for agent panes (or panes showing an approval prompt). */
-  state?: PaneState;
+  state?: PaneStatus;
   /** Why the pane is in its state, for states that need action (exited, model-unavailable, unsent, starting). */
   reason?: string;
   /**
@@ -292,7 +292,7 @@ export function readPane(screen: string, approval: boolean, exited = false): Pan
   const content = contentLines(screen, ui);
   if (exited) return { state: 'exited', reason: EXITED_REASON, content };
   if (!ui && !approval) return { content };
-  let state: PaneState;
+  let state: PaneStatus;
   let reason: string | undefined;
   const unavailable = ui === 'opencode' ? opencodeUnavailableModel(screen) : undefined;
   const replied = ui ? hasAgentReply(content, ui) : true;
