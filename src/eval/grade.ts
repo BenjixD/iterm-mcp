@@ -1,8 +1,8 @@
 // Grades one eval run: runs the checks and computes the metrics.
 // Ground truth is the players' secret files, not the orchestrator's report.
-import type { TraceEntry } from '../mcp/trace.js';
-import type { Member, Project } from '../projects/types.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import type { TraceEntry } from '../mcp/index.js';
+import type { Member, Project } from '../projects/index.js';
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 import type { Check, Report, RunMetrics, Severity } from './report.js';
 import { RunData, pickProject } from './runData.js';
 import { CHECK_IN, UNSENT, classifyQuestion, commitmentFor, normalise } from './rules.js';

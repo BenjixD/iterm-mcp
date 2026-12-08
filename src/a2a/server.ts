@@ -2,13 +2,10 @@ import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AddressInfo } from 'node:net';
-import { buildAgentCard, cardRelativePath } from '../projects/agentCard.js';
-import { findMemberByLabel } from '../projects/members.js';
-import type TaskService from '../tasks/TaskService.js';
-import { TokenStore } from '../auth/TokenStore.js';
-import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING } from '../protocol/types.js';
-import { memberHttpUrl } from '../protocol/contracts.js';
-import type { RemoteGateway } from '../protocol/contracts.js';
+import { buildAgentCard, cardRelativePath, findMemberByLabel } from '../projects/index.js';
+import type { TaskService } from '../tasks/index.js';
+import { TokenStore } from '../auth/index.js';
+import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING, memberHttpUrl, type RemoteGateway } from '../protocol/index.js';
 import { isExecutorMethod, runExecutor } from './executor.js';
 import { bearerToken, readBody, sameSecret, sendJson, sendUnauthorized } from './http.js';
 import { RPC_CODES, RpcError, RpcId, RpcRequest, a2aError, parseRequest, rpcFailure, rpcResult, toRpcError } from './jsonrpc.js';

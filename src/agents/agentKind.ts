@@ -1,8 +1,6 @@
 // Which agent CLI (Claude Code or opencode) a command, process or the server's parent is, and how model names map onto each CLI.
 import { basename } from 'node:path';
-import type { RunAppleScript } from '../terminal/applescript.js';
-import AgentPanes from '../terminal/AgentPanes.js';
-import ProcessTracker, { type ProcessEntry, processAncestors } from '../terminal/ProcessTracker.js';
+import { AgentPanes, processAncestors, type ProcessEntry, ProcessTracker, type RunAppleScript } from '../terminal/index.js';
 
 /** Agent CLIs that launch_agent knows how to start and hand a brief to. */
 export type AgentKind = 'claude' | 'opencode';

@@ -1,6 +1,4 @@
-import type { Message, Part, Task } from '../protocol/types.js';
-import { messageText, toTaskStateName } from '../protocol/types.js';
-import { TEAM_EXTENSION_URI, ItermMessageMeta, itermMeta } from '../protocol/itermMeta.js';
+import { ItermMessageMeta, itermMeta, type Message, messageText, type Part, type Task, TEAM_EXTENSION_URI, toTaskStateName } from '../protocol/index.js';
 
 /**
  * The shapes of a task that the task_* tools return: `compactTask` for

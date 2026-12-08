@@ -1,7 +1,7 @@
 // The launch_agents flow: open panes, launch the agents, then send each healthy one its task.
 // All side effects come in through deps.
 import type { LaunchRequest, LaunchOutcome } from "./AgentLauncher.js";
-import type { WaitResult } from "../terminal/PaneWaiter.js";
+import type { WaitResult } from '../terminal/index.js';
 
 export interface FanoutEntry extends Omit<LaunchRequest, "sessionId"> {
   /** Without it the entry gets a new worker pane. */

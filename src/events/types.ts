@@ -1,5 +1,5 @@
-import type { TaskState } from '../protocol/types.js';
-import type { PaneStatus } from '../terminal/paneState.js';
+import type { TaskState } from '../protocol/index.js';
+import type { PaneStatus } from '../terminal/index.js';
 
 /**
  * What the two kinds of events in a project's event log carry (EventLog stores

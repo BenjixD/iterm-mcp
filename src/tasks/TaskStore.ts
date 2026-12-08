@@ -1,14 +1,9 @@
 import { appendFileSync, mkdirSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { defaultHome } from '../shared/paths.js';
-import EventLog from '../events/EventLog.js';
-import type { TaskEventData } from '../events/types.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { withProjectLock } from '../shared/lock.js';
-import { PART_FIELDS, isTerminalState, messageText, toTaskStateName } from '../protocol/types.js';
-import { TEAM_EXTENSION_URI, type ItermMessageMeta, type ItermTaskMeta } from '../protocol/itermMeta.js';
-import type { Artifact, Message, Part, Role, Task, TaskState } from '../protocol/types.js';
+import { defaultHome, withProjectLock, writeFileAtomic } from '../shared/index.js';
+import { EventLog, type TaskEventData } from '../events/index.js';
+import { type Artifact, isTerminalState, type ItermMessageMeta, type ItermTaskMeta, type Message, messageText, type Part, PART_FIELDS, type Role, type Task, type TaskState, TEAM_EXTENSION_URI, toTaskStateName } from '../protocol/index.js';
 
 /**
  * Tasks between members of a project, stored as A2A Task objects, plus the

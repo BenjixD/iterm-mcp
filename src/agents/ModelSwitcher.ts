@@ -1,11 +1,8 @@
 // set_agent_model: switches a running worker to another model without restarting it, now or once its open tasks are done.
-import ProjectStore from '../projects/ProjectStore.js';
-import SessionIO from '../terminal/SessionIO.js';
+import { ProjectStore } from '../projects/index.js';
+import { callerSessionId, detectApprovalPrompt, readPane, SessionIO } from '../terminal/index.js';
 import { allowedOpencodeModel, claudeModelName, opencodeModelRef } from './agentKind.js';
 import { getOpencodeSession, listOpencodeModels, switchOpencodeModel } from './opencodeApi.js';
-import { readPane } from '../terminal/paneState.js';
-import { detectApprovalPrompt } from '../terminal/paneState.js';
-import { callerSessionId } from '../terminal/caller.js';
 
 // opencode workers are switched through opencode's API, Claude Code workers by typing /model.
 

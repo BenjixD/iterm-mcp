@@ -1,20 +1,13 @@
 // Handlers for launching and relaunching agents, switching their model and adding remote agents.
-import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId } from "../../terminal/caller.js";
-import AgentLauncher from "../../agents/AgentLauncher.js";
-import { parseSkills } from "../../projects/agentCard.js";
-import ModelSwitcher, { cancelScheduledSwitch } from "../../agents/ModelSwitcher.js";
-import SessionIO from "../../terminal/SessionIO.js";
-import AgentPanes from "../../terminal/AgentPanes.js";
-import ProjectStore from "../../projects/ProjectStore.js";
+import { AgentPanes, normalizeSessionId, SessionIO, SessionManager } from '../../terminal/index.js';
+import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, type TaskSendOutcome } from '../../agents/index.js';
+import { parseSkills, ProjectStore } from '../../projects/index.js';
 import TaskTools from "../TaskTools.js";
-import { addRemoteAgent } from "../../a2a/remote.js";
-import { launchFanout, type FanoutEntry, type FanoutResult, type TaskSendOutcome } from "../../agents/fanout.js";
+import { addRemoteAgent } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
-import { optionalString } from "../../shared/args.js";
+import { optionalString, ORCHESTRATOR_LABEL } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
-import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;

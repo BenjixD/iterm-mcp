@@ -4,24 +4,16 @@ import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { membersOf } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import { defaultHome } from '../shared/paths.js';
-import TaskStore from '../tasks/TaskStore.js';
-import EventLog from '../events/EventLog.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import TaskService from '../tasks/TaskService.js';
-import AgentPanes from '../terminal/AgentPanes.js';
-import { defaultRunner } from '../terminal/applescript.js';
-import { PaneRead, readPanes } from '../terminal/paneReads.js';
-import SessionManager from '../terminal/SessionManager.js';
-import WorkerMonitor from '../tasks/WorkerMonitor.js';
-import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/contracts.js';
+import { membersOf, ProjectStore } from '../projects/index.js';
+import { defaultHome, writeFileAtomic } from '../shared/index.js';
+import { TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
+import { EventLog } from '../events/index.js';
+import { AgentPanes, defaultRunner, type OutgoingMessage, PaneRead, readPanes, type SendResult, SessionManager } from '../terminal/index.js';
+import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/index.js';
 import { createRemoteGateway } from './remote.js';
 import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
 import { createA2AServer } from './server.js';
 import type { A2AServer } from './server.js';
-import type { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 
 /**
  * The A2A daemon (bin iterm-mcp-a2a): one process per $ITERM_MCP_HOME, on

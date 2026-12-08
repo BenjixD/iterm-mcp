@@ -7,7 +7,7 @@
 import ProcessTracker from './ProcessTracker.js';
 import TerminalReader from './TerminalReader.js';
 import { RunAppleScript, defaultRunner, retryTransient, textExpression, typeAndSubmitBody, withSession } from './applescript.js';
-import { sleep } from '../shared/sleep.js';
+import { sleep } from '../shared/index.js';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 

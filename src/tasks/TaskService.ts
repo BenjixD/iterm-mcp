@@ -1,20 +1,13 @@
-import EventLog from '../events/EventLog.js';
-import { findMemberByLabel } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Project, Member } from '../projects/types.js';
+import { EventLog } from '../events/index.js';
+import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
 import { markMessage } from './sender.js';
 import { TaskWaiter } from './TaskWaiter.js';
 import type { Caller } from './types.js';
 import { taskView } from './views.js';
-import AgentPanes from '../terminal/AgentPanes.js';
-import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
+import { AgentPanes, OutgoingMessage, SendResult, SessionIO } from '../terminal/index.js';
 import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore.js';
-import { Args, str } from '../shared/args.js';
-import { UPDATE_STATES } from '../protocol/contracts.js';
-import type { RemoteGateway } from '../protocol/contracts.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
-import { TASK_STATE_NAMES, Part, TaskStateName, Task, TaskState, isInterruptedState, isTerminalState, messageText, toTaskStateName, toTaskState } from '../protocol/types.js';
-import { itermMeta } from '../protocol/itermMeta.js';
+import { Args, ORCHESTRATOR_LABEL, str } from '../shared/index.js';
+import { isInterruptedState, isTerminalState, itermMeta, messageText, Part, type RemoteGateway, Task, TASK_STATE_NAMES, TaskState, TaskStateName, toTaskState, toTaskStateName, UPDATE_STATES } from '../protocol/index.js';
 
 /**
  * The task rules, in the daemon: who may do what to a task, the nudge typed

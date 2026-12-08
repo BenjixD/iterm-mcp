@@ -1,7 +1,7 @@
 // Optional tool-call trace (ITERM_MCP_TRACE), written as JSON lines for the eval grader; secrets are redacted.
 import { appendFileSync } from 'node:fs';
-import { callerSessionId } from '../terminal/caller.js';
-import type { SpawnCounts } from '../shared/spawns.js';
+import { callerSessionId } from '../terminal/index.js';
+import type { SpawnCounts } from '../shared/index.js';
 
 /**
  * Opt-in tool-call trace, used by the eval suite.

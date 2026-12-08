@@ -2,9 +2,9 @@ import { statSync } from 'node:fs';
 import { z } from 'zod';
 import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
-import ProjectStore from '../projects/ProjectStore.js';
+import { ProjectStore } from '../projects/index.js';
 import { ATTENTION_KINDS } from './types.js';
-import { TASK_STATE_NAMES, TASK_STATES, toTaskStateName, type TaskState } from '../protocol/types.js';
+import { TASK_STATE_NAMES, TASK_STATES, type TaskState, toTaskStateName } from '../protocol/index.js';
 
 /**
  * MCP Events (SEP-3415, extension io.modelcontextprotocol/events): pushes

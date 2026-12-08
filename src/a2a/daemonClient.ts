@@ -2,8 +2,8 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defaultHome } from '../shared/paths.js';
-import { DaemonInfo } from '../protocol/contracts.js';
+import { defaultHome } from '../shared/index.js';
+import { DaemonInfo } from '../protocol/index.js';
 
 /**
  * How an iterm-mcp process reaches the A2A daemon: find it through

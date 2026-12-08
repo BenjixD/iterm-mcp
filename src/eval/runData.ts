@@ -1,8 +1,8 @@
 // Reads a run folder of the guessing-game eval into RunData (see evals/README.md for the folder).
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TraceEntry } from '../mcp/trace.js';
-import type { Project } from '../projects/types.js';
+import type { TraceEntry } from '../mcp/index.js';
+import type { Project } from '../projects/index.js';
 
 /**
  * The folder of one run of the guessing-game eval (see evals/README.md).

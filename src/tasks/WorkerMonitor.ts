@@ -1,18 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import EventLog from '../events/EventLog.js';
-import type { WorkerEventData } from '../events/types.js';
-import { workersOf } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Project, Member } from '../projects/types.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { PaneRead } from '../terminal/paneReads.js';
-import { detectApprovalPrompt, PaneReading, PaneStatus, readPane } from '../terminal/paneState.js';
-import SessionIO from '../terminal/SessionIO.js';
+import { EventLog, type WorkerEventData } from '../events/index.js';
+import { type Member, type Project, ProjectStore, workersOf } from '../projects/index.js';
+import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared/index.js';
+import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, SessionIO } from '../terminal/index.js';
 import TaskStore from './TaskStore.js';
-import type { Task } from '../protocol/types.js';
-import { itermMeta } from '../protocol/itermMeta.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { itermMeta, type Task } from '../protocol/index.js';
 
 /**
  * Watches the agent panes of every project and writes `worker.attention`

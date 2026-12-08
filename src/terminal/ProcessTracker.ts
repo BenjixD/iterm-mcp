@@ -7,7 +7,7 @@
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { basename } from 'node:path';
-import { recordSpawn } from '../shared/spawns.js';
+import { recordSpawn } from '../shared/index.js';
 
 const execFilePromise = promisify(execFile);
 

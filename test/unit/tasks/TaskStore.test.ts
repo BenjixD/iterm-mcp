@@ -1,6 +1,6 @@
 import { describe, expect, test, beforeAll, beforeEach, afterEach, afterAll } from '@jest/globals';
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import ts from 'typescript';
@@ -414,14 +414,15 @@ describe('concurrent processes', () => {
   let build: string;
 
   beforeAll(() => {
-    // The children run plain node, so compile the few source files they need.
+    // The children run plain node, so compile the sources they load (through the folder index files, most of src).
     build = mkdtempSync(join(tmpdir(), 'task-store-build-'));
-    for (const file of ['tasks/TaskStore', 'events/EventLog', 'shared/paths', 'shared/atomicWrite', 'shared/lock', 'protocol/types', 'protocol/itermMeta']) {
-      const src = readFileSync(join(process.cwd(), 'src', `${file}.ts`), 'utf8');
+    for (const file of readdirSync(join(process.cwd(), 'src'), { recursive: true, encoding: 'utf8' }).filter(f => f.endsWith('.ts'))) {
+      const src = readFileSync(join(process.cwd(), 'src', file), 'utf8');
       const out = ts.transpileModule(src, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } });
       mkdirSync(dirname(join(build, file)), { recursive: true });
-      writeFileSync(join(build, `${file}.js`), out.outputText);
+      writeFileSync(join(build, file.replace(/\.ts$/, '.js')), out.outputText);
     }
+    symlinkSync(join(process.cwd(), 'node_modules'), join(build, 'node_modules'));
     writeFileSync(join(build, 'package.json'), '{"type":"module"}');
     writeFileSync(join(build, 'child.js'), `
       import TaskStore from './tasks/TaskStore.js';

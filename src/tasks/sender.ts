@@ -1,8 +1,6 @@
-import { findMemberBySessionId, workersOf } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
-import { callerSessionId } from '../terminal/caller.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { findMemberBySessionId, type Project, ProjectStore, workersOf } from '../projects/index.js';
+import { callerSessionId } from '../terminal/index.js';
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 
 /**
  * Works out who is sending a message, so the receiving agent can tell the

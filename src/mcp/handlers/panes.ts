@@ -1,10 +1,8 @@
 // Handler helpers that combine live panes with the project registry: agent panes, wrong opencode tabs, closed panes.
-import { checkOpencodeTab, type TabCheck } from "../../agents/opencodeCaller.js";
-import { dropMemberToken } from "../../auth/memberTokens.js";
-import { workersOf } from "../../projects/members.js";
-import ProjectStore from "../../projects/ProjectStore.js";
-import SessionManager from "../../terminal/SessionManager.js";
-import type { WaitResult } from "../../terminal/PaneWaiter.js";
+import { checkOpencodeTab, type TabCheck } from '../../agents/index.js';
+import { dropMemberToken } from '../../auth/index.js';
+import { ProjectStore, workersOf } from '../../projects/index.js';
+import { SessionManager, type WaitResult } from '../../terminal/index.js';
 
 /** The panes of every project's workers, to check whether an agent has quit. */
 export function sessionIdsOfAgents(store = new ProjectStore()): string[] {

@@ -1,18 +1,10 @@
 // Handlers that read from, type into and wait on panes.
-import TerminalWriter, { writeToTerminalReply } from "../../terminal/TerminalWriter.js";
-import TerminalReader from "../../terminal/TerminalReader.js";
-import ControlCharacterSender from "../../terminal/ControlCharacterSender.js";
-import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, callerSessionId } from "../../terminal/caller.js";
-import { workersOf } from "../../projects/members.js";
-import ProjectStore from "../../projects/ProjectStore.js";
-import { markMessage, senderMarkFor } from "../../tasks/sender.js";
-import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
-import SessionIO from "../../terminal/SessionIO.js";
+import { AgentPanes, callerSessionId, ControlCharacterSender, exitedError, formatWaitResults, normalizeSessionId, SessionIO, SessionManager, TerminalReader, TerminalWriter, writeToTerminalReply } from '../../terminal/index.js';
+import { ProjectStore, workersOf } from '../../projects/index.js';
+import { markMessage, senderMarkFor } from '../../tasks/index.js';
 import { readPaneText } from "../replies.js";
-import { formatWaitResults } from "../../terminal/waitFormat.js";
 import { requireSessionId } from "./args.js";
-import { clamp, optionalString } from "../../shared/args.js";
+import { clamp, optionalString } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 

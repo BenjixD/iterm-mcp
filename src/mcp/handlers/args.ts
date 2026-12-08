@@ -1,7 +1,7 @@
 // Turns the raw arguments of the pane and agent tools into typed options.
-import { normalizeSessionId } from "../../terminal/caller.js";
-import { parseSkills } from "../../projects/agentCard.js";
-import { optionalString } from "../../shared/args.js";
+import { normalizeSessionId } from '../../terminal/index.js';
+import { parseSkills } from '../../projects/index.js';
+import { optionalString } from '../../shared/index.js';
 import type { Args } from "./shared.js";
 
 type PaneLayout = "auto" | "side" | "bottom" | "window";

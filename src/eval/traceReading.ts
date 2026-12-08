@@ -1,5 +1,5 @@
 // Reads what the orchestrator did from the tool-call trace and the transcript.
-import type { TraceEntry } from '../mcp/trace.js';
+import type { TraceEntry } from '../mcp/index.js';
 
 export function assistantTexts(transcript: any[]): string[] {
   return transcript

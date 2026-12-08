@@ -3,10 +3,8 @@
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import type { AgentCard } from '../protocol/types.js';
-import { defaultHome } from '../shared/paths.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { slugify, ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import type { AgentCard } from '../protocol/index.js';
+import { defaultHome, ORCHESTRATOR_LABEL, slugify, writeFileAtomic } from '../shared/index.js';
 import { findMemberBySessionId } from './members.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';

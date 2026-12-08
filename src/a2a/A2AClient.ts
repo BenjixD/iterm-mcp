@@ -1,10 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import {
-  A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, JSONRPC_BINDING,
-} from '../protocol/types.js';
-import type {
-  A2AErrorName, AgentCard, AgentInterface, Message, SecurityRequirement, SecurityScheme, SendMessageRequest, StreamResponse, Task,
-} from '../protocol/types.js';
+import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, type A2AErrorName, type AgentCard, type AgentInterface, JSONRPC_BINDING, type Message, type SecurityRequirement, type SecurityScheme, type SendMessageRequest, type StreamResponse, type Task } from '../protocol/index.js';
 import { RPC_CODES } from './jsonrpc.js';
 
 /**

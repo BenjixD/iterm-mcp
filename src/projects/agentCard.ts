@@ -2,12 +2,10 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, Message, memberInterfaceUrl } from '../protocol/types.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { ORCHESTRATOR_LABEL, slugify } from '../shared/ids.js';
+import { A2A_PROTOCOL_VERSION, AgentCard, AgentSkill, JSONRPC_BINDING, memberInterfaceUrl, Message, TEAM_EXTENSION_URI } from '../protocol/index.js';
+import { ORCHESTRATOR_LABEL, slugify, writeFileAtomic } from '../shared/index.js';
 import { membersOf } from './members.js';
 import type { Project, Member, ProjectSkill } from './types.js';
-import { TEAM_EXTENSION_URI } from '../protocol/itermMeta.js';
 
 /**
  * Files, under the project folder: `context.json` and `agents/<label>/agent-card.json`.

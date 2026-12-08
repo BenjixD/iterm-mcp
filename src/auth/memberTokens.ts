@@ -1,8 +1,6 @@
 import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { withProjectLock } from '../shared/lock.js';
-import { defaultHome } from '../shared/paths.js';
+import { defaultHome, withProjectLock, writeFileAtomic } from '../shared/index.js';
 import { TokenStore } from './TokenStore.js';
 
 /**

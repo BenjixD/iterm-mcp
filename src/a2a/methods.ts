@@ -1,11 +1,7 @@
 import type { ServerResponse } from 'node:http';
-import { findMemberByLabel } from '../projects/members.js';
-import type { Project } from '../projects/types.js';
-import type TaskService from '../tasks/TaskService.js';
-import type { NudgeResult } from '../tasks/TaskService.js';
-import type { Caller } from '../tasks/types.js';
-import { PART_FIELDS, Part, TASK_STATES, Task, TaskState, isTerminalState, messageText, toTaskStateName } from '../protocol/types.js';
-import type { RemoteGateway } from '../protocol/contracts.js';
+import { findMemberByLabel, type Project } from '../projects/index.js';
+import type { Caller, NudgeResult, TaskService } from '../tasks/index.js';
+import { isTerminalState, messageText, Part, PART_FIELDS, type RemoteGateway, Task, TASK_STATES, TaskState, toTaskStateName } from '../protocol/index.js';
 import { sendJson } from './http.js';
 import { RPC_CODES, RpcError, RpcRequest, a2aError, invalidParams, rpcResult } from './jsonrpc.js';
 import { StreamDeps, holdUntilSettled, openSse, streamTask } from './sse.js';

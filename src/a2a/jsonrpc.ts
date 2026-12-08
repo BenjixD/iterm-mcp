@@ -1,4 +1,4 @@
-import { A2A_ERROR_CODES, A2AErrorName } from '../protocol/types.js';
+import { A2A_ERROR_CODES, A2AErrorName } from '../protocol/index.js';
 
 /**
  * JSON-RPC 2.0 pieces for the A2A binding (spec section 9): requests,

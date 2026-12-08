@@ -3,16 +3,12 @@
 
 import { Server, type CallToolRequest, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { EventHub, registerEvents } from "./events/EventHub.js";
-import { withCaller } from "./terminal/caller.js";
-import { opencodeSessionIdOf, resolveOpencodeCaller } from "./agents/opencodeCaller.js";
-import { packageVersion } from "./projects/agentCard.js";
-import { traceToolCall } from "./mcp/trace.js";
-import { SpawnCounts, countSpawns } from "./shared/spawns.js";
-import { SERVER_INSTRUCTIONS } from "./mcp/instructions.js";
-import { listTools } from "./mcp/toolSchemas.js";
-import { runTool } from "./mcp/handlers/index.js";
-import { text, toolError } from "./mcp/handlers/shared.js";
+import { EventHub, registerEvents } from './events/index.js';
+import { withCaller } from './terminal/index.js';
+import { opencodeSessionIdOf, resolveOpencodeCaller } from './agents/index.js';
+import { packageVersion } from './projects/index.js';
+import { listTools, runTool, SERVER_INSTRUCTIONS, text, toolError, traceToolCall } from './mcp/index.js';
+import { countSpawns, SpawnCounts } from './shared/index.js';
 
 /** Runs the call as its caller: under opencode, each call can come from a different session and pane. */
 async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => Promise<T>): Promise<T> {

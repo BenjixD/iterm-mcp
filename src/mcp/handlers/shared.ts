@@ -1,6 +1,6 @@
 // What every tool handler shares: the handler type, how replies are built, and how a failure is reported.
 import type { CallToolResult } from "@modelcontextprotocol/server";
-import { conciseError } from "../../terminal/applescript.js";
+import { conciseError } from '../../terminal/index.js';
 
 /** The arguments of a tool call (`request.params.arguments`, or {}). */
 export type Args = Record<string, any>;

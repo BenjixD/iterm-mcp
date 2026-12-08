@@ -2,19 +2,10 @@
 // BriefWatcher watches the start.
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { RunAppleScript, conciseError } from '../terminal/applescript.js';
-import { sleep } from '../shared/sleep.js';
-import { callerSessionId } from '../terminal/caller.js';
-import { findMemberBySessionId, membersOf } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Project, Member, ProjectSkill } from '../projects/types.js';
-import { expandHome } from '../shared/paths.js';
-import { slugify } from '../shared/ids.js';
-import { dropMemberToken, rotateMemberToken } from '../auth/memberTokens.js';
-import ControlCharacterSender from '../terminal/ControlCharacterSender.js';
-import SessionIO from '../terminal/SessionIO.js';
-import SessionManager from '../terminal/SessionManager.js';
-import { contentLines, detectApprovalPrompt, detectUi, hasAgentReply } from '../terminal/paneState.js';
+import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
+import { expandHome, sleep, slugify } from '../shared/index.js';
+import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore } from '../projects/index.js';
+import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
 } from './agentKind.js';

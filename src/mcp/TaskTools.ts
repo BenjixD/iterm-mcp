@@ -1,19 +1,12 @@
 // The task_* MCP tools: thin clients of the A2A daemon, acting as the member whose pane makes the call.
 import { randomUUID } from 'node:crypto';
-import { findMemberBySessionId } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
-import { callerSessionId } from '../terminal/caller.js';
-import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, TaskStateName, Task, toTaskStateName } from '../protocol/types.js';
-import { Args, str } from '../shared/args.js';
-import { errorNameFor } from '../a2a/A2AClient.js';
-import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../protocol/contracts.js';
-import type { ExecutorMethod } from '../protocol/contracts.js';
-import type { NudgeResult } from '../tasks/TaskService.js';
-import type { Caller } from '../tasks/types.js';
-import { listView, updateView } from '../tasks/views.js';
-import { ensureDaemon } from '../a2a/daemonClient.js';
-import { ensureMemberToken } from '../auth/memberTokens.js';
+import { findMemberBySessionId, type Project, ProjectStore } from '../projects/index.js';
+import { callerSessionId } from '../terminal/index.js';
+import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, DaemonInfo, type ExecutorMethod, memberExecutorUrl, memberHttpUrl, Task, TaskStateName, toTaskStateName } from '../protocol/index.js';
+import { Args, str } from '../shared/index.js';
+import { ensureDaemon, errorNameFor } from '../a2a/index.js';
+import { type Caller, listView, type NudgeResult, updateView } from '../tasks/index.js';
+import { ensureMemberToken } from '../auth/index.js';
 
 /**
  * The caller is the member whose pane makes the call, never a label from the
@@ -30,7 +23,7 @@ export function isTaskTool(name: string): name is TaskToolName {
 }
 
 /** For the tool schemas (toolSchemas.ts); the daemon enforces them. */
-export { MAX_WAIT_SECONDS, UPDATE_STATES } from '../protocol/contracts.js';
+export { MAX_WAIT_SECONDS, UPDATE_STATES } from '../protocol/index.js';
 
 interface TaskToolsDeps {
   projects?: ProjectStore;

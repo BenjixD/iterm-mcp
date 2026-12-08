@@ -1,17 +1,12 @@
 // Handlers for creating, describing and deleting projects and for their members.
-import TerminalReader from "../../terminal/TerminalReader.js";
-import SessionManager from "../../terminal/SessionManager.js";
-import { callerAgentSessionId, callerSource, callerSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
-import { checkClaimedPane } from "../../agents/opencodeCaller.js";
-import ProjectStore from "../../projects/ProjectStore.js";
-import type { Project } from "../../projects/types.js";
-import { scheduledSwitches } from "../../agents/ModelSwitcher.js";
+import { callerAgentSessionId, callerSessionId, callerSource, paneFromItermSessionId, SessionManager, TerminalReader } from '../../terminal/index.js';
+import { checkClaimedPane, scheduledSwitches } from '../../agents/index.js';
+import { type Project, ProjectStore } from '../../projects/index.js';
 import { projectView, tidyPaneText } from "../replies.js";
-import { dropMemberToken, ensureMemberToken } from "../../auth/memberTokens.js";
+import { dropMemberToken, ensureMemberToken } from '../../auth/index.js';
 import { requireSessionId } from "./args.js";
-import { optionalString } from "../../shared/args.js";
+import { optionalString, ORCHESTRATOR_LABEL } from '../../shared/index.js';
 import { Handler, text, toolError } from "./shared.js";
-import { ORCHESTRATOR_LABEL } from "../../shared/ids.js";
 
 /** Adds live status (and optionally recent output) to each session in a project. */
 async function describeProject(project: Project, outputLines = 0) {

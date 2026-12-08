@@ -6,7 +6,7 @@
  */
 
 import { RunAppleScript, conciseError, validateSessionId } from './applescript.js';
-import { sleep } from '../shared/sleep.js';
+import { sleep } from '../shared/index.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
 import { AgentUi, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';

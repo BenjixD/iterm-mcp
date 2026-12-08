@@ -3,8 +3,8 @@ import { execFile } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { basename } from 'node:path';
 import { promisify } from 'node:util';
-import { recordSpawn } from '../shared/spawns.js';
-import { type ProcessEntry, processAncestors } from '../terminal/ProcessTracker.js';
+import { recordSpawn } from '../shared/index.js';
+import { processAncestors, type ProcessEntry } from '../terminal/index.js';
 import type { OpencodeModelRef } from './agentKind.js';
 
 const execFilePromise = promisify(execFile);

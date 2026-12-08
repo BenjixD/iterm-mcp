@@ -1,13 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { withProjectLock } from '../shared/lock.js';
-import { findMemberByLabel } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Member } from '../projects/types.js';
-import { defaultHome } from '../shared/paths.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { defaultHome, ORCHESTRATOR_LABEL, withProjectLock, writeFileAtomic } from '../shared/index.js';
+import { findMemberByLabel, type Member, ProjectStore } from '../projects/index.js';
 
 /**
  * Bearer tokens for A2A callers. Only the sha256 is stored, in

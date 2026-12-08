@@ -1,7 +1,6 @@
 // Resolves who is calling: maps an opencode session id to its iTerm pane, and checks claimed panes and tabs.
-import { membersOf } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import SessionManager from '../terminal/SessionManager.js';
+import { membersOf, ProjectStore } from '../projects/index.js';
+import { SessionManager } from '../terminal/index.js';
 import { ttyRunsOpencode } from './agentKind.js';
 import { activeOpencodeSessions, opencodeSessionTitle } from './opencodeApi.js';
 

@@ -1,25 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { buildContextMessage } from '../projects/agentCard.js';
-import EventLog from '../events/EventLog.js';
-import type { WorkerEventData } from '../events/types.js';
-import { findMemberByLabel } from '../projects/members.js';
-import ProjectStore from '../projects/ProjectStore.js';
-import type { Member } from '../projects/types.js';
-import TaskStore from '../tasks/TaskStore.js';
-import { isInterruptedState, isTerminalState, messageText } from '../protocol/types.js';
-import { TEAM_EXTENSION_URI, itermMeta, type ItermTaskMeta } from '../protocol/itermMeta.js';
-import type { Message, Part, SendMessageRequest, Task } from '../protocol/types.js';
+import { buildContextMessage, findMemberByLabel, type Member, ProjectStore } from '../projects/index.js';
+import { EventLog, type WorkerEventData } from '../events/index.js';
+import { TaskStore } from '../tasks/index.js';
+import { isInterruptedState, isTerminalState, itermMeta, type ItermTaskMeta, type Message, messageText, type Part, type RemoteCancelInput, type RemoteGateway, type RemoteGatewayDeps, type RemoteReplyInput, type RemoteSendInput, type RemoteSendResult, type SendMessageRequest, type Task, TEAM_EXTENSION_URI } from '../protocol/index.js';
 import { A2AClient, A2AClientError, fetchAgentCard } from './A2AClient.js';
 import type { SendMessageResult } from './A2AClient.js';
-import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from '../protocol/contracts.js';
 import { TaskFollower } from './TaskFollower.js';
 import { TaskMirror, mapState, usableParts } from './TaskMirror.js';
 import { refreshCard } from './remoteCards.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 
 /**
  * Remote A2A agents as assignees: the

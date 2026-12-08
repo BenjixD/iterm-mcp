@@ -1,7 +1,5 @@
-import { PART_FIELDS, isTerminalState, messageText } from '../protocol/types.js';
-import { TEAM_EXTENSION_URI, type ItermMessageMeta } from '../protocol/itermMeta.js';
-import type { Artifact, Message, Part, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from '../protocol/types.js';
-import type TaskStore from '../tasks/TaskStore.js';
+import { type Artifact, isTerminalState, type ItermMessageMeta, type Message, messageText, type Part, PART_FIELDS, type Task, type TaskArtifactUpdateEvent, type TaskState, type TaskStatus, type TaskStatusUpdateEvent, TEAM_EXTENSION_URI } from '../protocol/index.js';
+import type { TaskStore } from '../tasks/index.js';
 
 /**
  * Mirrors a task that lives on a remote A2A agent into the TaskStore. It turns

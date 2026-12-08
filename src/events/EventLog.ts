@@ -1,8 +1,6 @@
 import { appendFileSync, closeSync, existsSync, fstatSync, openSync, readFileSync, readSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultHome } from '../shared/paths.js';
-import { writeFileAtomic } from '../shared/atomicWrite.js';
-import { withProjectLock } from '../shared/lock.js';
+import { defaultHome, withProjectLock, writeFileAtomic } from '../shared/index.js';
 
 /**
  * Append-only, per-project log of worker events (written by WorkerMonitor) and

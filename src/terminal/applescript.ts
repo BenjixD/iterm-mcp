@@ -6,8 +6,7 @@
 
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { recordSpawn } from '../shared/spawns.js';
-import { sleep } from '../shared/sleep.js';
+import { recordSpawn, sleep } from '../shared/index.js';
 
 const execFilePromise = promisify(execFile);
 

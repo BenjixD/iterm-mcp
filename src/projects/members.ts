@@ -1,5 +1,5 @@
 // Finding the members of a project. The orchestrator is a member too, built from the project's own fields.
-import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 import type { Member, Project } from './types.js';
 
 const ORCHESTRATOR_ROLE = 'Plans the work, assigns tasks, answers questions and coordinates the team';

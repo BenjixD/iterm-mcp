@@ -1,5 +1,5 @@
 import type { ServerResponse } from 'node:http';
-import type { TokenCheck } from '../auth/TokenStore.js';
+import type { TokenCheck } from '../auth/index.js';
 import { sendUnauthorized } from './http.js';
 
 /**

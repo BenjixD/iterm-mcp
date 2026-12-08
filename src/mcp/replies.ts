@@ -1,8 +1,6 @@
 // Shapes what tools return to the model: project views, pane rows and tidied pane text.
-import type { Project, Member } from '../projects/types.js';
-import TerminalReader from '../terminal/TerminalReader.js';
-import { tidyOutput } from '../terminal/paneOutput.js';
-import { detectApprovalPrompt, looksScrolled } from '../terminal/paneState.js';
+import type { Member, Project } from '../projects/index.js';
+import { detectApprovalPrompt, looksScrolled, TerminalReader, tidyOutput } from '../terminal/index.js';
 
 /**
  * get_project's view of a project: who is in it and whether their panes are
