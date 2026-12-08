@@ -27,12 +27,14 @@ import SessionManager from './SessionManager.js';
 
 const execFilePromise = promisify(execFile);
 
-const opencodeCli = (args: string[], options: { timeout?: number; cwd?: string; maxBuffer?: number } = {}) => {
+type ExecOptions = { timeout?: number; cwd?: string; maxBuffer?: number };
+
+const opencodeCli = (args: string[], options: ExecOptions = {}) => {
   recordSpawn('opencode');
   return execFilePromise(opencodeExecutable(), args, options);
 };
 
-const psCli = (args: string[], options: { timeout?: number; cwd?: string; maxBuffer?: number } = {}) => {
+const psCli = (args: string[], options: ExecOptions = {}) => {
   recordSpawn('ps');
   return execFilePromise('/bin/ps', args, options);
 };

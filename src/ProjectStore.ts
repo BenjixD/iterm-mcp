@@ -186,8 +186,7 @@ export default class ProjectStore {
     if (!session.label?.trim()) throw new Error('label is required');
 
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       touch(project.id);
 
       // A pane belongs to at most one project. A remote member has no pane: the same remote:<label> may be in several.
@@ -230,8 +229,7 @@ export default class ProjectStore {
     if (!label) throw new Error('label is required');
     if (label === 'orchestrator') throw new Error('"orchestrator" is reserved; pick another label.');
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       const sessionId = `remote:${label}`;
       const clash = project.sessions.find(s => s.label === label && s.sessionId !== sessionId);
       if (clash) throw new Error(`${label} is already a member of project ${projectId} (${clash.kind}); pick another label.`);
@@ -275,8 +273,7 @@ export default class ProjectStore {
   /** Replaces the project's general context, shown at the top of the team file. */
   setContext(projectId: string, context: string): Project {
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       project.context = context.trim() || undefined;
       touch(project.id);
       return project;
@@ -290,8 +287,7 @@ export default class ProjectStore {
 
   removeSession(projectId: string, sessionId: string): boolean {
     return this.mutate((data, touch) => {
-      const project = data.projects.find(p => p.id === projectId);
-      if (!project) throw new Error(`Unknown project: ${projectId}`);
+      const project = projectIn(data, projectId);
       const before = project.sessions.length;
       project.sessions = project.sessions.filter(s => s.sessionId !== sessionId);
       const removed = project.sessions.length !== before;
@@ -424,6 +420,12 @@ export default class ProjectStore {
       }
     }
   }
+}
+
+function projectIn(data: StoreFile, projectId: string): Project {
+  const project = data.projects.find(p => p.id === projectId);
+  if (!project) throw new Error(`Unknown project: ${projectId}`);
+  return project;
 }
 
 function stripUndefined<T extends object>(obj: T): Partial<T> {
