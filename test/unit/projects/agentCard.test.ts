@@ -327,7 +327,7 @@ describe('skills at launch', () => {
     const result = await new AgentLauncher(store, runner(), fast).launch({
       sessionId: 'W-1', workingDirectory: home, label: 'api', role: 'Owns the API', projectId: project.id, skills,
     });
-    expect(result.projectSession!.skills).toEqual(skills);
+    expect(result.member!.skills).toEqual(skills);
     expect(store.get('team')!.sessions[0].skills).toEqual(skills);
     const card = JSON.parse(readFileSync(join(home, 'projects', 'team', 'agents', 'api', 'agent-card.json'), 'utf8'));
     expect(card.skills).toEqual([{ id: 'api-design', name: 'API design', description: 'Designs the API', tags: ['team', 'worker'] }]);

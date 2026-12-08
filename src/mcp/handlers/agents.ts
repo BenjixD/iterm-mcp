@@ -96,9 +96,9 @@ export const launchAgent: Handler = async (args) => {
   const sessionId = requireSessionId(args);
   const result = await new AgentLauncher().launch(toLaunchOptions(args));
   if (result.problem) {
-    return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.projectSession ? `\nRegistered in project ${args.projectId}.` : ""}`);
+    return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.member ? `\nRegistered in project ${args.projectId}.` : ""}`);
   }
-  return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? ` Model: ${result.model}.` : ""}${result.warning ? ` Warning: ${result.warning}` : ""}${result.briefPath ? ` Brief: ${result.briefPath}` : ""}${result.projectSession ? ` Registered in project ${args.projectId}.` : ""} It may stop at a trust or permission prompt${result.briefDelivery ? "; its brief is typed in once the input box is ready" : ""}. Check with wait_for_sessions.`);
+  return text(`Started agent "${result.label}" in session ${sessionId}.${result.model ? ` Model: ${result.model}.` : ""}${result.warning ? ` Warning: ${result.warning}` : ""}${result.briefPath ? ` Brief: ${result.briefPath}` : ""}${result.member ? ` Registered in project ${args.projectId}.` : ""} It may stop at a trust or permission prompt${result.briefDelivery ? "; its brief is typed in once the input box is ready" : ""}. Check with wait_for_sessions.`);
 };
 
 export const relaunchAgent: Handler = async (args) => {

@@ -86,7 +86,8 @@ export interface LaunchResult {
    */
   problem?: LaunchProblem;
   commandLine: string;
-  projectSession?: Member;
+  /** The project member the agent was registered as, when launched into a project. */
+  member?: Member;
 }
 
 interface RelaunchRequest {
@@ -347,6 +348,28 @@ export default class AgentLauncher {
     return workingDirectory;
   }
 
+  /** Briefs are named after the label, so labels must be unique in a project. */
+  private checkLabelIsFree(project: Project, label: string, sessionId: string): void {
+    const clash = membersOf(project).find(m => slugify(m.label) === slugify(label) && m.sessionId !== sessionId);
+    if (clash) throw new Error(`Label "${label}" is already used in project ${project.id} by session ${clash.sessionId}. Pick another label.`);
+  }
+
+  /** Adds the launched agent to its project as a worker and gives it a fresh token. */
+  private registerWorker(project: Project, options: LaunchRequest, label: string, workingDirectory: string, briefPath: string | undefined, agentSessionId: string | undefined): Member {
+    const member = this.store.addMember(project.id, {
+      sessionId: options.sessionId,
+      label,
+      kind: 'agent',
+      workingDirectory,
+      briefPath,
+      role: options.role?.trim() || undefined,
+      skills: options.skills,
+      agentSessionId,
+    });
+    rotateMemberToken(project.id, label, this.store.home);
+    return member;
+  }
+
   /**
    * The model a new agent starts on, with a warning if it was replaced or
    * could not be set. For opencode the model is created into the agent's
@@ -407,11 +430,7 @@ export default class AgentLauncher {
 
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
     const label = this.labelFor(options, workingDirectory);
-    // Briefs are named after the label, so labels must be unique in a project.
-    const clash = project && membersOf(project).find(m => slugify(m.label) === slugify(label) && m.sessionId !== options.sessionId);
-    if (clash) {
-      throw new Error(`Label "${label}" is already used in project ${project!.id} by session ${clash.sessionId}. Pick another label.`);
-    }
+    if (project) this.checkLabelIsFree(project, label, options.sessionId);
     const command = resolveAgentCommand(options.command);
 
     const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
@@ -440,20 +459,7 @@ export default class AgentLauncher {
     await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneTitle)}"
     ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
 
-    let projectSession: Member | undefined;
-    if (project) {
-      projectSession = this.store.addMember(project.id, {
-        sessionId: options.sessionId,
-        label,
-        kind: 'agent',
-        workingDirectory,
-        briefPath,
-        role: options.role?.trim() || undefined,
-        skills: options.skills,
-        agentSessionId,
-      });
-      rotateMemberToken(project.id, label, this.store.home);
-    }
+    const member = project && this.registerWorker(project, options, label, workingDirectory, briefPath, agentSessionId);
 
     let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
@@ -477,7 +483,7 @@ export default class AgentLauncher {
       ...(started.problem ? { problem: started.problem } : {}),
       ...(templated ? { templated } : {}),
       commandLine,
-      projectSession,
+      member,
     };
   }
 }
