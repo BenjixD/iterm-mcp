@@ -67,7 +67,7 @@ interface TaskServiceDeps {
   gateway?: RemoteGateway;
 }
 
-/** A member of a project: 'orchestrator' or a session label. */
+/** The member making a call, in `project`: ORCHESTRATOR_LABEL or a member label. */
 export interface Caller {
   project: Project;
   label: string;

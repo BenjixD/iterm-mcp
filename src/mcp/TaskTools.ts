@@ -1,14 +1,13 @@
 // The task_* MCP tools: thin clients of the A2A daemon, acting as the member whose pane makes the call.
 import { randomUUID } from 'node:crypto';
 import ProjectStore from '../projects/ProjectStore.js';
-import type { Project } from '../projects/types.js';
 import { ownSessionId } from '../terminal/caller.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, TaskStateName, Task, toTaskStateName } from '../a2a/types.js';
 import { Args, str } from '../shared/args.js';
 import { errorNameFor } from '../a2a/A2AClient.js';
 import { DaemonInfo, memberExecutorUrl, memberHttpUrl } from '../a2a/contracts.js';
 import type { ExecutorMethod } from '../a2a/contracts.js';
-import type { NudgeResult } from '../tasks/TaskService.js';
+import type { Caller, NudgeResult } from '../tasks/TaskService.js';
 import { ensureDaemon } from '../a2a/daemonClient.js';
 import { ensureMemberToken } from '../auth/memberTokens.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
@@ -40,13 +39,6 @@ interface TaskToolsDeps {
   /** Finds the daemon, starting it if needed. Default: ensureDaemon. */
   ensure?: () => Promise<DaemonInfo>;
   fetch?: typeof fetch;
-}
-
-export interface Caller {
-  project: Project;
-  /** 'orchestrator' or a member label. */
-  label: string;
-  pane: string;
 }
 
 type Json = Record<string, any>;
@@ -122,11 +114,11 @@ export default class TaskTools {
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
       if (project.orchestratorSessionId === pane) {
-        memberships.push({ project, label: ORCHESTRATOR_LABEL, pane });
+        memberships.push({ project, label: ORCHESTRATOR_LABEL });
         continue;
       }
       const member = project.sessions.find(s => s.sessionId === pane);
-      if (member) memberships.push({ project, label: member.label, pane });
+      if (member) memberships.push({ project, label: member.label });
     }
     if (projectId !== undefined) {
       this.projects.requireProject(projectId);
