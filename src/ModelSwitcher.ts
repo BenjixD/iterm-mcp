@@ -71,6 +71,8 @@ export function cancelScheduledSwitches(): void {
   scheduled.clear();
 }
 
+type Prepared = Awaited<ReturnType<ModelSwitcher['prepare']>>;
+
 export default class ModelSwitcher {
   private store: ProjectStore;
   private io: SessionIO;
@@ -112,7 +114,7 @@ export default class ModelSwitcher {
     return { ui, model: target, label: member?.label, agentSessionId, warning, reading } as const;
   }
 
-  private async apply(sessionId: string, prepared: Awaited<ReturnType<ModelSwitcher['prepare']>>): Promise<void> {
+  private async apply(sessionId: string, prepared: Prepared): Promise<void> {
     if (prepared.ui === 'opencode') {
       const ref = opencodeModelRef(prepared.model);
       await this.deps.switchModel(prepared.agentSessionId!, ref);
@@ -141,40 +143,12 @@ export default class ModelSwitcher {
     if (options.when === 'after-task') {
       const found = this.store.findSession(options.sessionId);
       if (!found) throw new Error(`${options.sessionId} is not a member of a project, so it has no tasks to wait for.`);
-      const { project, session: member } = found;
       const tasks = this.deps.tasks(ownSessionId());
-      const taskIds = await this.openTasks(tasks, project.id, member.label);
-      if (taskIds.length === 0) {
-        if (prepared.ui === 'claude' && prepared.reading.state === 'working') throw new Error(this.workingMessage(options.sessionId));
-        await this.apply(options.sessionId, prepared);
-        return result;
+      const taskIds = await this.openTasks(tasks, found.project.id, found.session.label);
+      if (taskIds.length > 0) {
+        this.scheduleAfterTasks(options.sessionId, prepared, tasks, found.project.id, taskIds);
+        return { ...result, scheduled: true };
       }
-      scheduled.get(options.sessionId)?.cancel();
-      let stopped = false;
-      const entry: ScheduledSwitch & { cancel: () => void } = {
-        sessionId: options.sessionId,
-        ...(prepared.label ? { label: prepared.label } : {}),
-        model: prepared.model,
-        scheduledAt: new Date().toISOString(),
-        taskIds,
-        cancel: () => { stopped = true; },
-      };
-      scheduled.set(options.sessionId, entry);
-      const started = Date.now();
-      void (async () => {
-        while (!stopped && Date.now() - started < this.maxWaitMs) {
-          await new Promise(r => setTimeout(r, this.pollMs));
-          if (stopped) break;
-          const open = await this.stillOpen(tasks, project.id, taskIds);
-          if (open === undefined || open.length > 0) continue;
-          if (prepared.ui === 'claude' && !(await this.claudeIdle(options.sessionId))) continue;
-          if (stopped) break;
-          try { await this.apply(options.sessionId, prepared); } catch { /* best effort; nobody is waiting */ }
-          break;
-        }
-        if (scheduled.get(options.sessionId) === entry) scheduled.delete(options.sessionId);
-      })();
-      return { ...result, scheduled: true };
     }
 
     if (prepared.ui === 'claude' && prepared.reading.state === 'working') {
@@ -182,6 +156,35 @@ export default class ModelSwitcher {
     }
     await this.apply(options.sessionId, prepared);
     return result;
+  }
+
+  /** Switches once `taskIds` are all finished (polling the task tools), replacing any pending switch of the pane. */
+  private scheduleAfterTasks(sessionId: string, prepared: Prepared, tasks: Pick<TaskTools, 'call'>, projectId: string, taskIds: string[]): void {
+    scheduled.get(sessionId)?.cancel();
+    let stopped = false;
+    const entry: ScheduledSwitch & { cancel: () => void } = {
+      sessionId,
+      ...(prepared.label ? { label: prepared.label } : {}),
+      model: prepared.model,
+      scheduledAt: new Date().toISOString(),
+      taskIds,
+      cancel: () => { stopped = true; },
+    };
+    scheduled.set(sessionId, entry);
+    const started = Date.now();
+    void (async () => {
+      while (!stopped && Date.now() - started < this.maxWaitMs) {
+        await new Promise(r => setTimeout(r, this.pollMs));
+        if (stopped) break;
+        const open = await this.stillOpen(tasks, projectId, taskIds);
+        if (open === undefined || open.length > 0) continue;
+        if (prepared.ui === 'claude' && !(await this.claudeIdle(sessionId))) continue;
+        if (stopped) break;
+        try { await this.apply(sessionId, prepared); } catch { /* best effort; nobody is waiting */ }
+        break;
+      }
+      if (scheduled.get(sessionId) === entry) scheduled.delete(sessionId);
+    })();
   }
 
   private workingMessage(sessionId: string): string {

@@ -744,7 +744,7 @@ describe('AgentLauncher brief delivery', () => {
     await launcher.launch({ sessionId: 'D-1', workingDirectory: home, prompt: 'do it' });
     const launchTyped = typed.length;
     expect(typed.join('\n')).not.toContain('Your starting brief');
-    await Promise.all(launcher.pendingDeliveries);
+    await Promise.all(launcher.deliveries.values());
     expect(reads).toBeGreaterThanOrEqual(3);
     expect(typed.length).toBeGreaterThan(launchTyped);
     expect(typed.slice(launchTyped).join('\n')).toContain('Your starting brief is in');
@@ -758,7 +758,7 @@ describe('AgentLauncher brief delivery, as launch reports it', () => {
     const runner = async (script: string) => READ_SCRIPT.test(script) ? screen : '';
     const launcher = new AgentLauncher(new ProjectStore(home), runner, { timeoutMs: 600, claudeStartMs: 150, pollMs: 5, stableMs: 0 });
     const [r] = await launcher.launchMany([{ sessionId: 'D-1', workingDirectory: home, prompt: 'do it' }]);
-    await Promise.all(launcher.pendingDeliveries);
+    await Promise.all(launcher.deliveries.values());
     return r;
   };
 

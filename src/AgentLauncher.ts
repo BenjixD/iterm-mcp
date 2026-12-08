@@ -208,9 +208,8 @@ export default class AgentLauncher {
   private io: SessionIO;
   private delivery: BriefDeliveryOptions;
   private opencode: OpencodeOps;
-  /** Pending brief deliveries, so callers (and tests) can wait for them. */
-  readonly pendingDeliveries = new Set<Promise<boolean>>();
-  private readonly deliveries = new Map<string, Promise<boolean>>();
+  /** Brief deliveries of the Claude agents started by this launcher, by pane (kept once done); callers and tests can wait for them. */
+  readonly deliveries = new Map<string, Promise<boolean>>();
 
   /** The pending brief delivery of a Claude agent started by this launcher: true once typed. */
   briefDelivery(sessionId: string): Promise<boolean> | undefined {
@@ -408,8 +407,8 @@ export default class AgentLauncher {
    * Quits the agent running in a pane (Ctrl-C until its UI is gone) and waits
    * for the shell. Resolves true once no agent UI shows.
    */
-  async quitAgent(sessionId: string, opts: { attempts?: number; waitMs?: number; pollMs?: number } = {}): Promise<boolean> {
-    const attempts = opts.attempts ?? 4;
+  private async quitAgent(sessionId: string, opts: { waitMs?: number; pollMs?: number } = {}): Promise<boolean> {
+    const attempts = 4;
     const waitMs = opts.waitMs ?? 2_500;
     const pollMs = opts.pollMs ?? 250;
     for (let i = 0; i <= attempts; i++) {
@@ -619,11 +618,8 @@ export default class AgentLauncher {
 
     let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
-      const p = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
-      delivery = p;
-      this.pendingDeliveries.add(p);
-      this.deliveries.set(options.sessionId, p);
-      void p.finally(() => this.pendingDeliveries.delete(p));
+      delivery = this.deliverBrief(options.sessionId, briefPath!).catch(() => false);
+      this.deliveries.set(options.sessionId, delivery);
     }
 
     // opencode takes the brief on its command line, Claude has it typed in; check that it went in.
