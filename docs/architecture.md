@@ -12,12 +12,12 @@ Paths are under `src/`.
 | Project | A named team working on one goal. | `projectId` (slug of its name) | `projects/types.ts: Project` |
 | Member | Anyone on a project's team: orchestrator, worker, shell pane or remote agent. | `member` | `projects/types.ts: Member` |
 | Label | A member's name, unique in its project; also the sender and assignee name in tasks. | `label` | `string` |
-| Orchestrator | The member that plans and assigns work: the pane that created the project. Label `orchestrator`. | `ORCHESTRATOR_LABEL` | `Project.orchestratorSessionId` |
+| Orchestrator | The member that plans and assigns work: the pane that created the project. Label `orchestrator`. | `ORCHESTRATOR_LABEL` | `Member` from `projects/members.ts: membersOf()` |
 | Agent | A running agent CLI (Claude Code or opencode) in a pane. | `agent` | `agents/agentKind.ts: AgentKind` |
-| Worker | An agent member that is not the orchestrator. | `worker` | `Member`, `kind: 'agent'` |
+| Worker | An agent member that is not the orchestrator. | `worker` | `Member`, `kind: 'agent'`; `workersOf()` |
 | Brief | The starting instructions an agent gets at launch, as a file. | `briefPath` | `Member.briefPath` |
 | Task | Work one member gives another: an A2A task with state, messages and artifacts. | `taskId` (`T-n`; `R-n` for a remote agent's) | `a2a/types.ts: Task` |
-| Caller | The member making a tool call, found from the calling pane, never from arguments. | `caller` | `tasks/types.ts: Caller` |
+| Caller | The member making a tool call, found from the calling pane or token, never from arguments. | `caller` | `tasks/types.ts: Caller` |
 | Team file | `TEAM.md`: the project's context, roster and task rules. | `teamFile` | `projects/teamFile.ts` |
 | Agent Card | The A2A description of one member. Holds no pane ids or paths. | `agentCard` | `a2a/types.ts: AgentCard` |
 | Daemon | The one `iterm-mcp-a2a` process per home. Serves A2A on loopback, is the only writer of tasks, runs the pane monitor. | `daemon` | `a2a/daemon.ts: Daemon` |
@@ -28,59 +28,26 @@ Paths are under `src/`.
 
 Two words need care. **Context** is either the project context (text for the team, `project.context`) or the context id (`contextId`, groups a project's tasks). **Agent session** (`agentSessionId`) is opencode's own conversation id, not a pane.
 
-## 2. Name audit
+## 2. Naming rules
 
-### Synonyms and overloaded words
+Tool names, tool fields and on-disk keys (`sessionId`, `sessions`, `agentSessionId`, `label`) are a public contract and keep their spelling. Inside the code:
 
-| In use | Problem | Canonical |
-| --- | --- | --- |
-| `sessionId`, `paneId(s)`, `ownSessionId` | Three names for one id; `ownSessionId` is the caller's | `sessionId`; `paneId(s)` goes; `ownSessionId` becomes `callerSessionId` |
-| `ProjectSession`, `Project.sessions`, `addSession` | "Session" also means a member | `session` means a pane only; the member type is `Member` (the persisted key `sessions` stays) |
-| `worker`, `agent`, `member` | Used interchangeably | member = anyone, agent = the CLI, worker = non-orchestrator agent member |
-| `name`, `label`, `paneName` | Title vs id vs pane title | `name`: a project's title. `label`: a member's id. `paneTitle`: a pane's title |
-| `brief`, `prompt`, `promptFile` | Three words for the launch input | **brief** in code; the tool fields keep their names |
-| `Caller` (twice), `CallerContext` | Three types for "who is calling" | one `Caller` in `tasks/`; terminal keeps a small `CallerPane` |
-| `target`, `recipient`, `assignee`, `to` | Several names for the receiving end | `assignee` |
-| `TaskState`, `ShortState`, `PaneState` | Three "state"s, two spellings of one | `TaskState` (stored); `TaskStateName` (tool spelling); `PaneStatus` |
-| `CommandExecutor` vs "executor API" | Two unrelated executors | `CommandExecutor` becomes `TerminalWriter`, `TtyOutputReader` becomes `TerminalReader` |
-| `RemoteMember`, `SessionKind` | Names misdescribe: a field type, a member kind | `RemoteInfo`, `MemberKind` |
-| `auth/members.ts` | It handles tokens | `memberTokens.ts` |
-| `'orchestrator'` literal | Same string as `ORCHESTRATOR_LABEL` | always the constant |
+- **session** names a pane's identity (`sessionId`), never a member. Don't write `paneId`.
+- **member** is anyone on the team, **agent** is the CLI, **worker** is a non-orchestrator agent member.
+- **name** is a project's title, **label** a member's id, **paneTitle** a pane's title.
+- **brief** is the launch input in code, whatever the tool field is called.
+- A task has a `from` (sender) and a `to`; name the receiving member `assignee`.
+- Task states: `TaskState` is stored, `TaskStateName` is the lowercase tool spelling, `PaneStatus` is what a pane shows.
+- Write `ORCHESTRATOR_LABEL`, never the literal.
 
 Verbs: `get*` returns the thing or `undefined`; `require*` throws if missing; `find*` searches; `ensure*` creates if missing; `read*` reads a file or screen; `fetch*` uses the network.
-
-### Renames by owner
-
-Tool names, tool fields and on-disk keys (`sessionId`, `sessions`, `agentSessionId`, `label`) do not change.
-
-**terminal-io (`terminal/`)**
-- `paneIds` becomes `sessionIds`; `ownSessionId()` becomes `callerSessionId()` (41 uses across folders: one mechanical commit).
-- `CallerContext` becomes `CallerPane`, and its `pane` becomes `sessionId`.
-- `PaneState` becomes `PaneStatus`.
-- `CommandExecutor` becomes `TerminalWriter`; `TtyOutputReader` becomes `TerminalReader`; `SendControlCharacter` becomes `ControlCharacterSender`.
-
-**agents-mcp (`projects/`, `shared/`, `agents/`, `mcp/`, `eval/`)**
-- `ProjectSession` becomes `Member`; `SessionKind` becomes `MemberKind`; `RemoteMember` becomes `RemoteInfo`.
-- `ProjectStore.addSession/removeSession/findSession` become `addMember/removeMember/findMembership` (the project and member of a pane).
-- New `projects/members.ts` with `findMemberByLabel`, `findMemberBySessionId`, `membersOf` (orchestrator included). It replaces about 25 hand-written `project.sessions.find(...)`, in other folders too.
-- `paneName`, `sessionName` become `paneTitle`; `agentPaneIds()` becomes `sessionIdsOfAgents()`; literal `'orchestrator'` becomes `ORCHESTRATOR_LABEL`.
-- One argument parser: merge `optionalString`, `requireSessionId` and `handlers/args.ts` into `shared/args.ts`.
-- One launch request type for `LaunchAgentOptions`, `FanoutEntry` and the `agents[]` entry.
-- `AgentLauncher` stops building AppleScript: terminal gets `renamePane` and `typeLine`.
-
-**a2a-tasks (`a2a/`, `auth/`, `tasks/`, `events/`)**
-- `auth/members.ts` becomes `auth/memberTokens.ts`; `ShortState` becomes `TaskStateName`.
-- One `Caller` in `tasks/`, used by `TaskService` and `TaskTools`; locals `target`/`recipient` become `assignee`.
-- Move `ItermTaskMeta`, `ItermMessageMeta`, `TEAM_EXTENSION_URI` out of `a2a/types.ts` into `a2a/itermMeta.ts`.
-- One `tasks/views.ts` for the tool-facing task shapes (today `compactTask`, `taskView`, `listView`, `updateView`).
-- `events/Events.ts` becomes `events/EventHub.ts`; `WorkerEventData.state` becomes a `PaneStatus`.
 
 ## 3. Domain model
 
 ```
 Project ──┬── Member (agent | shell | remote) ── Pane (sessionId; none for remote)
           │     label, role, briefPath, agentSessionId?, remote?
-          └── Orchestrator (a Member labelled "orchestrator"; today only a pane id on Project)
+          └── Orchestrator (a Member built from the project's own fields)
 
 Member ──► Token        member or remote; TokenStore keeps hashes
 Member ──► Agent Card   built from the member (remote: the card it published)
@@ -91,44 +58,30 @@ Project ─► Event log    task.updated | worker.attention
 
 On disk under home: `projects.json`, and per project `TEAM.md`, `context.json`, `agents/<label>/agent-card.json`, `tasks/`, `events.jsonl`, `briefs/`, `a2a/{tokens,members}.json`; plus `a2a/daemon.json`.
 
-Shapes to unify:
+The registered members are `Project.sessions` (persisted key); the orchestrator is not in that list, so use `membersOf()`, `findMemberByLabel()` and `findMemberBySessionId()` instead of searching it.
 
-1. **Finding a member.** About 25 places search `project.sessions` and each treats the orchestrator differently. Shared helpers, plus the orchestrator as a real `Member`, remove the `ProjectSession | 'orchestrator'` union.
-2. **Caller.** Three types answer "who is calling".
-3. **Task views.** One task is shaped four ways for tools.
-4. **Launch request.** `LaunchAgentOptions`, `FanoutEntry` and the schema entry describe one request.
-5. **Opencode identity.** `AgentRecord` (every agent this server launched, in a project or not; capped) and `Member.agentSessionId` (a team member's own copy; the orchestrator's comes from `Project.orchestratorAgentSessionId`) both map an opencode session to a pane. Both stay: `projects.json` keeps its keys, and agents outside a project have no member.
-6. **Task state.** Two spellings plus `PaneState`.
-7. **Protocol vs iterm extension.** `a2a/types.ts` mixes A2A's types with iterm-mcp's metadata.
+Opencode sessions are mapped to panes twice on purpose: `AgentRecord` covers every agent this server launched, in a project or not; `Member.agentSessionId` is a member's own copy.
 
 ## 4. Folder map
 
-Layers, lowest first; a folder imports only from itself and earlier folders:
+Layers, lowest first; a folder imports only from itself and earlier folders (`test/unit/layers.test.ts` enforces it, and forbids cycles):
 
 `shared` → `terminal` → `projects` → `events` → `auth` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
 
-Entry points: `src/index.ts`, `a2a/daemon.ts`, `eval/cli.ts`.
+`a2a/types.ts`, `a2a/itermMeta.ts` and `a2a/contracts.ts` are type and constant leaves that any layer may import. Entry points: `src/index.ts`, `a2a/daemon.ts`, `eval/cli.ts`.
 
-| Folder | Purpose | Public interface |
+| Folder | Purpose | Main interface |
 | --- | --- | --- |
 | `shared/` | Utilities that know nothing of iTerm or projects. | every file |
-| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, `ProcessTracker`, `caller.ts`, `paneState.ts`, `layout.ts`, `waitFormat.ts` |
-| `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, types, `members.ts`, `agentCard.ts` |
-| `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
+| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, `caller.ts`, `paneState.ts`, `layout.ts`, `waitFormat.ts` |
+| `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `types.ts`, `members.ts`, `agentCard.ts` |
+| `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, `types.ts` |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, `memberTokens.ts` |
-| `tasks/` | Task storage and rules, delivery to panes, the worker monitor. | `TaskStore`, `TaskService`, `TaskWaiter`, `views.ts`, `Caller` (types.ts), `WorkerMonitor` |
-| `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, `opencodeCaller.ts` |
-| `a2a/` | The A2A protocol and the daemon: server, executor API, client, remote agents. | `daemonClient.ts`, `A2AClient`, `RemoteGateway`, wire types |
-| `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `runTool`, `listTools`, `SERVER_INSTRUCTIONS`, `TaskTools` |
-| `eval/` | The eval grader. | none (a bin) |
-
-**Protocol folder.** `a2a/types.ts` and `a2a/contracts.ts` are imported by `events`, `projects` and `tasks`, which sit below `a2a`, so the layer test exempts them. Moving them to a bottom-layer `protocol/` folder removes the exemption.
-
-**Should each folder get an `index.ts`?** Yes for every folder except `shared` and `eval`. It writes the interface down, and the layer test can fail any import from outside a folder that skips `<folder>/index.ts`. Today `agents/` imports AppleScript helpers straight from `terminal/`. The costs are small:
-- ESM needs the explicit `./index.js` path, default-exported classes need `export { default as X }`, and types need `export type` (`isolatedModules`). About 100 import lines change, mechanically.
-- Loading a barrel loads its folder, but the server loads nearly everything anyway.
-- Cycles stay unlikely if files import siblings directly, never their own `index.ts`, and only higher layers import a lower layer's barrel. The cycle check already runs on every edge.
-- `a2a/daemon.ts` stays out of the barrel (it is run as a script and found by file name). Tests may import internals.
+| `tasks/` | Task storage and rules, delivery to panes, waiting, the worker monitor. | `TaskStore`, `TaskService`, `TaskWaiter`, `views.ts`, `types.ts`, `WorkerMonitor` |
+| `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `fanout.ts`, `ModelSwitcher`, `opencodeCaller.ts` |
+| `a2a/` | The A2A protocol and the daemon: server, executor API, client, remote agents. | `daemonClient.ts`, `A2AClient`, `remote.ts`, wire types |
+| `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `handlers/index.ts` (`runTool`), `toolSchemas.ts`, `instructions.ts`, `TaskTools` |
+| `eval/` | The eval grader. | `cli.ts` (a bin) |
 
 ## 5. How a request flows
 
@@ -148,4 +101,8 @@ In the daemon, the A2A server resolves the token to the sender's label and passe
 
 The worker's own `iterm-mcp` process then calls `task_get` and `task_update`, which go to the daemon's executor API with the worker's member token. `TaskService` applies each change and logs another event. If the worker goes quiet, `WorkerMonitor` nudges once, then flags the task stalled.
 
-The orchestrator learns of changes through `task_wait`, or under opencode through a subscribed `task.updated` event pushed by `EventHub`. Its pane is never typed into.
+The orchestrator learns of changes through `task_wait` (answered by `TaskWaiter`), or under opencode through a subscribed `task.updated` event pushed by `EventHub`. Its pane is never typed into.
+
+## Next steps
+
+Folder `index.ts` barrels and a bottom-layer `protocol/` folder (for `a2a/types.ts` and friends) were considered and deferred.

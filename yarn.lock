@@ -1728,6 +1728,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "iterm-mcp@workspace:."
   dependencies:
+    "@jest/globals": "npm:^29.7.0"
     "@modelcontextprotocol/server": "npm:2.4.0"
     "@types/jest": "npm:^29.5.14"
     "@types/node": "npm:^20.11.24"
