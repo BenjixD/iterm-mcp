@@ -60,6 +60,27 @@ export function keyExpression(key: string): string {
   throw new Error(`Unknown key "${key}". Use one of ${KEY_NAMES.join(', ')}, or a single printable character.`);
 }
 
+export interface SendOptions {
+  /** Turn newlines into spaces (default true), since a newline would submit a Claude prompt early. */
+  collapseNewlines?: boolean;
+  /** Check afterwards whether the text still sits in the input box (default true). */
+  verify?: boolean;
+  verifyDelayMs?: number;
+  /** Ids of registered agent panes: those whose agent has exited are refused. */
+  agentPanes?: string[];
+}
+
+/** What typeMessage typed, kept to verify it afterwards. */
+interface TypedMessage {
+  result: SendResult;
+  typed: string;
+}
+
+/** How long to let a pane process Return before checking whether the text was submitted. */
+const DEFAULT_VERIFY_DELAY_MS = 600;
+/** Pause between keys in sendKeys, so each is handled before the next arrives. */
+const KEY_PAUSE_SECONDS = 0.05;
+
 let sharedPanes: AgentPanes | undefined;
 let sharedReads: PaneReadBatcher | undefined;
 
@@ -89,46 +110,47 @@ export default class SessionIO {
    * early, so by default they are collapsed into spaces. A pane listed in
    * agentPanes whose agent has exited is refused, not typed into.
    */
-  async send(
-    messages: OutgoingMessage[],
-    options: { collapseNewlines?: boolean; verify?: boolean; verifyDelayMs?: number; agentPanes?: string[] } = {}
-  ): Promise<SendResult[]> {
+  async send(messages: OutgoingMessage[], options: SendOptions = {}): Promise<SendResult[]> {
     if (!Array.isArray(messages) || messages.length === 0) {
       throw new Error('messages must be a non-empty array');
     }
-    const collapse = options.collapseNewlines !== false;
-    const own = ownSessionId();
-
-    const sent = await Promise.all(messages.map(async ({ sessionId, text }): Promise<{ result: SendResult; typed: string }> => {
-      const raw = String(text ?? '');
-      const typed = collapse ? raw.replace(/\s*[\r\n]+\s*/g, ' ').trim() : raw;
-      try {
-        const id = validateSessionId(String(sessionId ?? ''));
-        if (id === own) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
-        if (options.agentPanes?.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
-        const hasNewline = /[\r\n]/.test(raw);
-        await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(typed === '' ? undefined : textExpression(typed)))));
-        recordSend(id, this.now());
-        return { result: { sessionId: id, ok: true, ...(collapse && hasNewline ? { collapsed: true } : {}) }, typed };
-      } catch (error) {
-        return { result: { sessionId: String(sessionId), ok: false, error: conciseError(error) }, typed };
-      }
-    }));
+    const collapseNewlines = options.collapseNewlines !== false;
+    const sent = await Promise.all(messages.map(message => this.typeMessage(message, collapseNewlines, options.agentPanes ?? [])));
 
     if (options.verify !== false) {
-      await sleep(options.verifyDelayMs ?? 600);
-      await Promise.all(sent.map(async ({ result, typed }) => {
-        if (!result.ok || typed === '') return;
-        try {
-          const screen = await this.readContents(result.sessionId);
-          // A shell echoes what is typed at its prompt, which would always look unsent.
-          if (detectUi(screen) && looksUnsent(typed, screen)) result.possiblyUnsent = true;
-        } catch {
-          // Verification is best effort.
-        }
-      }));
+      await sleep(options.verifyDelayMs ?? DEFAULT_VERIFY_DELAY_MS);
+      await Promise.all(sent.map(({ result, typed }) => this.flagIfUnsent(result, typed)));
     }
-    return sent.map(s => s.result);
+    return sent.map(({ result }) => result);
+  }
+
+  private async typeMessage({ sessionId, text }: OutgoingMessage, collapseNewlines: boolean, agentPanes: string[]): Promise<TypedMessage> {
+    const raw = String(text ?? '');
+    const typed = collapseNewlines ? raw.replace(/\s*[\r\n]+\s*/g, ' ').trim() : raw;
+    try {
+      const id = validateSessionId(String(sessionId ?? ''));
+      if (id === ownSessionId()) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
+      if (agentPanes.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
+      const textToType = typed === '' ? undefined : textExpression(typed);
+      await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(textToType))));
+      recordSend(id, this.now());
+      const collapsed = collapseNewlines && /[\r\n]/.test(raw);
+      return { result: { sessionId: id, ok: true, ...(collapsed ? { collapsed: true } : {}) }, typed };
+    } catch (error) {
+      return { result: { sessionId: String(sessionId), ok: false, error: conciseError(error) }, typed };
+    }
+  }
+
+  /** Sets possiblyUnsent on the result when the typed text still shows in the pane's input box. Best effort. */
+  private async flagIfUnsent(result: SendResult, typed: string): Promise<void> {
+    if (!result.ok || typed === '') return;
+    try {
+      const screen = await this.readContents(result.sessionId);
+      // A shell echoes what is typed at its prompt, which would always look unsent.
+      if (detectUi(screen) && looksUnsent(typed, screen)) result.possiblyUnsent = true;
+    } catch {
+      // The pane may be gone by now; the send itself already succeeded.
+    }
   }
 
   /**
@@ -142,7 +164,7 @@ export default class SessionIO {
     if (!Array.isArray(keys) || keys.length === 0) throw new Error('keys must be a non-empty array');
     const body = keys
       .map(k => `write text ${keyExpression(String(k))} newline NO`)
-      .join('\n    delay 0.05\n    ');
+      .join(`\n    delay ${KEY_PAUSE_SECONDS}\n    `);
     await retryTransient(() => this.run(withSession(id, body)));
   }
 
