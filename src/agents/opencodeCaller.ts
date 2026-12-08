@@ -73,9 +73,9 @@ export function clearCallerCache(): void {
 }
 
 /** The session title in a pane name such as "OC | Fix login (opencode)". */
-export function titleFromPaneName(name: string): string | undefined {
-  const m = name.match(/^OC \| (.*?)(?: \([^()]*\))?$/);
-  return m ? m[1].trim() : undefined;
+export function sessionTitleInPaneTitle(paneTitle: string): string | undefined {
+  const match = paneTitle.match(/^OC \| (.*?)(?: \([^()]*\))?$/);
+  return match ? match[1].trim() : undefined;
 }
 
 function titlesMatch(paneTitle: string, sessionTitle: string): boolean {
@@ -128,8 +128,8 @@ async function guess(agentSessionId: string, deps: CallerDeps): Promise<Resolved
   const title = await deps.sessionTitle(agentSessionId).catch(() => undefined);
   if (title) {
     const named = panes.filter(p => {
-      const paneTitle = titleFromPaneName(p.name);
-      return paneTitle !== undefined && titlesMatch(paneTitle, title);
+      const titleInPane = sessionTitleInPaneTitle(p.name);
+      return titleInPane !== undefined && titlesMatch(titleInPane, title);
     });
     const running = [];
     for (const p of named) if (await deps.runsOpencode(p.tty).catch(() => false)) running.push(p);
@@ -175,11 +175,11 @@ export interface TabCheck {
  * <title>"). Returns the mismatch, or undefined if it matches or can't tell.
  */
 export async function checkOpencodeTab(
-  paneName: string,
+  paneTitle: string,
   agentSessionId: string,
   deps: { sessionTitle: (id: string) => Promise<string | undefined>; active: () => Promise<Set<string>> } = { sessionTitle: opencodeSessionTitle, active: activeOpencodeSessions },
 ): Promise<TabCheck | undefined> {
-  const showing = titleFromPaneName(paneName);
+  const showing = sessionTitleInPaneTitle(paneTitle);
   if (showing === undefined) return undefined;
   const launched = await deps.sessionTitle(agentSessionId).catch(() => undefined);
   if (!launched || titlesMatch(showing, launched)) return undefined;

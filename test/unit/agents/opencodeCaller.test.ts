@@ -6,7 +6,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { ownSessionId, withCaller } from '../../../src/terminal/caller.js';
 import { senderMarkFor } from '../../../src/tasks/sender.js';
 import {
-  CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, resolveOpencodeCaller, titleFromPaneName,
+  CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, resolveOpencodeCaller, sessionTitleInPaneTitle,
 } from '../../../src/agents/opencodeCaller.js';
 
 let home: string;
@@ -37,10 +37,10 @@ describe('opencode session ids', () => {
     expect(opencodeSessionIdOf({ 'ai.opencode/sessionID': 'nope' })).toBeUndefined();
     expect(opencodeSessionIdOf(undefined)).toBeUndefined();
   });
-  test('titleFromPaneName', () => {
-    expect(titleFromPaneName('OC | Opencode support as default (opencode)')).toBe('Opencode support as default');
-    expect(titleFromPaneName('OC | Fix (the) login')).toBe('Fix (the) login');
-    expect(titleFromPaneName('~ (-zsh)')).toBeUndefined();
+  test('sessionTitleInPaneTitle', () => {
+    expect(sessionTitleInPaneTitle('OC | Opencode support as default (opencode)')).toBe('Opencode support as default');
+    expect(sessionTitleInPaneTitle('OC | Fix (the) login')).toBe('Fix (the) login');
+    expect(sessionTitleInPaneTitle('~ (-zsh)')).toBeUndefined();
   });
 });
 

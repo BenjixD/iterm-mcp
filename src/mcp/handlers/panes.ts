@@ -36,11 +36,11 @@ export async function markOtherTabs(results: WaitResult[]): Promise<void> {
   const launchedOn = launchedSessionByPane(new ProjectStore());
   const candidates = results.filter(r => r.ui === "opencode" && launchedOn.has(r.sessionId) && !r.error);
   if (candidates.length === 0) return;
-  const paneNames = new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
+  const paneTitles = new Map((await new SessionManager().listSessions().catch(() => [])).map(s => [s.sessionId, s.name]));
   await Promise.all(candidates.map(async result => {
-    const paneName = paneNames.get(result.sessionId);
-    if (!paneName) return;
-    const tab = await checkOpencodeTab(paneName, launchedOn.get(result.sessionId)!).catch(() => undefined);
+    const paneTitle = paneTitles.get(result.sessionId);
+    if (!paneTitle) return;
+    const tab = await checkOpencodeTab(paneTitle, launchedOn.get(result.sessionId)!).catch(() => undefined);
     if (!tab) return;
     result.otherTab = tab;
     if (tab.running) result.state = "working";

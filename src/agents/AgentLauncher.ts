@@ -202,7 +202,7 @@ export default class AgentLauncher {
     this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
   }
 
-  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, sessionName?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string, model?: string): string {
+  buildCommandLine(workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, paneTitle?: string, addDir?: string, forwardEnv: NodeJS.ProcessEnv = process.env, agentSessionId?: string, model?: string): string {
     const kind = agentKindOf(command);
     const parts = [command];
     // opencode gets its model through the session it opens (see launch).
@@ -211,7 +211,7 @@ export default class AgentLauncher {
     // opencode worker's calls come from (see OpencodeCaller).
     if (agentSessionId && kind === 'opencode') parts.push(`--session ${shellQuote(agentSessionId)}`);
     // Claude Code's --name sets the title shown in /resume and the terminal.
-    if (sessionName && kind === 'claude') parts.push(`--name ${shellQuote(sessionName)}`);
+    if (paneTitle && kind === 'claude') parts.push(`--name ${shellQuote(paneTitle)}`);
     // --add-dir lets the agent read the project folder (team file, briefs)
     // without a permission prompt, though it is outside its repo.
     if (addDir && kind === 'claude') parts.push(`--add-dir ${shellQuote(addDir)}`);
@@ -491,7 +491,7 @@ export default class AgentLauncher {
 
     const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
 
-    const paneName = project ? `${project.name} · ${label}` : label;
+    const paneTitle = project ? `${project.name} · ${label}` : label;
     // For claude the brief is typed once the session is ready (see BriefWatcher.deliverBrief);
     // other commands, opencode included, get it on the command line.
     const kind = agentKindOf(command);
@@ -502,7 +502,7 @@ export default class AgentLauncher {
     const model = chosen.model;
 
     const commandLine = this.buildCommandLine(
-      workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneName,
+      workingDirectory, command, options.extraArgs, deferBrief ? undefined : briefPath, paneTitle,
       project ? this.store.projectDir(project.id) : undefined, process.env, agentSessionId, model
     );
 
@@ -512,7 +512,7 @@ export default class AgentLauncher {
     }
 
     // Name the pane, then type the command. No waiting: the agent is interactive.
-    await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneName)}"
+    await retryTransient(() => this.run(withSession(options.sessionId, `set name to "${escapeAppleScriptLiteral(paneTitle)}"
     ${typeAndSubmitBody(`"${escapeAppleScriptLiteral(commandLine)}"`)}`)));
 
     let projectSession: Member | undefined;
