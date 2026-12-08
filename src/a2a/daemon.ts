@@ -4,20 +4,20 @@ import { randomBytes } from 'node:crypto';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import ProjectStore, { defaultHome } from '../ProjectStore.js';
-import TaskStore from '../TaskStore.js';
-import EventLog from '../EventLog.js';
-import TaskService from './TaskService.js';
-import AgentPanes from '../AgentPanes.js';
-import { PaneRead, defaultRunner, readPanes } from '../ItermScript.js';
-import SessionManager from '../SessionManager.js';
-import WorkerMonitor from '../WorkerMonitor.js';
+import ProjectStore, { defaultHome } from '../projects/ProjectStore.js';
+import TaskStore from '../tasks/TaskStore.js';
+import EventLog from '../events/EventLog.js';
+import TaskService from '../tasks/TaskService.js';
+import AgentPanes from '../terminal/AgentPanes.js';
+import { PaneRead, defaultRunner, readPanes } from '../terminal/ItermScript.js';
+import SessionManager from '../terminal/SessionManager.js';
+import WorkerMonitor from '../tasks/WorkerMonitor.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from './contracts.js';
 import { createRemoteGateway } from './remote.js';
 import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
 import { createA2AServer } from './server.js';
 import type { A2AServer } from './server.js';
-import type { OutgoingMessage, SendResult } from '../SessionIO.js';
+import type { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 
 /**
  * The A2A daemon (docs/a2a-phase2.md, section 1, and docs/a2a-local.md): one

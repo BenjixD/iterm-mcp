@@ -1,6 +1,6 @@
-import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText } from '../A2ATypes.js';
-import type { Artifact, ItermMessageMeta, Message, Part, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from '../A2ATypes.js';
-import type TaskStore from '../TaskStore.js';
+import { PART_FIELDS, TEAM_EXTENSION_URI, isTerminalState, messageText } from './types.js';
+import type { Artifact, ItermMessageMeta, Message, Part, StreamResponse, Task, TaskArtifactUpdateEvent, TaskState, TaskStatus, TaskStatusUpdateEvent } from './types.js';
+import type TaskStore from '../tasks/TaskStore.js';
 import type { A2AClient } from './client.js';
 import { A2AClientError } from './client.js';
 

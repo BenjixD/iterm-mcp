@@ -1,6 +1,6 @@
-import type TaskService from './TaskService.js';
-import type { Caller } from './TaskService.js';
-import type { Args } from './args.js';
+import type TaskService from '../tasks/TaskService.js';
+import type { Caller } from '../tasks/TaskService.js';
+import type { Args } from '../shared/args.js';
 import { EXECUTOR_METHODS } from './contracts.js';
 import type { ExecutorGetTaskParams, ExecutorListTasksParams, ExecutorMethod, ExecutorUpdateTaskParams, ExecutorWaitParams } from './contracts.js';
 import { RPC_CODES, RpcError, invalidParams } from './jsonrpc.js';

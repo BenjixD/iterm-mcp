@@ -1,4 +1,4 @@
-import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus } from '../A2ATypes.js';
+import { Artifact, TEAM_EXTENSION_URI, Message, StreamResponse, Task, TaskStatus } from './types.js';
 
 /**
  * What a remote A2A caller may see (docs/a2a-phase2.md, section 2): Tasks and

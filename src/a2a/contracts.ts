@@ -5,7 +5,7 @@
  * and params.
  */
 
-import type { ShortState } from '../A2ATypes.js';
+import type { ShortState } from './types.js';
 
 /**
  * $ITERM_MCP_HOME/a2a/daemon.json, written by the daemon with mode 0600.

@@ -1,9 +1,9 @@
 import type { ServerResponse } from 'node:http';
-import { withProjectLock } from '../EventLog.js';
-import type EventLog from '../EventLog.js';
-import type TaskStore from '../TaskStore.js';
-import type { TaskEventData } from '../TaskStore.js';
-import { StreamResponse, Task, isInterruptedState, isTerminalState } from '../A2ATypes.js';
+import { withProjectLock } from '../events/EventLog.js';
+import type EventLog from '../events/EventLog.js';
+import type TaskStore from '../tasks/TaskStore.js';
+import type { TaskEventData } from '../tasks/TaskStore.js';
+import { StreamResponse, Task, isInterruptedState, isTerminalState } from './types.js';
 import { RpcId, rpcResult } from './jsonrpc.js';
 import { stripStreamResponse } from './visibility.js';
 

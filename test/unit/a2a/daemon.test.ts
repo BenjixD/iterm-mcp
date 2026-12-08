@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
 import { EventEmitter } from 'node:events';
 import type { RemoteGateway } from '../../../src/a2a/contracts.js';
 import { AlreadyRunningError, guardAgainstCrashes, startDaemon } from '../../../src/a2a/daemon.js';
@@ -153,7 +153,7 @@ describe('idle exit', () => {
   test('stays up while a stream is open', async () => {
     const projects = new ProjectStore(home);
     projects.create({ name: 'Team', orchestratorSessionId: 'O' });
-    const { issueRemoteToken, TokenStore } = await import('../../../src/a2a/tokens.js');
+    const { issueRemoteToken, TokenStore } = await import('../../../src/auth/tokens.js');
     const token = issueRemoteToken(projects, new TokenStore(home), 'team', 'guest').token;
     const d = await start({ idleMs: 400, pollMs: 10 });
     const headers = { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` };

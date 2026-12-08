@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import ProjectStore from '../../../src/ProjectStore.js';
-import TaskStore from '../../../src/TaskStore.js';
-import EventLog from '../../../src/EventLog.js';
-import WorkerMonitor, { stallNudgeText } from '../../../src/WorkerMonitor.js';
-import { TEAM_EXTENSION_URI } from '../../../src/A2ATypes.js';
+import ProjectStore from '../../../src/projects/ProjectStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import EventLog from '../../../src/events/EventLog.js';
+import WorkerMonitor, { stallNudgeText } from '../../../src/tasks/WorkerMonitor.js';
+import { TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 
 const box = (body: string[], opts: { busy?: boolean } = {}) => [

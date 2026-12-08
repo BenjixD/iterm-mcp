@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { TraceEntry } from '../Trace.js';
-import type { Project } from '../ProjectStore.js';
+import type { TraceEntry } from '../mcp/trace.js';
+import type { Project } from '../projects/ProjectStore.js';
 
 /**
  * Grades one run of the guessing-game eval (see evals/README.md).

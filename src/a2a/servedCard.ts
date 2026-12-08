@@ -1,4 +1,4 @@
-import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING } from '../A2ATypes.js';
+import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING } from './types.js';
 import { memberHttpUrl } from './contracts.js';
 
 /**
