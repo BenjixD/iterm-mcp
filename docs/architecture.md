@@ -17,7 +17,7 @@ Paths are under `src/`.
 | Worker | An agent member that is not the orchestrator. | `worker` | `Member`, `kind: 'agent'` |
 | Brief | The starting instructions an agent gets at launch, as a file. | `briefPath` | `Member.briefPath` |
 | Task | Work one member gives another: an A2A task with state, messages and artifacts. | `taskId` (`T-n`; `R-n` for a remote agent's) | `a2a/types.ts: Task` |
-| Caller | The member making a tool call, found from the calling pane, never from arguments. | `caller` | `tasks/TaskService.ts: Caller` |
+| Caller | The member making a tool call, found from the calling pane, never from arguments. | `caller` | `tasks/types.ts: Caller` |
 | Team file | `TEAM.md`: the project's context, roster and task rules. | `teamFile` | `projects/teamFile.ts` |
 | Agent Card | The A2A description of one member. Holds no pane ids or paths. | `agentCard` | `a2a/types.ts: AgentCard` |
 | Daemon | The one `iterm-mcp-a2a` process per home. Serves A2A on loopback, is the only writer of tasks, runs the pane monitor. | `daemon` | `a2a/daemon.ts: Daemon` |
@@ -116,7 +116,7 @@ Entry points: `src/index.ts`, `a2a/daemon.ts`, `eval/cli.ts`.
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, types, `members.ts`, `agentCard.ts` |
 | `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, `memberTokens.ts` |
-| `tasks/` | Task storage and rules, delivery to panes, the worker monitor. | `TaskStore`, `TaskService`, `Caller`, `WorkerMonitor` |
+| `tasks/` | Task storage and rules, delivery to panes, the worker monitor. | `TaskStore`, `TaskService`, `TaskWaiter`, `views.ts`, `Caller` (types.ts), `WorkerMonitor` |
 | `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, `opencodeCaller.ts` |
 | `a2a/` | The A2A protocol and the daemon: server, executor API, client, remote agents. | `daemonClient.ts`, `A2AClient`, `RemoteGateway`, wire types |
 | `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `runTool`, `listTools`, `SERVER_INSTRUCTIONS`, `TaskTools` |
