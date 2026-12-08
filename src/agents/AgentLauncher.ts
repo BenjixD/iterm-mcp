@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'no
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, typeAndSubmitBody, withSession } from '../terminal/applescript.js';
-import { ownSessionId } from '../terminal/caller.js';
+import { callerSessionId } from '../terminal/caller.js';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project, ProjectSession, ProjectSkill } from '../projects/types.js';
 import { slugify } from '../shared/ids.js';
@@ -411,7 +411,7 @@ export default class AgentLauncher {
   private checkTarget(options: LaunchAgentOptions): string {
     if (!options.sessionId) throw new Error('sessionId is required');
     if (!options.workingDirectory) throw new Error('workingDirectory is required');
-    if (options.sessionId === ownSessionId()) {
+    if (options.sessionId === callerSessionId()) {
       throw new Error('Refusing to launch an agent in the session this MCP server is running in (your own pane). Pick another pane.');
     }
     const workingDirectory = resolve(expandHome(options.workingDirectory));

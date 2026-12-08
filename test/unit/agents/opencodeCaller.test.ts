@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
-import { ownSessionId, withCaller } from '../../../src/terminal/caller.js';
+import { callerSessionId, withCaller } from '../../../src/terminal/caller.js';
 import { senderMarkFor } from '../../../src/tasks/sender.js';
 import {
   CallerDeps, PaneInfo, checkClaimedPane, checkOpencodeTab, clearCallerCache, opencodeSessionIdOf, resolveOpencodeCaller, titleFromPaneName,
@@ -139,10 +139,10 @@ describe('checkClaimedPane', () => {
 });
 
 describe('withCaller', () => {
-  test('ownSessionId follows the caller, ignoring the environment', () => {
-    expect(withCaller({ pane: 'P1' }, () => ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBe('P1');
-    expect(withCaller({ pane: undefined }, () => ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBeUndefined();
-    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' })).toBe('ENV');
+  test('callerSessionId follows the caller, ignoring the environment', () => {
+    expect(withCaller({ pane: 'P1' }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBe('P1');
+    expect(withCaller({ pane: undefined }, () => callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' }))).toBeUndefined();
+    expect(callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:ENV' })).toBe('ENV');
   });
 
   test('sender markers use the caller pane', () => {

@@ -6,7 +6,7 @@
  */
 
 import { RunAppleScript, conciseError, sleep, validateSessionId } from './applescript.js';
-import { callerAgentSessionId, ownSessionId } from './caller.js';
+import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
 import { AgentUi, PaneReading, PaneState, compactOutput, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
 import type AgentPanes from './AgentPanes.js';
@@ -135,7 +135,7 @@ const lastSentAt = new Map<string, number>();
  * sessions, so it is keyed by caller too.
  */
 const seenContent = new Map<string, string[]>();
-const seenKey = (sessionId: string) => `${callerAgentSessionId() ?? ownSessionId() ?? ''}\u0000${sessionId}`;
+const seenKey = (sessionId: string) => `${callerAgentSessionId() ?? callerSessionId() ?? ''}\u0000${sessionId}`;
 
 /** Notes that text was typed into a pane just now (see SEND_GRACE_MS). */
 export function recordSend(sessionId: string, at: number): void {

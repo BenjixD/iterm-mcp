@@ -33,7 +33,7 @@ const callerContext = new AsyncLocalStorage<CallerContext>();
 /**
  * Runs `fn` on behalf of a caller whose pane was worked out per call. opencode
  * runs one copy of this server for many sessions, so ITERM_SESSION_ID (or its
- * absence) says nothing about who is calling; inside `fn`, ownSessionId()
+ * absence) says nothing about who is calling; inside `fn`, callerSessionId()
  * returns the caller's pane instead.
  */
 export function withCaller<T>(caller: CallerContext, fn: () => T): T {
@@ -66,7 +66,7 @@ export function paneFromItermSessionId(raw: string | undefined): string | undefi
  * iTerm pane, this MCP server sees that pane's id. The part after the colon
  * is the id AppleScript uses.
  */
-export function ownSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
+export function callerSessionId(env: NodeJS.ProcessEnv = process.env): string | undefined {
   const caller = callerContext.getStore();
   if (caller) return caller.pane;
   return paneFromItermSessionId(env.ITERM_SESSION_ID);

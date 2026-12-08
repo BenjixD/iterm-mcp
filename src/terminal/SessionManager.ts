@@ -5,7 +5,7 @@
  */
 
 import { LOOKUP_DETAIL_HANDLER, RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, findSessionLines, notFoundLine, retryTransient, sleep, validateSessionId, withSession } from './applescript.js';
-import { ownSessionId } from './caller.js';
+import { callerSessionId } from './caller.js';
 
 import { LayoutPlan, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, WorkerLayout, planLayout } from './layout.js';
 
@@ -196,7 +196,7 @@ export default class SessionManager {
     const columns = validateDimension('columns', options.columns ?? 1, MAX_COLUMNS);
 
     const script = this.buildCreateScript(location, rows, columns, options.profile, {
-      sessionId: explicitId ?? ownSessionId(),
+      sessionId: explicitId ?? callerSessionId(),
       strict: Boolean(explicitId),
     });
     const stdout = await this.run(script);
@@ -218,9 +218,9 @@ export default class SessionManager {
     if (location === 'current') {
       if (note.startsWith('fallback')) {
         result.splitTarget = 'focused';
-        result.fallbackReason = explicitId === undefined && !ownSessionId()
+        result.fallbackReason = explicitId === undefined && !callerSessionId()
           ? 'This server is not running inside an iTerm pane (no ITERM_SESSION_ID), so the focused pane was split.'
-          : `This server's own pane (${ownSessionId()}) was not found, so the focused pane was split instead.${note.slice('fallback:'.length) ? ` Lookup errors: ${note.slice('fallback:'.length)}` : ''}`;
+          : `This server's own pane (${callerSessionId()}) was not found, so the focused pane was split instead.${note.slice('fallback:'.length) ? ` Lookup errors: ${note.slice('fallback:'.length)}` : ''}`;
       } else {
         result.splitTarget = explicitId ? 'requested' : 'own';
       }
@@ -322,7 +322,7 @@ end tell`;
 
   /** A pane's size in characters: the given one, else this server's own, else the focused one. */
   async paneSize(sessionId?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
-    const id = sessionId ? validateSessionId(sessionId) : ownSessionId();
+    const id = sessionId ? validateSessionId(sessionId) : callerSessionId();
     const script = `${LOOKUP_DETAIL_HANDLER}
 tell application "iTerm2"
   set targetSession to missing value

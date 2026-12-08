@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
-import { ownSessionId } from '../terminal/caller.js';
+import { callerSessionId } from '../terminal/caller.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, ShortState, Task, toShortState } from '../a2a/types.js';
 import { Args, str } from '../shared/args.js';
 import { errorNameFor } from '../a2a/A2AClient.js';
@@ -15,7 +15,7 @@ import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
  * The task_* MCP tools, as thin clients of the A2A daemon.
- * The caller is the member whose pane the call comes from (ownSessionId(),
+ * The caller is the member whose pane the call comes from (callerSessionId(),
  * which is right in Claude Code and, inside asCaller, in opencode); a label is
  * never taken from the arguments. The member's token (members.ts) tells the
  * daemon who is calling. Sending, replying and cancelling are A2A JSON-RPC
@@ -35,7 +35,7 @@ export { MAX_WAIT_SECONDS, UPDATE_STATES } from '../a2a/contracts.js';
 
 interface TaskToolsDeps {
   projects?: ProjectStore;
-  /** The caller's pane. Default: ownSessionId(). */
+  /** The caller's pane. Default: callerSessionId(). */
   self?: () => string | undefined;
   /** Finds the daemon, starting it if needed. Default: ensureDaemon. */
   ensure?: () => Promise<DaemonInfo>;
@@ -91,7 +91,7 @@ export default class TaskTools {
 
   constructor(deps: TaskToolsDeps = {}) {
     this.projects = deps.projects ?? new ProjectStore();
-    this.self = deps.self ?? (() => ownSessionId());
+    this.self = deps.self ?? (() => callerSessionId());
     this.ensure = deps.ensure ?? (() => ensureDaemon({ home: this.projects.home }));
     this.fetchFn = deps.fetch ?? fetch;
   }

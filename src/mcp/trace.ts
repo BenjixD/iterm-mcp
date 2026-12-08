@@ -1,6 +1,6 @@
 // Optional tool-call trace (ITERM_MCP_TRACE), written as JSON lines for the eval grader; secrets are redacted.
 import { appendFileSync } from 'node:fs';
-import { ownSessionId } from '../terminal/caller.js';
+import { callerSessionId } from '../terminal/caller.js';
 import type { SpawnCounts } from '../shared/spawns.js';
 
 /**
@@ -67,7 +67,7 @@ export function buildTraceEntry(
   result?: unknown,
   error?: unknown,
   now: number = Date.now(),
-  self: string | undefined = ownSessionId(),
+  self: string | undefined = callerSessionId(),
   spawns?: SpawnCounts
 ): TraceEntry {
   return {
@@ -88,7 +88,7 @@ export function traceToolCall(tool: string, args: unknown, startedAt: number, re
   const path = process.env.ITERM_MCP_TRACE;
   if (!path) return;
   try {
-    appendFileSync(path, JSON.stringify(buildTraceEntry(tool, args, startedAt, result, error, Date.now(), ownSessionId(), spawns)) + '\n');
+    appendFileSync(path, JSON.stringify(buildTraceEntry(tool, args, startedAt, result, error, Date.now(), callerSessionId(), spawns)) + '\n');
   } catch {
     // Tracing must never break a tool call.
   }

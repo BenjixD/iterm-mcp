@@ -5,7 +5,7 @@
  */
 
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, sleep, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
-import { ownSessionId } from './caller.js';
+import { callerSessionId } from './caller.js';
 import { PaneReadBatcher } from './paneReads.js';
 import { detectUi, looksUnsent } from './paneState.js';
 import PaneWaiter, { WaitOptions, WaitResult, recordSend } from './PaneWaiter.js';
@@ -129,7 +129,7 @@ export default class SessionIO {
     const typed = collapseNewlines ? raw.replace(/\s*[\r\n]+\s*/g, ' ').trim() : raw;
     try {
       const id = validateSessionId(String(sessionId ?? ''));
-      if (id === ownSessionId()) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
+      if (id === callerSessionId()) throw new Error('Refusing to type into the session this MCP server is running in (your own pane)');
       if (agentPanes.includes(id) && await this.panes.exited(id)) throw new Error(exitedError());
       const textToType = typed === '' ? undefined : textExpression(typed);
       await retryTransient(() => this.run(withSession(id, typeAndSubmitBody(textToType))));
@@ -160,7 +160,7 @@ export default class SessionIO {
    */
   async sendKeys(sessionId: string, keys: string[]): Promise<void> {
     const id = validateSessionId(sessionId);
-    if (id === ownSessionId()) throw new Error('Refusing to send keys to the session this MCP server is running in (your own pane)');
+    if (id === callerSessionId()) throw new Error('Refusing to send keys to the session this MCP server is running in (your own pane)');
     if (!Array.isArray(keys) || keys.length === 0) throw new Error('keys must be a non-empty array');
     const body = keys
       .map(k => `write text ${keyExpression(String(k))} newline NO`)

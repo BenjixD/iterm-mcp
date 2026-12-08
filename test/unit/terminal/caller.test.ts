@@ -1,11 +1,11 @@
 import { describe, expect, test } from '@jest/globals';
-import { normalizeSessionId, ownSessionId } from '../../../src/terminal/caller.js';
+import { normalizeSessionId, callerSessionId } from '../../../src/terminal/caller.js';
 
 describe('caller', () => {
-  test('ownSessionId reads the UUID from ITERM_SESSION_ID', () => {
-    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t1p0:9B3C-AA' })).toBe('9B3C-AA');
-    expect(ownSessionId({})).toBeUndefined();
-    expect(ownSessionId({ ITERM_SESSION_ID: 'w0t0p0:bad"id' })).toBeUndefined();
+  test('callerSessionId reads the UUID from ITERM_SESSION_ID', () => {
+    expect(callerSessionId({ ITERM_SESSION_ID: 'w0t1p0:9B3C-AA' })).toBe('9B3C-AA');
+    expect(callerSessionId({})).toBeUndefined();
+    expect(callerSessionId({ ITERM_SESSION_ID: 'w0t0p0:bad"id' })).toBeUndefined();
   });
 
   test('normalizeSessionId treats blank as undefined and validates', () => {

@@ -1,6 +1,6 @@
 // Handlers that create, list and close iTerm panes.
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
+import { normalizeSessionId, callerSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { paneRow } from "../replies.js";
 import { optionalString, parseLayout, requireSessionId, toCreateOptions } from "./args.js";
@@ -34,7 +34,7 @@ export const listSessions: Handler = async (args) => {
   for (const p of store.list()) {
     for (const s of p.sessions) owner.set(s.sessionId, { projectId: p.id, label: s.label });
   }
-  const self = ownSessionId();
+  const self = callerSessionId();
   const manager = new SessionManager();
   const sessions = (await manager.listSessions())
     .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))

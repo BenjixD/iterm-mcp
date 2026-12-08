@@ -1,6 +1,6 @@
 import ProjectStore from '../projects/ProjectStore.js';
 import type { Project } from '../projects/types.js';
-import { ownSessionId } from '../terminal/caller.js';
+import { callerSessionId } from '../terminal/caller.js';
 import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
 
 /**
@@ -10,7 +10,7 @@ import { ORCHESTRATOR_LABEL } from '../shared/ids.js';
  * The server works out the caller's pane for each call: from ITERM_SESSION_ID
  * when the session runs its own copy of the server (Claude Code), or from the
  * session id opencode sends when one copy serves several sessions (see
- * ownSessionId and opencodeCaller). The sender is looked up from the
+ * callerSessionId and opencodeCaller). The sender is looked up from the
  * project registry rather than taken from the caller, so a model can't
  * label its message as coming from someone else. The user types into panes
  * directly, so their messages carry no marker.
@@ -40,7 +40,7 @@ function findMembership(projects: Project[], sessionId: string): { project: Proj
 export function senderMarkFor(
   targetSessionId: string,
   store: ProjectStore = new ProjectStore(),
-  self: string | undefined = ownSessionId()
+  self: string | undefined = callerSessionId()
 ): SenderMark | null {
   const projects = store.list();
   const targetProject = projects.find(p => p.sessions.some(s => s.sessionId === targetSessionId && s.kind === 'agent'));

@@ -3,7 +3,7 @@ import CommandExecutor, { writeToTerminalReply } from "../../terminal/CommandExe
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { normalizeSessionId, ownSessionId } from "../../terminal/caller.js";
+import { normalizeSessionId, callerSessionId } from "../../terminal/caller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import { markMessage, senderMarkFor } from "../../tasks/sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
@@ -102,7 +102,7 @@ export const watchProject: Handler = async (args) => {
   if (ids.length === 0 && extra.length === 0) throw new Error("Pass projectId, projectIds or sessionIds");
   const projects = [...new Set(ids)].map(id => store.requireProject(id));
   const live = new Set((await new SessionManager().listSessions()).map(s => s.sessionId));
-  const self = ownSessionId();
+  const self = callerSessionId();
   const labels = new Map<string, string>();
   for (const p of projects) {
     for (const s of p.sessions) {

@@ -1,7 +1,7 @@
 // Handlers for creating, describing and deleting projects and for their members.
 import TtyOutputReader from "../../terminal/TtyOutputReader.js";
 import SessionManager from "../../terminal/SessionManager.js";
-import { callerAgentSessionId, callerSource, ownSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
+import { callerAgentSessionId, callerSource, callerSessionId, paneFromItermSessionId } from "../../terminal/caller.js";
 import { checkClaimedPane } from "../../agents/opencodeCaller.js";
 import ProjectStore from "../../projects/ProjectStore.js";
 import type { Project } from "../../projects/types.js";
@@ -57,7 +57,7 @@ async function orchestratorFor(claimedRaw?: string): Promise<{ pane?: string; ag
   const claimed = paneFromItermSessionId(claimedRaw);
   if (claimedRaw !== undefined && !claimed) throw new Error(`orchestratorSessionId is not a pane id: ${claimedRaw}`);
   const agentSessionId = callerAgentSessionId();
-  const resolved = ownSessionId();
+  const resolved = callerSessionId();
 
   if (!agentSessionId) {
     const ignored = claimed && resolved && claimed !== resolved
