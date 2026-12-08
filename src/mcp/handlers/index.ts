@@ -4,7 +4,7 @@ import TaskTools, { isTaskTool } from "../TaskTools.js";
 import { isTokenTool, runTokenTool } from "../tokenTools.js";
 import { addRemoteAgentTool, launchAgent, launchAgents, relaunchAgent, setAgentModel } from "./agents.js";
 import { readTerminalOutput, sendControlCharacter, sendKeys, sendToSessions, waitForSessions, watchProject, writeToTerminal } from "./io.js";
-import { addSessionToProject, createProject, deleteProject, getProject, listProjects, removeSessionFromProject, setProjectContext } from "./projects.js";
+import { addMemberToProject, createProject, deleteProject, getProject, listProjects, removeMemberFromProject, setProjectContext } from "./projects.js";
 import { closeSession, closeSessions, createSession, createSessions, listSessions } from "./sessions.js";
 import { Args, Handler, text } from "./shared.js";
 
@@ -30,8 +30,8 @@ export const handlers = new Map<string, Handler>([
   ["set_project_context", setProjectContext],
   ["list_projects", listProjects],
   ["get_project", getProject],
-  ["add_session_to_project", addSessionToProject],
-  ["remove_session_from_project", removeSessionFromProject],
+  ["add_session_to_project", addMemberToProject],
+  ["remove_session_from_project", removeMemberFromProject],
   ["delete_project", deleteProject],
   ["launch_agents", launchAgents],
   ["launch_agent", launchAgent],

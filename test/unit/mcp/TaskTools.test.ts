@@ -74,9 +74,9 @@ beforeEach(async () => {
   projects = new ProjectStore(home);
   tokens = new TokenStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
-  projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
-  projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
-  projects.addSession('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
+  projects.addMember('team', { sessionId: API, label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
+  projects.addMember('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
   requests = [];
   ensureCalls = 0;
   answer = () => rpcResult({});
@@ -145,7 +145,7 @@ describe('caller identity: pane, member label, token', () => {
   });
 
   test('an orchestrator pane that is also a registered session counts once, as the orchestrator', async () => {
-    projects.addSession('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
+    projects.addMember('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
     answer = () => rpcResult({ task: taskOf('T-1') });
     const [r] = await call('task_send', { to: 'api', message: 'x' });
     expect(r.taskId).toBe('T-1');

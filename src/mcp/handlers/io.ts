@@ -22,7 +22,7 @@ export const writeToTerminal: Handler = async (args) => {
     sessionId ? senderMarkFor(sessionId) : null
   );
   if (sessionId) {
-    const agent = new ProjectStore().findSession(sessionId)?.session;
+    const agent = new ProjectStore().findMemberBySessionId(sessionId)?.session;
     if (agent?.kind === "agent" && await new AgentPanes().exited(sessionId)) throw new Error(exitedError(agent.label));
   }
   const beforeCommandBuffer = await TtyOutputReader.retrieveBuffer(sessionId);

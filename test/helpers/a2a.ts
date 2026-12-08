@@ -22,8 +22,8 @@ export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: 
   const events = new EventLog(home);
   const store = new TaskStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
-  projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
-  projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
+  projects.addMember('team', { sessionId: API, label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   const tokens = new TokenStore(home);
   const guest = issueRemoteToken(projects, tokens, 'team', 'guest', 'A remote reviewer').token;
   const other = issueRemoteToken(projects, tokens, 'team', 'other').token;

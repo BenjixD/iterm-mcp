@@ -47,7 +47,7 @@ describe('opencode session ids', () => {
 describe('resolveOpencodeCaller', () => {
   test('a launched worker is found in the registry', async () => {
     store.create({ name: 'p' });
-    store.addSession('p', { sessionId: 'PANE-W', label: 'w', kind: 'agent', agentSessionId: 'ses_worker' });
+    store.addMember('p', { sessionId: 'PANE-W', label: 'w', kind: 'agent', agentSessionId: 'ses_worker' });
     const r = await resolveOpencodeCaller('ses_worker', deps([], {}, []));
     expect(r).toEqual({ pane: 'PANE-W', source: 'registry' });
   });
@@ -66,7 +66,7 @@ describe('resolveOpencodeCaller', () => {
 
   test('panes of known workers are not mistaken for the caller', async () => {
     store.create({ name: 'p' });
-    store.addSession('p', { sessionId: 'W', label: 'w', kind: 'agent', agentSessionId: 'ses_worker' });
+    store.addMember('p', { sessionId: 'W', label: 'w', kind: 'agent', agentSessionId: 'ses_worker' });
     const panes = [pane('W', 'OC | Same (opencode)', true), pane('O', 'OC | Same (opencode)')];
     const r = await resolveOpencodeCaller('ses_orch', deps(panes, { ses_orch: 'Same' }, ['/dev/tty-W', '/dev/tty-O']));
     expect(r).toEqual({ pane: 'O', source: 'title' });
@@ -147,8 +147,8 @@ describe('withCaller', () => {
 
   test('sender markers use the caller pane', () => {
     store.create({ name: 'p', orchestratorSessionId: 'ORCH' });
-    store.addSession('p', { sessionId: 'A', label: 'alpha', kind: 'agent' });
-    store.addSession('p', { sessionId: 'B', label: 'beta', kind: 'agent' });
+    store.addMember('p', { sessionId: 'A', label: 'alpha', kind: 'agent' });
+    store.addMember('p', { sessionId: 'B', label: 'beta', kind: 'agent' });
     expect(withCaller({ pane: 'ORCH' }, () => senderMarkFor('A', store))?.sender).toBe('orchestrator');
     expect(withCaller({ pane: 'A' }, () => senderMarkFor('B', store))?.sender).toBe('alpha');
   });

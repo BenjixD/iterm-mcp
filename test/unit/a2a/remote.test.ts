@@ -100,7 +100,7 @@ describe('add_remote_agent', () => {
     const e = await errorOf(addRemoteAgent({ projectId: 'team', label: 'helper', cardUrl: agent.cardUrl }, { projects, keychain }));
     expect(e.message).toMatch(/AgentCardError: .*no JSONRPC interface/);
     expect(projects.get('team')!.sessions).toHaveLength(0);
-    projects.addSession('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
     await agent.close();
     agent = await startFakeRemote();
     await expect(addRemoteAgent({ projectId: 'team', label: 'api', cardUrl: agent.cardUrl }, { projects, keychain })).rejects.toThrow(/already a member/);
@@ -218,7 +218,7 @@ describe('contexts (D6)', () => {
   });
 
   test('send errors: not a remote member, unknown label', async () => {
-    projects.addSession('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'S1', label: 'api', kind: 'agent' });
     await expect(gateway.send({ projectId: 'team', from: 'orchestrator', to: 'api', message: 'x' })).rejects.toThrow(/not a remote agent/);
     await expect(gateway.send({ projectId: 'team', from: 'orchestrator', to: 'ghost', message: 'x' })).rejects.toThrow(/not a member/);
     expect(store.list('team')).toEqual([]);

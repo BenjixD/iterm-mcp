@@ -78,8 +78,8 @@ function makeProject() {
     name: 'Billing v2', description: 'New billing', designDoc: '/d/billing.md',
     context: 'Use the v2 invoice schema.', orchestratorSessionId: 'ORCH-PANE',
   });
-  store.addSession(project.id, { sessionId: 'PANE-1', label: 'api', kind: 'agent', role: 'Owns the invoice API', workingDirectory: '/Users/me/repos/api' });
-  store.addSession(project.id, { sessionId: 'PANE-2', label: 'logs', kind: 'shell', workingDirectory: '/Users/me/logs' });
+  store.addMember(project.id, { sessionId: 'PANE-1', label: 'api', kind: 'agent', role: 'Owns the invoice API', workingDirectory: '/Users/me/repos/api' });
+  store.addMember(project.id, { sessionId: 'PANE-2', label: 'logs', kind: 'shell', workingDirectory: '/Users/me/logs' });
   return store.get(project.id)!;
 }
 
@@ -233,7 +233,7 @@ describe('cards and context.json on disk', () => {
 
   test('skills and role changes reach the card', () => {
     const project = makeProject();
-    store.addSession(project.id, { sessionId: 'PANE-1', label: 'api', role: 'Owns billing', skills: [{ name: 'Billing', description: 'Billing rules' }] });
+    store.addMember(project.id, { sessionId: 'PANE-1', label: 'api', role: 'Owns billing', skills: [{ name: 'Billing', description: 'Billing rules' }] });
     const card = readJson(dir(project), 'agents', 'api', 'agent-card.json');
     expect(card.description).toBe('Owns billing');
     expect(card.skills.map((s: Json) => s.id)).toEqual(['billing']);
@@ -241,7 +241,7 @@ describe('cards and context.json on disk', () => {
 
   test('a removed member loses its card folder; the others stay', () => {
     const project = makeProject();
-    store.removeSession(project.id, 'PANE-1');
+    store.removeMember(project.id, 'PANE-1');
     expect(existsSync(join(dir(project), 'agents', 'api'))).toBe(false);
     expect(existsSync(join(dir(project), 'agents', 'logs', 'agent-card.json'))).toBe(true);
     expect(existsSync(join(dir(project), 'agents', 'orchestrator', 'agent-card.json'))).toBe(true);
@@ -251,7 +251,7 @@ describe('cards and context.json on disk', () => {
   test('a session moved to another project takes its card with it', () => {
     const project = makeProject();
     const other = store.create({ name: 'Other' });
-    store.addSession(other.id, { sessionId: 'PANE-1', label: 'api', kind: 'agent' });
+    store.addMember(other.id, { sessionId: 'PANE-1', label: 'api', kind: 'agent' });
     expect(existsSync(join(dir(project), 'agents', 'api'))).toBe(false);
     expect(existsSync(join(dir(other), 'agents', 'api', 'agent-card.json'))).toBe(true);
   });
@@ -265,8 +265,8 @@ describe('cards and context.json on disk', () => {
 
   test('labels that are not safe path segments stay inside agents/', () => {
     const project = makeProject();
-    store.addSession(project.id, { sessionId: 'PANE-3', label: '../evil/x', kind: 'agent' });
-    store.addSession(project.id, { sessionId: 'PANE-4', label: '..', kind: 'agent' });
+    store.addMember(project.id, { sessionId: 'PANE-3', label: '../evil/x', kind: 'agent' });
+    store.addMember(project.id, { sessionId: 'PANE-4', label: '..', kind: 'agent' });
     expect(readdirSync(join(dir(project), 'agents')).sort()).toEqual(['%2E%2E', '..%2Fevil%2Fx', 'api', 'logs', 'orchestrator']);
     expect(existsSync(join(dir(project), 'evil'))).toBe(false);
     const context = readJson(dir(project), 'context.json');
@@ -276,7 +276,7 @@ describe('cards and context.json on disk', () => {
   test('context.json keeps its messageId until the content changes', () => {
     const project = makeProject();
     const first = readJson(dir(project), 'context.json');
-    store.addSession(project.id, { sessionId: 'PANE-1', label: 'api', workingDirectory: '/elsewhere' });
+    store.addMember(project.id, { sessionId: 'PANE-1', label: 'api', workingDirectory: '/elsewhere' });
     expect(readJson(dir(project), 'context.json').messageId).toBe(first.messageId);
     store.setContext(project.id, 'New context.');
     const second = readJson(dir(project), 'context.json');

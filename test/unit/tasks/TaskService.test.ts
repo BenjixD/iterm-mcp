@@ -70,9 +70,9 @@ beforeEach(() => {
   log = new EventLog(home);
   store = new TaskStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
-  projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
-  projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
-  projects.addSession('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
+  projects.addMember('team', { sessionId: API, label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
+  projects.addMember('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
   setContextId('team', CONTEXT);
   sent = [];
   sendOutcome = () => ({ ok: true });
@@ -106,7 +106,7 @@ describe('caller identity', () => {
   });
 
   test('a member that shares the orchestrator pane cannot be sent a task by the orchestrator, and is never typed into', async () => {
-    projects.addSession('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
+    projects.addMember('team', { sessionId: ORCH, label: 'lead', kind: 'agent' });
     const [r] = await call('task_send', { to: 'lead', message: 'x' });
     expect(r.error).toMatch(/yourself/);
     const [ok] = await call('task_send', { to: 'api', message: 'x' });
@@ -213,7 +213,7 @@ describe('task_send', () => {
   });
 
   test('never types into the orchestrator even if a member shares its pane', async () => {
-    projects.addSession('team', { sessionId: ORCH, label: 'dup', kind: 'agent' });
+    projects.addMember('team', { sessionId: ORCH, label: 'dup', kind: 'agent' });
     as('api');
     const [r] = await call('task_send', { to: 'dup', message: 'x' });
     expect(r.nudged).toBe(false);
@@ -417,7 +417,7 @@ describe('task_reply', () => {
     expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed: only the sender \(web\)/);
     as('logs');
     expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed/);
-    projects.addSession('team', { sessionId: 'OTHER', label: 'ops', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'OTHER', label: 'ops', kind: 'agent' });
     as('ops');
     expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed/);
   });
@@ -730,7 +730,7 @@ describe('task_list', () => {
     as('web');
     expect(ids(await call('task_list')).sort()).toEqual(['T-2', 'T-3', 'T-4']);
     expect((await call('task_list')).totalSize).toBe(3);
-    projects.addSession('team', { sessionId: 'LONE', label: 'lone', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'LONE', label: 'lone', kind: 'agent' });
     as('lone');
     expect(await call('task_list')).toMatchObject({ tasks: [], totalSize: 0, nextPageToken: '' });
   });
@@ -875,7 +875,7 @@ describe('remote members', () => {
   test('refused without a gateway, and for a remote with no card URL', async () => {
     const bare = new TaskService({ store, projects, events: log });
     expect((await bare.sendMany(bare.caller('team', 'orchestrator'), { to: 'helper', message: 'x' }))[0].error).toMatch(/no remote gateway/);
-    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
+    projects.addMember('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
     expect((await call('task_send', { to: 'caller', message: 'x' }))[0].error).toMatch(/without a card URL/);
     expect(calls).toEqual([]);
   });

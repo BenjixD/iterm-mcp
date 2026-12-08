@@ -313,7 +313,7 @@ export default class AgentLauncher {
    */
   async relaunch(options: RelaunchAgentOptions): Promise<RelaunchAgentResult> {
     if (!options.sessionId) throw new Error('sessionId is required');
-    const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findSession(options.sessionId)?.project;
+    const project = options.projectId ? this.store.requireProject(options.projectId) : this.store.findMemberBySessionId(options.sessionId)?.project;
     const entry = project?.sessions.find(s => s.sessionId === options.sessionId);
     if (options.projectId && !entry) throw new Error(`Session ${options.sessionId} is not in project ${options.projectId}.`);
     const workingDirectory = options.workingDirectory ?? entry?.workingDirectory;
@@ -516,7 +516,7 @@ export default class AgentLauncher {
 
     let projectSession: Member | undefined;
     if (project) {
-      projectSession = this.store.addSession(project.id, {
+      projectSession = this.store.addMember(project.id, {
         sessionId: options.sessionId,
         label,
         kind: 'agent',

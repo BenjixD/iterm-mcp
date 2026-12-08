@@ -34,20 +34,20 @@ describe('ProjectStore', () => {
 
   test('adds, updates and removes sessions', () => {
     const p = store.create({ name: 'P' });
-    store.addSession(p.id, { sessionId: 'S1', label: 'api', kind: 'agent', workingDirectory: '/r/api' });
-    const updated = store.addSession(p.id, { sessionId: 'S1', label: 'api-v2', notes: 'owns auth' });
+    store.addMember(p.id, { sessionId: 'S1', label: 'api', kind: 'agent', workingDirectory: '/r/api' });
+    const updated = store.addMember(p.id, { sessionId: 'S1', label: 'api-v2', notes: 'owns auth' });
     expect(updated).toMatchObject({ sessionId: 'S1', label: 'api-v2', kind: 'agent', workingDirectory: '/r/api', notes: 'owns auth' });
     expect(store.get(p.id)!.sessions).toHaveLength(1);
 
-    expect(store.removeSession(p.id, 'S1')).toBe(true);
-    expect(store.removeSession(p.id, 'S1')).toBe(false);
+    expect(store.removeMember(p.id, 'S1')).toBe(true);
+    expect(store.removeMember(p.id, 'S1')).toBe(false);
   });
 
   test('a session moves when added to a different project', () => {
     const a = store.create({ name: 'A' });
     const b = store.create({ name: 'B' });
-    store.addSession(a.id, { sessionId: 'S1', label: 'x' });
-    store.addSession(b.id, { sessionId: 'S1', label: 'x' });
+    store.addMember(a.id, { sessionId: 'S1', label: 'x' });
+    store.addMember(b.id, { sessionId: 'S1', label: 'x' });
     expect(store.get(a.id)!.sessions).toHaveLength(0);
     expect(store.get(b.id)!.sessions).toHaveLength(1);
   });
@@ -117,7 +117,7 @@ describe('derived files are regenerated only where needed', () => {
     const b = store.create({ name: 'B' });
     rmSync(store.teamFilePath(b.id));
     rmSync(join(dirOf(b.id), 'context.json'));
-    store.addSession(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    store.addMember(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
     store.setContext(a.id, 'ctx');
     expect(existsSync(store.teamFilePath(b.id))).toBe(false);
     expect(existsSync(join(dirOf(b.id), 'context.json'))).toBe(false);
@@ -127,9 +127,9 @@ describe('derived files are regenerated only where needed', () => {
   test('moving a session regenerates both projects, deleting a project touches no other', () => {
     const a = store.create({ name: 'A' });
     const b = store.create({ name: 'B' });
-    store.addSession(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    store.addMember(a.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
     expect(readFileSync(store.teamFilePath(a.id), 'utf8')).toContain('| api |');
-    store.addSession(b.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
+    store.addMember(b.id, { sessionId: 'S1', label: 'api', kind: 'agent' });
     expect(readFileSync(store.teamFilePath(a.id), 'utf8')).not.toContain('| api |');
     expect(readFileSync(store.teamFilePath(b.id), 'utf8')).toContain('| api |');
     rmSync(store.teamFilePath(b.id));
@@ -180,7 +180,7 @@ describe('project contextId', () => {
     expect(a.contextId).toMatch(UUID);
     expect(b.contextId).toMatch(UUID);
     expect(a.contextId).not.toBe(b.contextId);
-    store.addSession(a.id, { sessionId: 'S1', label: 'x' });
+    store.addMember(a.id, { sessionId: 'S1', label: 'x' });
     expect(new ProjectStore(home).get(a.id)!.contextId).toBe(a.contextId);
   });
 

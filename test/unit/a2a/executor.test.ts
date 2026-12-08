@@ -47,8 +47,8 @@ beforeEach(async () => {
   log = new EventLog(home);
   tokens = new TokenStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: ORCH });
-  projects.addSession('team', { sessionId: API, label: 'api', kind: 'agent' });
-  projects.addSession('team', { sessionId: WEB, label: 'web', kind: 'agent' });
+  projects.addMember('team', { sessionId: API, label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   tok = Object.fromEntries(['orchestrator', 'api', 'web'].map(label => [label, tokens.issue('team', label)]));
   tok.guest = issueRemoteToken(projects, tokens, 'team', 'guest').token;
   nudged = [];
@@ -121,7 +121,7 @@ describe('auth', () => {
   });
 
   test('a member that left the roster is 401', async () => {
-    projects.removeSession('team', WEB);
+    projects.removeMember('team', WEB);
     expect((await exec('agent/listTasks', {}, { label: 'web' })).status).toBe(401);
   });
 

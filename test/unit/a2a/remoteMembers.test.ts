@@ -38,7 +38,7 @@ beforeEach(() => {
   projects = new ProjectStore(home);
   store = new TaskStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: 'ORCH' });
-  projects.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent', workingDirectory: '/repo/api' });
+  projects.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent', workingDirectory: '/repo/api' });
 });
 
 afterEach(async () => {
@@ -84,14 +84,14 @@ describe('remote members in the project', () => {
   test('the stored card survives later changes to the project and is removed with the member', () => {
     addRemote();
     projects.setContext('team', 'new context');
-    projects.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
+    projects.addMember('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
     expect(JSON.parse(readFileSync(cardFile(), 'utf8')).name).toBe('Remote Researcher');
-    projects.removeSession('team', 'remote:helper');
+    projects.removeMember('team', 'remote:helper');
     expect(existsSync(cardFile())).toBe(false);
   });
 
   test('a remote that only sends (no card URL) gets a derived card', () => {
-    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote', role: 'Calls us' });
+    projects.addMember('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote', role: 'Calls us' });
     const cards = buildAgentCards(projects.get('team')!, join(home, 'projects', 'team'));
     expect(cards.find(c => c.label === 'caller')!.card.description).toBe('Calls us');
     expect(projects.get('team')!.sessions.find(s => s.label === 'caller')!.kind).toBe('remote');
@@ -141,7 +141,7 @@ describe('refreshCard', () => {
   });
 
   test('a remote without a card URL is an error', async () => {
-    projects.addSession('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
+    projects.addMember('team', { sessionId: 'remote:caller', label: 'caller', kind: 'remote' });
     await expect(refreshCard(projects, 'team', 'caller')).rejects.toThrow(/card URL/);
   });
 });

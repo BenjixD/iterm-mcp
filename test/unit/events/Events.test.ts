@@ -34,8 +34,8 @@ beforeEach(() => {
   store = new ProjectStore(home);
   log = new EventLog(home);
   store.create({ name: 'Team' });
-  store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
-  store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
+  store.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  store.addMember('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
   screens = { W1: box(['Reading files'], { busy: true }), W2: box(['Hi, on it.']) };
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
@@ -159,7 +159,7 @@ describe('WorkerMonitor', () => {
 
   test('one poll reads the agent panes of every project with one call', async () => {
     store.create({ name: 'Other' });
-    store.addSession('other', { sessionId: 'W3', label: 'db', kind: 'agent' });
+    store.addMember('other', { sessionId: 'W3', label: 'db', kind: 'agent' });
     screens.W3 = approvalScreen;
     const calls: unknown[] = [];
     const m = new WorkerMonitor({ store, log, readScreens: async (ids: string[], tail: number) => { calls.push([ids, tail]); return fakeReads(ids); } }, {});
@@ -244,7 +244,7 @@ describe('WorkerMonitor', () => {
 
   test('an agent that stops working with its task still open is reported after stoppedMs', async () => {
     let t = 0;
-    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+    store.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
     const open = [{ id: 'T-1', status: { state: 'TASK_STATE_WORKING', timestamp: 'x' }, metadata: { [TEAM_EXTENSION_URI]: { to: 'api', toSessionId: 'W1' } } }];
     const m = monitor({ stoppedMs: 1_000, now: () => t, tasks: { list: () => open, update: () => undefined } as unknown as MonitorDeps['tasks'] });
     await m.poll(); await m.poll(); // W1 working

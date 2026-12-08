@@ -39,7 +39,7 @@ beforeEach(() => {
   store = new TaskStore(home);
   log = new EventLog(home);
   projects.create({ name: 'Team', orchestratorSessionId: 'ORCH' });
-  projects.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
 });
 afterEach(async () => {
   await Promise.all(daemons.map(d => d.stop()));

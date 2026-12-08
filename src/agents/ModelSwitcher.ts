@@ -99,7 +99,7 @@ export default class ModelSwitcher {
     if (!model) throw new Error('model is required');
     const screen = await this.io.readContents(options.sessionId);
     const reading = readPane(screen, detectApprovalPrompt(screen) !== null);
-    const member = this.store.findSession(options.sessionId)?.session;
+    const member = this.store.findMemberBySessionId(options.sessionId)?.session;
     const agentSessionId = this.store.agentSessionIdOf(options.sessionId);
     const ui = reading.ui ?? (agentSessionId ? 'opencode' : undefined);
     if (!ui) throw new Error(`No Claude Code or opencode agent shows in ${options.sessionId}.`);
@@ -146,7 +146,7 @@ export default class ModelSwitcher {
     };
 
     if (options.when === 'after-task') {
-      const found = this.store.findSession(options.sessionId);
+      const found = this.store.findMemberBySessionId(options.sessionId);
       if (!found) throw new Error(`${options.sessionId} is not a member of a project, so it has no tasks to wait for.`);
       const tasks = this.deps.tasks(ownSessionId());
       const taskIds = await this.openTasks(tasks, found.project.id, found.session.label);

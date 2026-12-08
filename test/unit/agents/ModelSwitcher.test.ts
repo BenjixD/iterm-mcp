@@ -17,8 +17,8 @@ beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'iterm-mcp-ms-'));
   store = new ProjectStore(home);
   store.create({ name: 'Team' });
-  store.addSession('team', { sessionId: 'OC', label: 'proxy', kind: 'agent', workingDirectory: '/repo', agentSessionId: 'ses_1' });
-  store.addSession('team', { sessionId: 'CL', label: 'docs', kind: 'agent', workingDirectory: '/repo' });
+  store.addMember('team', { sessionId: 'OC', label: 'proxy', kind: 'agent', workingDirectory: '/repo', agentSessionId: 'ses_1' });
+  store.addMember('team', { sessionId: 'CL', label: 'docs', kind: 'agent', workingDirectory: '/repo' });
   resetWaitMemory();
   delete process.env.ITERM_SESSION_ID;
 });

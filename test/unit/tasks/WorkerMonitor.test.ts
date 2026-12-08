@@ -72,8 +72,8 @@ beforeEach(() => {
   store = new ProjectStore(home);
   log = new EventLog(home);
   store.create({ name: 'Team' });
-  store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
-  store.addSession('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
+  store.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  store.addMember('team', { sessionId: 'W2', label: 'web', kind: 'agent' });
   screens = { W1: box(['I read the files.']), W2: box(['Hi, on it.']) };
   tasks = new FakeTasks();
   taskStore = tasks;
@@ -121,12 +121,12 @@ describe('cost of a poll', () => {
   test('reads no panes when a project has no agent session', async () => {
     let asked = 0;
     const m = new WorkerMonitor({ store, log, readScreens: async ids => { asked++; return fakeReads(ids); }, now: () => t, tasks }, {});
-    store.removeSession('team', 'W1');
-    store.removeSession('team', 'W2');
-    store.addSession('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
+    store.removeMember('team', 'W1');
+    store.removeMember('team', 'W2');
+    store.addMember('team', { sessionId: 'SH', label: 'logs', kind: 'shell' });
     await m.poll();
     expect(asked).toBe(0);
-    store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+    store.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
     await m.poll();
     expect(asked).toBe(1);
   });
@@ -250,7 +250,7 @@ describe('stalled tasks', () => {
   });
 
   test('the orchestrator is never nudged or flagged', async () => {
-    store.addSession('team', { sessionId: 'O1', label: 'orchestrator', kind: 'agent' });
+    store.addMember('team', { sessionId: 'O1', label: 'orchestrator', kind: 'agent' });
     screens.O1 = box(['Waiting.']);
     tasks.add('T-1', 'orchestrator');
     const m = monitor();

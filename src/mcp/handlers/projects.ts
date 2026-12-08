@@ -123,7 +123,7 @@ export const getProject: Handler = async (args) => {
   return text(JSON.stringify({ ...described, ...(pending.length ? { scheduledModelSwitches: pending } : {}), teamFile: store.teamFilePath(project.id) }));
 };
 
-export const addSessionToProject: Handler = async (args) => {
+export const addMemberToProject: Handler = async (args) => {
   const store = new ProjectStore();
   const project = store.requireProject(String(args.projectId ?? ""));
   const sessionId = requireSessionId(args);
@@ -132,7 +132,7 @@ export const addSessionToProject: Handler = async (args) => {
     throw new Error('kind must be "agent" or "shell"');
   }
   const before = project.sessions.find(s => s.sessionId === sessionId);
-  const entry = store.addSession(project.id, {
+  const entry = store.addMember(project.id, {
     sessionId,
     label: String(args.label ?? ""),
     kind: kind as "agent" | "shell" | undefined,
@@ -150,12 +150,12 @@ export const addSessionToProject: Handler = async (args) => {
   return text(`Added session ${sessionId} to project ${project.id} as "${entry.label}".`);
 };
 
-export const removeSessionFromProject: Handler = async (args) => {
+export const removeMemberFromProject: Handler = async (args) => {
   const sessionId = requireSessionId(args);
   const store = new ProjectStore();
   const projectId = String(args.projectId ?? "");
   const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
-  const removed = store.removeSession(projectId, sessionId);
+  const removed = store.removeMember(projectId, sessionId);
   if (removed && leaving?.kind === "agent") dropMemberToken(projectId, leaving.label, store.home);
   return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
 };

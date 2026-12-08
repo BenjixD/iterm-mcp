@@ -19,7 +19,7 @@ beforeEach(() => {
   projects = new ProjectStore(home);
   tokens = new TokenStore(home);
   projects.create({ name: 'Team', orchestratorSessionId: 'ORCH' });
-  projects.addSession('team', { sessionId: 'API', label: 'api', kind: 'agent' });
+  projects.addMember('team', { sessionId: 'API', label: 'api', kind: 'agent' });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 

@@ -132,7 +132,7 @@ describe('auth and headers', () => {
   });
 
   test('a token for a member that left the roster is 401', async () => {
-    world.projects.removeSession('team', 'remote:guest');
+    world.projects.removeMember('team', 'remote:guest');
     expect((await c.call('GetTask', { id: 'T-1' })).status).toBe(401);
   });
 
@@ -292,7 +292,7 @@ describe('SendMessage', () => {
   });
 
   test('to a remote member with a card URL it goes through the gateway', async () => {
-    world.projects.addSession('team', { sessionId: 'remote:cloud', label: 'cloud', kind: 'remote', remote: { cardUrl: 'https://cloud.example/card.json' } });
+    world.projects.addMember('team', { sessionId: 'remote:cloud', label: 'cloud', kind: 'remote', remote: { cardUrl: 'https://cloud.example/card.json' } });
     world.store.create('team', { from: 'guest', to: 'cloud', message: 'mirrored' });
     await world.server.close();
     world.gateway.send = async (input) => { world.gatewayCalls.push(['send', input]); return { taskId: 'T-1', remoteTaskId: 'r-1' }; };

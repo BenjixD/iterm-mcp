@@ -395,7 +395,7 @@ describe('AgentLauncher.launchMany', () => {
   test('rejects a label already used by another session in the project', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const project = store.create({ name: 'P' });
-    store.addSession(project.id, { sessionId: 'OLD', label: 'api' });
+    store.addMember(project.id, { sessionId: 'OLD', label: 'api' });
     await expect(new AgentLauncher(store, runner, FAST).launch({ sessionId: 'NEW', workingDirectory: home, label: 'api', projectId: project.id }))
       .rejects.toThrow('already used');
     // Relaunching in the same session with its own label is fine.

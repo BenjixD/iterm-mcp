@@ -94,7 +94,7 @@ beforeAll(() => {
   mkdirSync(screens);
   const store = new ProjectStore(home);
   store.create({ name: 'Team' });
-  store.addSession('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  store.addMember('team', { sessionId: 'W1', label: 'api', kind: 'agent' });
   writeFileSync(join(screens, 'W1'), box(['Working on it.']));
   daemon = startDaemon();
 }, 120_000);

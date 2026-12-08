@@ -50,7 +50,7 @@ describe('team file', () => {
     expect(team).toContain('Updated context.');
     expect(team).not.toContain('Use the v2 invoice schema.');
 
-    store.removeSession(project.id, 'W-1');
+    store.removeMember(project.id, 'W-1');
     expect(readFileSync(file, 'utf8')).not.toContain('| api |');
   });
 
@@ -70,9 +70,9 @@ describe('team file in A2A form', () => {
 
   test('the roster has a Skills column with skill names', () => {
     const project = store.create({ name: 'Billing', orchestratorSessionId: 'ORCH-1' });
-    store.addSession(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent', role: 'Owns the API', workingDirectory: '/r/api',
+    store.addMember(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent', role: 'Owns the API', workingDirectory: '/r/api',
       skills: [{ name: 'API design', description: 'd' }, { name: 'Tests', description: 'd' }] });
-    store.addSession(project.id, { sessionId: 'W-2', label: 'docs', kind: 'agent', role: 'Writes docs', workingDirectory: '/r/docs' });
+    store.addMember(project.id, { sessionId: 'W-2', label: 'docs', kind: 'agent', role: 'Writes docs', workingDirectory: '/r/docs' });
     const team = readFileSync(store.teamFilePath(project.id), 'utf8');
     expect(team).toContain('| Member | Role | Skills | Works in | Session |\n| --- | --- | --- | --- | --- |');
     expect(team).toContain('| orchestrator | Plans the work, assigns tasks, answers questions and coordinates the team | orchestrator | — | ORCH-1 |');
@@ -114,9 +114,9 @@ describe('team file in A2A form', () => {
 
   test('cards go with their member', () => {
     const project = store.create({ name: 'P' });
-    store.addSession(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent' });
+    store.addMember(project.id, { sessionId: 'W-1', label: 'api', kind: 'agent' });
     expect(existsSync(join(dirOf('p'), 'agents', 'api', 'agent-card.json'))).toBe(true);
-    store.removeSession(project.id, 'W-1');
+    store.removeMember(project.id, 'W-1');
     expect(existsSync(join(dirOf('p'), 'agents', 'api'))).toBe(false);
     expect(readFileSync(store.teamFilePath('p'), 'utf8')).not.toContain('| api |');
   });

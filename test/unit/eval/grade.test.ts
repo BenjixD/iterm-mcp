@@ -33,7 +33,7 @@ function writePassingRun() {
     mkdirSync(briefs, { recursive: true });
     const briefPath = join(briefs, `${label}.md`);
     writeFileSync(briefPath, `# Guessing game — ${label}\n\nYou are ${label}, one of several players.\n`);
-    store.addSession(project.id, { sessionId: sid, label, kind: 'agent', briefPath, role: 'Player' });
+    store.addMember(project.id, { sessionId: sid, label, kind: 'agent', briefPath, role: 'Player' });
   }
 
   // Players' files.

@@ -271,7 +271,7 @@ export function issueRemoteToken(projects: ProjectStore, tokens: TokenStore, pro
   const project = projects.requireProject(projectId);
   const existing = project.sessions.find(s => s.label === label);
   if (existing && existing.kind !== 'remote') throw new Error(`${label} is already taken by a ${existing.kind} member of project ${projectId}; pick another label.`);
-  const member = projects.addSession(projectId, {
+  const member = projects.addMember(projectId, {
     sessionId: remoteSessionId(label),
     label,
     kind: 'remote',

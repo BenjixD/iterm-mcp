@@ -22,9 +22,9 @@ describe('sender marks', () => {
   let project: Project;
   beforeEach(() => {
     project = store.create({ name: 'P', orchestratorSessionId: 'ORCH' });
-    store.addSession(project.id, { sessionId: 'W1', label: 'p1', kind: 'agent' });
-    store.addSession(project.id, { sessionId: 'W2', label: 'p2', kind: 'agent' });
-    store.addSession(project.id, { sessionId: 'SH', label: 'logs', kind: 'shell' });
+    store.addMember(project.id, { sessionId: 'W1', label: 'p1', kind: 'agent' });
+    store.addMember(project.id, { sessionId: 'W2', label: 'p2', kind: 'agent' });
+    store.addMember(project.id, { sessionId: 'SH', label: 'logs', kind: 'shell' });
   });
 
   test('names the orchestrator or the sending member', () => {
@@ -36,7 +36,7 @@ describe('sender marks', () => {
 
   test('names a member of another project with that project', () => {
     const other = store.create({ name: 'Other' });
-    store.addSession(other.id, { sessionId: 'X', label: 'helper', kind: 'agent' });
+    store.addMember(other.id, { sessionId: 'X', label: 'helper', kind: 'agent' });
     expect(senderMarkFor('W1', store, 'X')!.sender).toBe('helper of project other');
   });
 

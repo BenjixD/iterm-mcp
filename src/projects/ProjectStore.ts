@@ -51,7 +51,7 @@ export default class ProjectStore {
   }
 
   /** The project and member a pane is registered as, if it is in one. */
-  findSession(sessionId: string): { project: Project; session: Member } | undefined {
+  findMemberBySessionId(sessionId: string): { project: Project; session: Member } | undefined {
     for (const project of this.list()) {
       const session = project.sessions.find(s => s.sessionId === sessionId);
       if (session) return { project, session };
@@ -97,7 +97,7 @@ export default class ProjectStore {
   }
 
   /** Adds a session to a project, or updates it if it is already there. */
-  addSession(
+  addMember(
     projectId: string,
     session: Omit<Member, 'addedAt' | 'kind'> & { kind?: MemberKind }
   ): Member {
@@ -203,7 +203,7 @@ export default class ProjectStore {
     return join(this.home, 'projects', projectId, 'TEAM.md');
   }
 
-  removeSession(projectId: string, sessionId: string): boolean {
+  removeMember(projectId: string, sessionId: string): boolean {
     return this.mutate((data, touch) => {
       const project = projectIn(data, projectId);
       const before = project.sessions.length;
@@ -266,7 +266,7 @@ export default class ProjectStore {
 
   /** The opencode session id of the agent in a pane: from its project entry, else from the launch record. */
   agentSessionIdOf(sessionId: string): string | undefined {
-    return this.findSession(sessionId)?.session.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
+    return this.findMemberBySessionId(sessionId)?.session.agentSessionId ?? this.agents().find(a => a.sessionId === sessionId)?.agentSessionId;
   }
 
   findAgent(agentSessionId: string): AgentRecord | undefined {
