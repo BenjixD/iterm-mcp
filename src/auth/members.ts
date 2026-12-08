@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { writeFileAtomic } from '../shared/atomicWrite.js';
 import { withProjectLock } from '../shared/lock.js';
 import { defaultHome } from '../projects/ProjectStore.js';
-import { TokenStore } from './tokens.js';
+import { TokenStore } from './TokenStore.js';
 
 /**
  * Bearer tokens of the local members (docs/a2a-local.md, "Member tokens").

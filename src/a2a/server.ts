@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { AddressInfo } from 'node:net';
 import { buildAgentCard, cardRelativePath } from '../projects/agentCard.js';
 import type TaskService from '../tasks/TaskService.js';
-import { TokenStore } from '../auth/tokens.js';
+import { TokenStore } from '../auth/TokenStore.js';
 import { A2A_PROTOCOL_VERSION, AgentCard, JSONRPC_BINDING } from './types.js';
 import { memberHttpUrl } from './contracts.js';
 import type { RemoteGateway } from './contracts.js';
@@ -25,7 +25,7 @@ import { StreamDeps } from './sse.js';
  *   POST /_agent/p/<projectId>/<label>/                              executor API, bearer token of <label>
  *   POST /_admin/ping                                                daemon admin token
  *
- * The token decides the sender (auth/tokens.ts); on the A2A endpoint the URL's
+ * The token decides the sender (auth/TokenStore.ts); on the A2A endpoint the URL's
  * label is the recipient. The methods themselves are in methods.ts and
  * executor.ts; the rules of TaskService decide who may do what, so every
  * caller, a remote agent or a pane, is held to the same rules.

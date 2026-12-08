@@ -9,10 +9,11 @@ import type { ProjectSession } from '../projects/ProjectStore.js';
 import TaskStore from '../tasks/TaskStore.js';
 import { TEAM_EXTENSION_URI, isInterruptedState, isTerminalState, itermMeta, messageText } from './types.js';
 import type { ItermTaskMeta, Message, Part, Task } from './types.js';
-import { A2AClient, A2AClientError, fetchAgentCard } from './client.js';
-import type { SendMessageResult } from './client.js';
+import { A2AClient, A2AClientError, fetchAgentCard } from './A2AClient.js';
+import type { SendMessageResult } from './A2AClient.js';
 import type { RemoteCancelInput, RemoteGateway, RemoteGatewayDeps, RemoteReplyInput, RemoteSendInput, RemoteSendResult } from './contracts.js';
-import { TaskFollower, TaskMirror, mapState, usableParts } from './follower.js';
+import { TaskFollower } from './TaskFollower.js';
+import { TaskMirror, mapState, usableParts } from './TaskMirror.js';
 import { createKeychain, credentialRefFor } from './keychain.js';
 import type { Keychain } from './keychain.js';
 

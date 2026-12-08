@@ -1,5 +1,5 @@
 import { describe, expect, test, afterEach } from '@jest/globals';
-import { A2AClient, A2AClientError, MAX_RESPONSE_BYTES, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, readJson, sseData, validateCard } from '../../../src/a2a/client.js';
+import { A2AClient, A2AClientError, MAX_RESPONSE_BYTES, authFor, errorNameFor, fetchAgentCard, jsonRpcInterface, readJson, sseData, validateCard } from '../../../src/a2a/A2AClient.js';
 import { startFakeRemote } from '../../helpers/fakeRemoteAgent.js';
 import type { AgentCard, Message, StreamResponse } from '../../../src/a2a/types.js';
 

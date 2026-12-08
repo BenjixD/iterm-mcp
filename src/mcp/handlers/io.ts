@@ -5,7 +5,7 @@ import SendControlCharacter from "../../terminal/SendControlCharacter.js";
 import SessionManager from "../../terminal/SessionManager.js";
 import { normalizeSessionId, ownSessionId } from "../../terminal/ItermScript.js";
 import ProjectStore from "../../projects/ProjectStore.js";
-import { markMessage, senderMarkFor } from "../../tasks/Sender.js";
+import { markMessage, senderMarkFor } from "../../tasks/sender.js";
 import AgentPanes, { exitedError } from "../../terminal/AgentPanes.js";
 import SessionIO from "../../terminal/SessionIO.js";
 import { readPaneText } from "../replies.js";

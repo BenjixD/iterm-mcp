@@ -34,7 +34,7 @@ import type { Artifact, ItermMessageMeta, ItermTaskMeta, Message, Part, Role, Ta
  *
  * The store does not decide who may do what; TaskService does (docs/a2a-local.md).
  * It does reject changes to a task in a terminal state, except the monitor's
- * stalled flags. TaskService, remote.ts (through follower.ts) and
+ * stalled flags. TaskService, remote.ts (through TaskMirror) and
  * WorkerMonitor write tasks through it.
  */
 

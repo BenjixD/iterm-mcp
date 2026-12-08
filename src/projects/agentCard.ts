@@ -267,7 +267,7 @@ export async function refreshCard(projects: ProjectStore, projectId: string, lab
   if (stored && !cardIsStale(member, now)) return stored;
   try {
     // Loaded here so the card builders above don't pull in the HTTP client.
-    const { fetchAgentCard } = await import('../a2a/client.js');
+    const { fetchAgentCard } = await import('../a2a/A2AClient.js');
     const card = await fetchAgentCard(member.remote.cardUrl, { fetch: options.fetch });
     projects.setRemoteCard(projectId, label, card, new Date(now).toISOString());
     return card;

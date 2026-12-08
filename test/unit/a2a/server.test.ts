@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from '@jest/globals';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { issueRemoteToken } from '../../../src/auth/tokens.js';
+import { issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { join } from 'node:path';
 import { A2A_ERROR_CODES, TEAM_EXTENSION_URI } from '../../../src/a2a/types.js';
 import type { UpdateTaskInput } from '../../../src/tasks/TaskStore.js';

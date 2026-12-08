@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync 
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { dropMemberToken, ensureMemberToken, memberToken, membersFile } from '../../../src/auth/members.js';
-import { TokenStore, hashToken, issueRemoteToken } from '../../../src/auth/tokens.js';
+import { TokenStore, hashToken, issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import type { RunAppleScript } from '../../../src/terminal/ItermScript.js';

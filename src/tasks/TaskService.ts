@@ -1,6 +1,6 @@
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from '../events/EventLog.js';
 import ProjectStore, { Project } from '../projects/ProjectStore.js';
-import { markMessage } from './Sender.js';
+import { markMessage } from './sender.js';
 import AgentPanes from '../terminal/AgentPanes.js';
 import SessionIO, { OutgoingMessage, SendResult } from '../terminal/SessionIO.js';
 import type { TaskEventData } from '../events/types.js';

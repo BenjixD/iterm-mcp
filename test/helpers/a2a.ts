@@ -5,7 +5,7 @@ import ProjectStore from '../../src/projects/ProjectStore.js';
 import EventLog from '../../src/events/EventLog.js';
 import TaskStore from '../../src/tasks/TaskStore.js';
 import TaskService from '../../src/tasks/TaskService.js';
-import { TokenStore, issueRemoteToken } from '../../src/auth/tokens.js';
+import { TokenStore, issueRemoteToken } from '../../src/auth/TokenStore.js';
 import { createA2AServer } from '../../src/a2a/server.js';
 import type { RemoteGateway } from '../../src/a2a/contracts.js';
 import type { Message } from '../../src/a2a/types.js';
