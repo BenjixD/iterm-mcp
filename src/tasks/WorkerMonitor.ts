@@ -4,7 +4,7 @@ import { EventLog, type WorkerEventData } from '../events/index.js';
 import { type Member, type Project, ProjectStore, workersOf } from '../projects/index.js';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared/index.js';
 import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, SessionIO } from '../terminal/index.js';
-import MailBox, { mailText, type UnreadItem } from './MailBox.js';
+import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
 import TaskStore from './TaskStore.js';
 import { itermMeta, type Task } from '../protocol/index.js';
 
@@ -60,6 +60,13 @@ export interface MonitorDeps {
   send?: (sessionId: string, text: string) => Promise<boolean>;
   /** What each member has not read. Shared with TaskService. Default: the one under the log's home. */
   mail?: MailBox;
+  /**
+   * Delivers a pointer to `agent` without typing it into its pane (opencode:
+   * a hidden message the model reads, queued behind its turn). `label` is the
+   * short line a transcript shows instead of `text`. False, or an error: it
+   * could not, and the pointer is typed instead. Default: always typed.
+   */
+  deliverHidden?: (agent: Member, text: string, label: string) => Promise<boolean>;
   /** Of these panes, the ones whose agent has quit (a shell runs in them). Default: none. */
   agentsExited?: (sessionIds: string[]) => Promise<Set<string>>;
 }
@@ -283,6 +290,18 @@ export default class WorkerMonitor {
     return this.deps.tasks ?? (this.taskStore ??= new TaskStore(this.deps.log.home));
   }
 
+  /** A pointer for an idle agent: hidden if its agent has a way to take one, else typed. */
+  private async deliver(agent: Member, text: string, label: string): Promise<boolean> {
+    if (this.deps.deliverHidden) {
+      try {
+        if (await this.deps.deliverHidden(agent, text, label)) return true;
+      } catch {
+        // Falls back to typing.
+      }
+    }
+    return this.typeInto(agent.sessionId, text);
+  }
+
   private async typeInto(sessionId: string, text: string): Promise<boolean> {
     if (this.deps.send) return this.deps.send(sessionId, text);
     const [result] = await new SessionIO().send([{ sessionId, text }], { verify: false });
@@ -353,7 +372,7 @@ export default class WorkerMonitor {
       pane.nudge = { taskId: stallTask!.id, at: now, sig: stallTask!.sig };
       return;
     }
-    if (!(await this.typeInto(agent.sessionId, mailText(unreadIds, stallIds)))) return;
+    if (!(await this.deliver(agent, mailText(unreadIds, stallIds), pointerLabel(unreadIds.length, stallIds.length)))) return;
     if (unreadIds.length) this.mail().pushed(project.id, agent.label, unreadIds);
     if (stallTask) {
       pane.nudge = { taskId: stallTask.id, at: now, sig: stallTask.sig };

@@ -89,6 +89,17 @@ export async function activeOpencodeSessions(): Promise<Set<string>> {
   return new Set(Object.keys(JSON.parse(stdout)?.data ?? {}));
 }
 
+/**
+ * Gives an opencode session a message the model reads as input the user did
+ * not type: it appears in the transcript as `label`, not as `text`. It is
+ * queued behind the turn that is running, and starts a turn if the session is
+ * idle. Throws if opencode refuses (no such session).
+ */
+export async function postOpencodeSynthetic(agentSessionId: string, text: string, label: string): Promise<void> {
+  const body = JSON.stringify({ text, description: label, delivery: 'queue', resume: true });
+  await opencodeCli(['api', 'post', `/api/session/${agentSessionId}/synthetic`, '--data', body], { timeout: 15_000 });
+}
+
 /** Deletes an opencode session, e.g. one a worker was started on that never got going. */
 export async function deleteOpencodeSession(agentSessionId: string): Promise<void> {
   await opencodeCli(['api', 'delete', `/api/session/${agentSessionId}`], { timeout: 15_000 });

@@ -63,8 +63,11 @@ export const pointerText = (taskIds: string[]) => mailText(taskIds);
 export const stallText = (taskIds: string[]) => mailText([], taskIds);
 
 /** The short label opencode shows for a hidden pointer instead of its text. */
-export function pointerLabel(count: number): string {
-  return `iterm-mcp: ${count} ${count === 1 ? 'task needs' : 'tasks need'} you`;
+export function pointerLabel(unreadCount: number, stalledCount = 0): string {
+  const parts: string[] = [];
+  if (unreadCount) parts.push(`${unreadCount} ${unreadCount === 1 ? 'task needs' : 'tasks need'} you`);
+  if (stalledCount) parts.push(`${stalledCount} open ${stalledCount === 1 ? 'task' : 'tasks'}`);
+  return `iterm-mcp: ${parts.join(', ')}`;
 }
 
 export default class MailBox {

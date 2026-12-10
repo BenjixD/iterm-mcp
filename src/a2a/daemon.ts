@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { membersOf, ProjectStore } from '../projects/index.js';
 import { defaultHome, writeFileAtomic } from '../shared/index.js';
-import { MailBox, TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
+import { postOpencodeSynthetic } from '../agents/index.js';
+import { MailBox, type MonitorDeps, TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
 import { EventLog } from '../events/index.js';
 import { AgentPanes, defaultRunner, type OutgoingMessage, PaneRead, readPanes, type SendResult, SessionManager } from '../terminal/index.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/index.js';
@@ -38,6 +39,12 @@ export interface DaemonOptions {
   liveMembers?: () => Promise<boolean>;
   /** Types the pointers the monitor delivers. Default: SessionIO.send. */
   send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  /**
+   * Delivers a pointer to an opencode agent as a hidden message instead of
+   * typing it (see WorkerMonitor). Default: opencode's synthetic message,
+   * unless ITERM_MCP_HIDDEN_REMINDERS=0; `false` always types.
+   */
+  deliverHidden?: MonitorDeps['deliverHidden'] | false;
   pollMs?: number;
   holdMs?: number;
   now?: () => number;
@@ -100,9 +107,10 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
  * ITERM_MCP_TEST_SCREENS names a directory whose files are the panes, named by
  * session id.
  */
-function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, mail: MailBox, now: () => number, send?: DaemonOptions['send']): WorkerMonitor {
+function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, mail: MailBox, now: () => number, send?: DaemonOptions['send'], deliverHidden?: DaemonOptions['deliverHidden']): WorkerMonitor {
   const fake = process.env.ITERM_MCP_TEST_SCREENS;
   const agentPanes = new AgentPanes();
+  const hidden = deliverHidden === false || process.env.ITERM_MCP_HIDDEN_REMINDERS === '0' || fake ? undefined : deliverHidden ?? opencodeHidden;
   return new WorkerMonitor({
     store: projects,
     log: events,
@@ -119,12 +127,20 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
       }))
       : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
     ...(fake ? {} : { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) }),
+    ...(hidden ? { deliverHidden: hidden } : {}),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
   }, {
     ...(positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) ? { unreadPushes: positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) } : {}),
     ...(positiveNumber(process.env.ITERM_MCP_UNREAD_SECS) ? { unreadMs: positiveNumber(process.env.ITERM_MCP_UNREAD_SECS)! * 1000 } : {}),
   });
 }
+
+/** An opencode agent takes a pointer as a hidden message; any other agent has none, so it is typed. */
+const opencodeHidden: NonNullable<MonitorDeps['deliverHidden']> = async (agent, text, label) => {
+  if (!agent.agentSessionId) return false;
+  await postOpencodeSynthetic(agent.agentSessionId, text, label);
+  return true;
+};
 
 function positiveNumber(value: string | undefined): number | undefined {
   const n = Number(value);
@@ -260,7 +276,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     };
 
     if (options.monitor !== false) {
-      const monitor = options.monitor ?? defaultMonitor(projects, events, store, mail, now, options.send);
+      const monitor = options.monitor ?? defaultMonitor(projects, events, store, mail, now, options.send, options.deliverHidden);
       monitorTimer = startMonitorPolling(monitor, options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || DEFAULT_MONITOR_POLL_MS));
     }
 

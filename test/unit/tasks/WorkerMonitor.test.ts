@@ -59,6 +59,8 @@ let sent: Array<{ sessionId: string; text: string }>;
 let t: number;
 let sendOk: boolean;
 let mail: MailBox;
+let hidden: { text: string; label: string; sessionId: string }[];
+let hiddenResult: boolean | Error;
 let exitedPanes: Set<string>;
 const fakeReads = screenReads(() => screens);
 const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
@@ -68,6 +70,11 @@ const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   tasks: taskStore,
   mail,
   agentsExited: async (ids: string[]) => new Set(ids.filter(id => exitedPanes.has(id))),
+  deliverHidden: async (agent: { sessionId: string }, text: string, label: string) => {
+    if (hiddenResult instanceof Error) throw hiddenResult;
+    if (hiddenResult) hidden.push({ text, label, sessionId: agent.sessionId });
+    return hiddenResult;
+  },
   send: async (sessionId: string, text: string) => { sent.push({ sessionId, text }); return sendOk; },
 }, { taskIdleMs: 60_000, stallMs: 120_000, ...opts });
 const poll = async (m: WorkerMonitor, at: number) => { t = at; tasks.now = at; await m.poll(); await m.poll(); };
@@ -88,6 +95,8 @@ beforeEach(() => {
   t = 0;
   mail = new MailBox(home, () => t);
   exitedPanes = new Set();
+  hidden = [];
+  hiddenResult = false;
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -484,5 +493,28 @@ describe('mail', () => {
     const m = monitor();
     await poll(m, 0);
     expect(sent.map(x => x.text)).toEqual(['[iterm-mcp] 7 tasks need you (T-1, T-2, T-3, T-4, T-5 +2 more): task_list']);
+  });
+
+  describe('hidden delivery', () => {
+    test('a pointer goes through deliverHidden with a short label, and nothing is typed', async () => {
+      hiddenResult = true;
+      mail.notify('team', 'api', 'T-7', 'W1');
+      mail.notify('team', 'api', 'T-9', 'W1');
+      await poll(monitor(), 0);
+      expect(sent).toEqual([]);
+      expect(hidden).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] 2 tasks need you (T-7, T-9): task_list', label: 'iterm-mcp: 2 tasks need you' }]);
+      expect(unread('api').map(i => i.pushes)).toEqual([1, 1]);
+    });
+
+    test('it is typed when the agent has no hidden route or it fails', async () => {
+      mail.notify('team', 'api', 'T-7', 'W1');
+      const m = monitor({ repushMs: 5_000 });
+      await poll(m, 0);
+      expect(sent).toHaveLength(1);
+      hiddenResult = new Error('opencode is down');
+      await poll(m, 10_000);
+      expect(sent).toHaveLength(2);
+      expect(hidden).toEqual([]);
+    });
   });
 });
