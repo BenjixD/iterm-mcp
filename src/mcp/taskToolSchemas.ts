@@ -1,6 +1,6 @@
 // Schemas of the task_*, add_remote_agent and a2a_*_token tools.
 import type { ListToolsResult } from "@modelcontextprotocol/server";
-import { MAX_WAIT_SECONDS, UPDATE_STATES } from "./TaskTools.js";
+import { MAX_WAIT_SECONDS, TASK_GET_HISTORY, UPDATE_STATES } from "./TaskTools.js";
 import { projectIdProperty } from "./schemaProperties.js";
 
 type Tools = ListToolsResult["tools"];
@@ -35,7 +35,7 @@ export const taskToolSchemas = (): Tools => [
       type: "object",
       properties: {
         taskId: taskIdProperty,
-        historyLength: { type: "integer", minimum: 0, description: "Last N messages only (0 for none). Default: all." },
+        historyLength: { type: "integer", minimum: 0, description: `Last N messages (0 for none). Default ${TASK_GET_HISTORY}; a large N for all.` },
         projectId: taskProjectIdProperty
       },
       required: ["taskId"]

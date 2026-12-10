@@ -49,4 +49,4 @@ Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestr
 
 ## Tasks, tokens and remote agents
 
-The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work; see [a2a.md](a2a.md). `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.
+The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work; see [a2a.md](a2a.md). `task_get` returns the last 2 messages unless `historyLength` asks for more; `task_list` the last one. `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.

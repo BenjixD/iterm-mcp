@@ -18,6 +18,9 @@ import { ensureMemberToken } from '../auth/index.js';
 export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
 export type TaskToolName = (typeof TASK_TOOL_NAMES)[number];
 
+/** Messages task_get returns unless historyLength says otherwise: the whole history is re-read on every turn of the caller. */
+export const TASK_GET_HISTORY = 2;
+
 export function isTaskTool(name: string): name is TaskToolName {
   return (TASK_TOOL_NAMES as readonly string[]).includes(name);
 }
@@ -85,7 +88,7 @@ export default class TaskTools {
   async call(name: TaskToolName, args: Args = {}): Promise<unknown> {
     switch (name) {
       case 'task_send': return this.taskSend(args);
-      case 'task_get': return this.executor(args, 'agent/getTask', params(args, { taskId: 'id' }), ['taskId']);
+      case 'task_get': return this.executor(args, 'agent/getTask', { historyLength: TASK_GET_HISTORY, ...params(args, { taskId: 'id' }) }, ['taskId']);
       case 'task_list': return listView(await this.executor(args, 'agent/listTasks', { historyLength: 1, ...params(args) }));
       case 'task_update': return updateView(await this.executor(args, 'agent/updateTask', params(args, { taskId: 'id' }), ['taskId']));
       case 'task_reply': return this.taskReply(args);

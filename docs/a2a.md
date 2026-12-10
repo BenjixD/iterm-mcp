@@ -11,7 +11,7 @@ pane (model) ──task_* tool──▶ iterm-mcp process ──A2A JSON-RPC / e
 | Tool | What it does |
 | --- | --- |
 | `task_send` | Gives a task to one or more members (`to`: a label or a list; `messages: [{ to, message }]` sends a different message to each). One task per assignee. |
-| `task_get`, `task_list` | Read one task, or list tasks (filters and paging; see the [tool schemas](tools.md)). The orchestrator sees all tasks, others the ones they sent or were assigned. |
+| `task_get`, `task_list` | Read one task, or list tasks (filters and paging; see the [tool schemas](tools.md)). `task_get` returns the last 2 messages unless `historyLength` asks for more. The orchestrator sees all tasks, others the ones they sent or were assigned. |
 | `task_update` | The assignee sets `working`, `input-required`, `auth-required`, `completed`, `failed` or `rejected`, with a message and artifacts. |
 | `task_reply`, `task_cancel` | The sender or the orchestrator answers a question, or cancels. |
 | `task_wait` | Waits up to 60 s for a watched task to change; returns early when an assignee needs attention. |

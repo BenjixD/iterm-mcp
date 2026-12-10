@@ -432,7 +432,9 @@ describe('the executor tools', () => {
     expect(lastRequest()).toMatchObject({ method: 'agent/getTask', params: { id: 'T-1', historyLength: 2 } });
     expect(lastRequest().path).toBe(new URL(memberExecutorUrl(port, 'team', 'api')).pathname);
     await call('task_get', { taskId: 'T-1' });
-    expect(lastRequest().params).toEqual({ id: 'T-1' });
+    expect(lastRequest().params).toEqual({ id: 'T-1', historyLength: 2 });
+    await call('task_get', { taskId: 'T-1', historyLength: 0 });
+    expect(lastRequest().params).toEqual({ id: 'T-1', historyLength: 0 });
   });
 
   test('task_list: agent/listTasks with the filters as given and the last message of each task by default; no createdAt, pageSize or empty nextPageToken', async () => {
