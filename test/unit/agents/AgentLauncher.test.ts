@@ -6,7 +6,6 @@ import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 import { shellQuote, stopHookSettings } from '../../../src/agents/commandLine.js';
-import { fileURLToPath } from 'node:url';
 
 
 
@@ -73,9 +72,8 @@ describe('AgentLauncher', () => {
 
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath!, 'utf8')).toBe(prompt + '\n');
-    const hook = { command: process.execPath, args: [fileURLToPath(new URL('../../../src/a2a/stopHook.js', import.meta.url)), home, 'big-thing', 'API Auth'] };
     expect(result.commandLine).toBe(
-      `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --settings ${shellQuote(stopHookSettings(hook))} --permission-mode plan`
+      `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
     const [rename, typeCommand] = runner.mock.calls.map(call => call[0]);
@@ -92,31 +90,30 @@ describe('AgentLauncher', () => {
   });
 
   describe('the stop hook of a project worker', () => {
-    const launch = async (extra: Record<string, unknown> = {}) => {
+    const stopHookFor = (hookHome: string, projectId: string, label: string) => ({ command: '/bin/node', args: ['/x/a2a/stopHook.js', hookHome, projectId, label] });
+    const opencode = { createSession: async () => {}, listModels: async () => [] };
+    const launch = async (extra: Record<string, unknown> = {}, hookFor: typeof stopHookFor | undefined = stopHookFor) => {
       const project = store.create({ name: 'Team' });
-      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST);
+      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode, hookFor);
       return launcher.launch({ sessionId: 'H1', workingDirectory: home, label: 'api', projectId: project.id, ...extra });
     };
 
-    test('claude gets it through --settings, with the absolute script, home, project and label', async () => {
+    test('claude gets what the caller supplies through --settings, with the home, project and label', async () => {
       const { commandLine } = await launch();
       const settings = JSON.parse(/--settings '(.*?)'( |$)/.exec(commandLine)![1]);
       const [hook] = settings.hooks.Stop[0].hooks;
-      expect(hook).toMatchObject({ type: 'command', command: process.execPath });
-      expect(hook.args.slice(1)).toEqual([home, 'team', 'api']);
-      expect(hook.args[0]).toMatch(/^\/.*\/a2a\/stopHook\.js$/);
+      expect(hook).toMatchObject({ type: 'command', command: '/bin/node', args: ['/x/a2a/stopHook.js', home, 'team', 'api'] });
+      expect(commandLine).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Team · api' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
     });
 
-    test('not for a worker outside a project, for opencode, or with ITERM_MCP_HIDDEN_REMINDERS=0', async () => {
-      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, { createSession: async () => {}, listModels: async () => [] });
+    test('not for a worker outside a project, for opencode, or when the caller supplies none', async () => {
+      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode, stopHookFor);
       expect((await launcher.launch({ sessionId: 'H2', workingDirectory: home })).commandLine).not.toContain('--settings');
       expect((await launch({ sessionId: 'H3', command: 'opencode' })).commandLine).not.toContain('--settings');
-      process.env.ITERM_MCP_HIDDEN_REMINDERS = '0';
-      try {
-        expect((await launch({ sessionId: 'H4', label: 'web' })).commandLine).not.toContain('--settings');
-      } finally {
-        delete process.env.ITERM_MCP_HIDDEN_REMINDERS;
-      }
+      expect((await launch({ sessionId: 'H4', label: 'web' }, undefined)).commandLine).toContain('--settings');
+      const none = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode);
+      const project = store.create({ name: 'Other' });
+      expect((await none.launch({ sessionId: 'H6', workingDirectory: home, label: 'web', projectId: project.id })).commandLine).not.toContain('--settings');
     });
 
     test("is left out when the caller's own --settings is in extraArgs", async () => {

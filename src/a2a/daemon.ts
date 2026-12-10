@@ -5,7 +5,7 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { membersOf, ProjectStore } from '../projects/index.js';
-import { defaultHome, writeFileAtomic } from '../shared/index.js';
+import { defaultHome, hiddenRemindersEnabled, writeFileAtomic } from '../shared/index.js';
 import { postOpencodeSynthetic } from '../agents/index.js';
 import { MailBox, type MonitorDeps, TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
 import { EventLog } from '../events/index.js';
@@ -45,6 +45,12 @@ export interface DaemonOptions {
    * unless ITERM_MCP_HIDDEN_REMINDERS=0; `false` always types.
    */
   deliverHidden?: MonitorDeps['deliverHidden'] | false;
+  /**
+   * Tells whether the agent of a pane has quit (a shell runs there), for task
+   * results and the monitor. Default: looks at the panes in iTerm (none when
+   * ITERM_MCP_TEST_SCREENS fakes the panes); `false` never looks.
+   */
+  agentPanes?: Pick<AgentPanes, 'exited' | 'exitedMany'> | false;
   pollMs?: number;
   holdMs?: number;
   now?: () => number;
@@ -107,10 +113,16 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
  * ITERM_MCP_TEST_SCREENS names a directory whose files are the panes, named by
  * session id.
  */
-function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, mail: MailBox, now: () => number, send?: DaemonOptions['send'], deliverHidden?: DaemonOptions['deliverHidden']): WorkerMonitor {
-  const fake = process.env.ITERM_MCP_TEST_SCREENS;
-  const agentPanes = new AgentPanes();
-  const hidden = deliverHidden === false || process.env.ITERM_MCP_HIDDEN_REMINDERS === '0' || fake ? undefined : deliverHidden ?? opencodeHidden;
+function defaultMonitor(
+  { projects, events, tasks, mail, now, fake, agentPanes, hidden, send }: {
+    projects: ProjectStore; events: EventLog; tasks: TaskStore; mail: MailBox; now: () => number;
+    /** The directory of fake panes, if any. */
+    fake?: string;
+    agentPanes?: Pick<AgentPanes, 'exitedMany'>;
+    hidden?: MonitorDeps['deliverHidden'];
+    send?: DaemonOptions['send'];
+  },
+): WorkerMonitor {
   return new WorkerMonitor({
     store: projects,
     log: events,
@@ -126,7 +138,7 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
         }
       }))
       : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
-    ...(fake ? {} : { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) }),
+    ...(agentPanes ? { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) } : {}),
     ...(hidden ? { deliverHidden: hidden } : {}),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
   }, {
@@ -237,9 +249,9 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     gateway = (options.createGateway ?? createRemoteGateway)({ home, ...(options.now ? { now: options.now } : {}) });
     const now = options.now ?? Date.now;
     const mail = new MailBox(home, now);
-    // Whether a task's assignee still runs is looked up in iTerm only when this daemon runs the real monitor.
-    const looksAtPanes = options.monitor === undefined && !options.send && !process.env.ITERM_MCP_TEST_SCREENS;
-    const agentPanes = looksAtPanes ? new AgentPanes() : undefined;
+    const fakeScreens = process.env.ITERM_MCP_TEST_SCREENS;
+    const agentPanes = options.agentPanes === false || fakeScreens ? undefined : options.agentPanes ?? new AgentPanes();
+    const hidden = options.deliverHidden === false || fakeScreens || !hiddenRemindersEnabled() ? undefined : options.deliverHidden ?? opencodeHidden;
     const service = new TaskService({
       store, projects, events, gateway, mail,
       ...(agentPanes ? { agentExited: (sessionId: string) => agentPanes.exited(sessionId) } : {}),
@@ -276,7 +288,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     };
 
     if (options.monitor !== false) {
-      const monitor = options.monitor ?? defaultMonitor(projects, events, store, mail, now, options.send, options.deliverHidden);
+      const monitor = options.monitor ?? defaultMonitor({ projects, events, tasks: store, mail, now, fake: fakeScreens, agentPanes, hidden, send: options.send });
       monitorTimer = startMonitorPolling(monitor, options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || DEFAULT_MONITOR_POLL_MS));
     }
 

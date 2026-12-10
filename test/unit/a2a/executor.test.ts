@@ -53,7 +53,7 @@ beforeEach(async () => {
   tok.guest = issueRemoteToken(projects, tokens, 'team', 'guest').token;
   n = 0;
   daemon = await startDaemon({
-    home, port: 0, createGateway: gateway, liveMembers: async () => false, monitor: false, idleMs: 60_000,
+    home, port: 0, createGateway: gateway, liveMembers: async () => false, monitor: false, agentPanes: false, idleMs: 60_000,
     pollMs: 10,
   });
   port = daemon.server.port;

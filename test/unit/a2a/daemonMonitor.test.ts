@@ -26,7 +26,7 @@ let daemons: Array<Awaited<ReturnType<typeof startDaemon>>>;
 let savedEnv: { s: string | undefined };
 
 const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) => {
-  const d = await startDaemon({ home, port: 0, createGateway: noGateway, liveMembers: async () => false, idleMs: 60_000, ...options });
+  const d = await startDaemon({ home, port: 0, createGateway: noGateway, liveMembers: async () => false, agentPanes: false, idleMs: 60_000, ...options });
   daemons.push(d);
   return d;
 };
