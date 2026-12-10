@@ -2,7 +2,7 @@ import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import MailBox, { pointerLabel, pointerText, stallText } from '../../../src/tasks/MailBox.js';
+import MailBox, { mailText, pointerLabel } from '../../../src/tasks/MailBox.js';
 
 let home: string;
 let clock: number;
@@ -72,6 +72,25 @@ describe('MailBox', () => {
     expect(t2.raised).toBeUndefined();
   });
 
+  test('two objects on one home see each other\'s changes at once', () => {
+    const other = new MailBox(home, () => clock);
+    mail.notify('team', 'api', 'T-1', 'S1');
+    expect(other.unread('team', 'api')).toHaveLength(1);
+    other.markRead('team', 'api', ['T-1']);
+    expect(mail.unread('team', 'api')).toEqual([]);
+    other.notify('team', 'api', 'T-2', 'S1');
+    mail.pushed('team', 'api', ['T-2']);
+    expect(other.unread('team', 'api')[0].pushes).toBe(1);
+  });
+
+  test('unread for one pane leaves out the items of another pane', () => {
+    mail.notify('team', 'api', 'T-1', 'OLD');
+    mail.notify('team', 'api', 'T-2', 'NEW');
+    mail.notify('team', 'api', 'T-3');
+    expect(mail.unread('team', 'api', 'NEW').map(i => i.taskId)).toEqual(['T-2', 'T-3']);
+    expect(mail.unread('team', 'api').map(i => i.taskId)).toEqual(['T-1', 'T-2', 'T-3']);
+  });
+
   test('is kept in mail.json and read back by a new instance', () => {
     mail.notify('team', 'api', 'T-1', 'S1');
     mail.pushed('team', 'api', ['T-1']);
@@ -99,12 +118,12 @@ describe('MailBox', () => {
 
 describe('pointer text', () => {
   test('is ids only, and says how many', () => {
-    expect(pointerText(['T-7'])).toBe('[iterm-mcp] 1 task needs you (T-7): task_list');
-    expect(pointerText(['T-7', 'T-9'])).toBe('[iterm-mcp] 2 tasks need you (T-7, T-9): task_list');
+    expect(mailText(['T-7'])).toBe('[iterm-mcp] 1 task needs you (T-7): task_list');
+    expect(mailText(['T-7', 'T-9'])).toBe('[iterm-mcp] 2 tasks need you (T-7, T-9): task_list');
   });
 
   test('shows at most 5 ids and counts the rest', () => {
-    expect(pointerText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7'])).toBe('[iterm-mcp] 7 tasks need you (T-1, T-2, T-3, T-4, T-5 +2 more): task_list');
+    expect(mailText(['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7'])).toBe('[iterm-mcp] 7 tasks need you (T-1, T-2, T-3, T-4, T-5 +2 more): task_list');
   });
 
   test('has a short label for opencode', () => {
@@ -113,7 +132,7 @@ describe('pointer text', () => {
   });
 
   test('the stall reminder names the open tasks', () => {
-    expect(stallText(['T-20'])).toBe('[iterm-mcp] T-20 is open and you stopped: task_update it');
-    expect(stallText(['T-20', 'T-21'])).toBe('[iterm-mcp] T-20, T-21 are open and you stopped: task_update each');
+    expect(mailText([], ['T-20'])).toBe('[iterm-mcp] T-20 is open and you stopped: task_update it');
+    expect(mailText([], ['T-20', 'T-21'])).toBe('[iterm-mcp] T-20, T-21 are open and you stopped: task_update each');
   });
 });

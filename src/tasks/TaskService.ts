@@ -1,6 +1,7 @@
 import { EventLog } from '../events/index.js';
 import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
 import MailBox, { mailText } from './MailBox.js';
+import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import { TaskWaiter } from './TaskWaiter.js';
 import type { Caller } from './types.js';
 import { taskView } from './views.js';
@@ -108,7 +109,7 @@ export default class TaskService {
   readonly projects: ProjectStore;
   readonly events: EventLog;
   private gateway?: RemoteGateway;
-  readonly mail: MailBox;
+  private mail: MailBox;
   private agentExited?: (sessionId: string) => Promise<boolean>;
   private waiter: TaskWaiter;
 
@@ -186,7 +187,7 @@ export default class TaskService {
   }
 
   /** The tasks `caller` has read: whatever changed for it so far is no longer unread. */
-  markRead(caller: Caller, taskIds: string[]): void {
+  private markRead(caller: Caller, taskIds: string[]): void {
     if (caller.label === ORCHESTRATOR_LABEL || taskIds.length === 0) return;
     this.mail.markRead(caller.project.id, caller.label, taskIds);
   }
@@ -289,9 +290,14 @@ export default class TaskService {
   /** task_get: the task as `taskView`, if `caller` may read it. */
   get(caller: Caller, args: Args) {
     const taskId = str(args.taskId, 'taskId', { required: true })!;
+    return taskView(this.openTask(caller, taskId), optionalCount(args.historyLength, 'historyLength'));
+  }
+
+  /** The task as `readTask` gives it, and read: the caller's mail about it is cleared. */
+  openTask(caller: Caller, taskId: string): Task {
     const task = this.readTask(caller, taskId);
     this.markRead(caller, [taskId]);
-    return taskView(task, optionalCount(args.historyLength, 'historyLength'));
+    return task;
   }
 
   /** The task, if it exists and `caller` may read it: the sender, the assignee or the orchestrator. */
@@ -449,18 +455,17 @@ export default class TaskService {
     const { project, label } = caller;
     const sessionId = this.paneOf(project, label);
     if (stopHookActive || !sessionId) return {};
-    const unread = this.mail.unread(project.id, label).filter(item => !item.sessionId || item.sessionId === sessionId);
+    const unread = this.mail.unread(project.id, label, sessionId);
     if (unread.length) {
       const ids = unread.map(item => item.taskId);
       this.mail.pushed(project.id, label, ids);
       return { reason: mailText(ids) };
     }
-    const open = this.store.list(project.id, { to: label, states: [toTaskState('submitted'), toTaskState('working')] }).filter(task => {
-      const meta = itermMeta(task);
-      return !meta.stalled && !meta.stallNudged && (!meta.toSessionId || meta.toSessionId === sessionId);
-    }).reverse(); // oldest update first
+    const open = forPane(this.store.list(project.id, { to: label, states: OPEN_STATES }), sessionId)
+      .filter(task => !itermMeta(task).stalled && !itermMeta(task).stallNudged)
+      .reverse(); // oldest update first
     if (open.length === 0) return {};
-    for (const task of open) this.store.update(project.id, task.id, { by: 'system', stallNudged: true });
+    for (const task of open) markReminded(this.store, project.id, task.id);
     return { reason: mailText([], open.map(task => task.id)) };
   }
 

@@ -5,6 +5,7 @@ import ProjectStore from '../../src/projects/ProjectStore.js';
 import EventLog from '../../src/events/EventLog.js';
 import TaskStore from '../../src/tasks/TaskStore.js';
 import TaskService from '../../src/tasks/TaskService.js';
+import MailBox from '../../src/tasks/MailBox.js';
 import { TokenStore, issueRemoteToken } from '../../src/auth/TokenStore.js';
 import { createA2AServer } from '../../src/a2a/server.js';
 import type { RemoteGateway } from '../../src/protocol/contracts.js';
@@ -39,7 +40,7 @@ export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: 
   };
   const service = new TaskService({ store, projects, events, gateway });
   /** The tasks `label` has not read yet. */
-  const unread = (label: string) => service.mail.unread('team', label).map(item => item.taskId);
+  const unread = (label: string) => new MailBox(home).unread('team', label).map(item => item.taskId);
   const server = createA2AServer({ home, service, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens, ...(options.maxOpen ? { maxOpen: options.maxOpen } : {}) });
   return { home, projects, events, store, tokens, service, unread, gateway, gatewayCalls, server, guest, other, local };
 }

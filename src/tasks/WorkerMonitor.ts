@@ -5,6 +5,7 @@ import { type Member, type Project, ProjectStore, workersOf } from '../projects/
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared/index.js';
 import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, SessionIO } from '../terminal/index.js';
 import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
+import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import TaskStore from './TaskStore.js';
 import { itermMeta, type Task } from '../protocol/index.js';
 
@@ -93,11 +94,7 @@ export interface MonitorOptions {
  */
 export const MONITOR_TAIL_LINES = 400;
 
-const OPEN_STATES = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] as const;
 const APPROVAL_REASON_MAX = 600;
-
-/** Typed into an idle agent's pane when it stopped with a task open; it starts its own marker. */
-export const stallNudgeText = (taskId: string) => mailText([], [taskId]);
 
 /** What an update changes: the monitor's own flag updates don't. */
 const taskSig = (t: Task) => JSON.stringify([t.status.state, t.status.timestamp, t.history?.length ?? 0, t.artifacts?.length ?? 0]);
@@ -131,10 +128,10 @@ export default class WorkerMonitor {
     return this.deps.mail ?? (this.mailBox ??= new MailBox(this.deps.log.home, this.deps.now));
   }
 
-  /** The agent's unread items, for its pane (items from before it was relaunched elsewhere are not pushed here). */
+  /** The agent's unread items, for its pane. */
   private unreadOf(project: Project, agent: Member): UnreadItem[] {
     try {
-      return this.mail().unread(project.id, agent.label).filter(item => !item.sessionId || item.sessionId === agent.sessionId);
+      return this.mail().unread(project.id, agent.label, agent.sessionId);
     } catch {
       return [];
     }
@@ -233,7 +230,7 @@ export default class WorkerMonitor {
     return label => {
       if (!byAssignee) {
         byAssignee = new Map();
-        for (const task of this.tasks().list(projectId, { states: [...OPEN_STATES] })) {
+        for (const task of this.tasks().list(projectId, { states: OPEN_STATES })) {
           const assignee = itermMeta(task).to;
           byAssignee.set(assignee, [...(byAssignee.get(assignee) ?? []), task]);
         }
@@ -338,37 +335,53 @@ export default class WorkerMonitor {
     }
 
     const now = this.now();
-    const open = openFor(agent.label).filter(task => !itermMeta(task).toSessionId || itermMeta(task).toSessionId === agent.sessionId);
+    const open = forPane(openFor(agent.label), agent.sessionId);
     const watch = this.watchOpenTasks(pane, open, now);
+    const stallTask = this.pickStallTask(project.id, open, watch, pane, now, state, emit);
+    await this.deliverPointer(project, agent, unread, stallTask, pane, now);
+  }
 
-    // Oldest update first. A task that stalled is reported once and then left alone.
-    let stallTask: { id: string; sig: string } | undefined;
+  /**
+   * The open task to remind the agent of now: the oldest update first, one
+   * unchanged for taskIdleMs. A task that stalled is reported once and then
+   * left alone; one reminded and still unchanged for stallMs is flagged
+   * stalled, which ends the search.
+   */
+  private pickStallTask(
+    projectId: string,
+    open: Task[],
+    watch: NonNullable<PaneMemory['watch']>,
+    pane: PaneMemory,
+    now: number,
+    state: PaneStatus,
+    emit: Emit,
+  ): { id: string; sig: string } | undefined {
     for (const task of [...open].reverse()) {
       const meta = itermMeta(task);
       if (meta.stalled) continue;
       const { sig, since } = watch[task.id];
       if (meta.stallNudged) {
-        if (this.flagStalledAfterNudge(project.id, task.id, sig, pane, now, state, emit)) break;
+        if (this.flagStalledAfterNudge(projectId, task.id, sig, pane, now, state, emit)) return undefined;
         continue;
       }
       if (pane.nudge?.taskId === task.id && pane.nudge.sig === sig) {
         // Nudged earlier, but the flag didn't get saved.
-        this.flagged(pane, task.id, this.tasks().update(project.id, task.id, { by: 'system', stallNudged: true }));
-        break;
+        this.flagged(pane, task.id, markReminded(this.tasks(), projectId, task.id));
+        return undefined;
       }
-      if (now - since >= this.taskIdleMs) {
-        stallTask = { id: task.id, sig };
-        break;
-      }
+      if (now - since >= this.taskIdleMs) return { id: task.id, sig };
     }
+    return undefined;
+  }
 
-    const due = unread.filter(item => item.lastPushAt === undefined || now - item.lastPushAt >= this.repushMs);
-    const unreadIds = due.map(item => item.taskId);
-    const stallIds = stallTask && !unread.some(item => item.taskId === stallTask!.id) ? [stallTask.id] : [];
+  /** One line for the idle agent: its unread tasks that are due another pointer, and the task it stopped on. */
+  private async deliverPointer(project: Project, agent: Member, unread: UnreadItem[], stallTask: { id: string; sig: string } | undefined, pane: PaneMemory, now: number): Promise<void> {
+    const unreadIds = unread.filter(item => item.lastPushAt === undefined || now - item.lastPushAt >= this.repushMs).map(item => item.taskId);
+    const stallIds = stallTask && !unread.some(item => item.taskId === stallTask.id) ? [stallTask.id] : [];
     if (unreadIds.length === 0 && !stallTask) return;
     if (unreadIds.length === 0 && stallIds.length === 0) {
       // The stalled task is already named by a pointer sent a moment ago: only flag it.
-      this.flagged(pane, stallTask!.id, this.tasks().update(project.id, stallTask!.id, { by: 'system', stallNudged: true }));
+      this.flagged(pane, stallTask!.id, markReminded(this.tasks(), project.id, stallTask!.id));
       pane.nudge = { taskId: stallTask!.id, at: now, sig: stallTask!.sig };
       return;
     }
@@ -376,7 +389,7 @@ export default class WorkerMonitor {
     if (unreadIds.length) this.mail().pushed(project.id, agent.label, unreadIds);
     if (stallTask) {
       pane.nudge = { taskId: stallTask.id, at: now, sig: stallTask.sig };
-      this.flagged(pane, stallTask.id, this.tasks().update(project.id, stallTask.id, { by: 'system', stallNudged: true }));
+      this.flagged(pane, stallTask.id, markReminded(this.tasks(), project.id, stallTask.id));
     }
   }
 

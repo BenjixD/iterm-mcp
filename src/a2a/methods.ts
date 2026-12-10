@@ -174,9 +174,8 @@ export function createMethods(deps: MethodDeps): (ctx: MethodContext) => Promise
   }
 
   function getTask(ctx: MethodContext): Task {
-    const task = visibleTask(ctx, textParam(ctx.params, 'id'));
-    service.markRead(ctx.caller, [task.id]);
-    return stripTask(task, countParam(ctx.params, 'historyLength'));
+    const { id } = visibleTask(ctx, textParam(ctx.params, 'id'));
+    return stripTask(service.openTask(ctx.caller, id), countParam(ctx.params, 'historyLength'));
   }
 
   function listTasks(ctx: MethodContext): unknown {

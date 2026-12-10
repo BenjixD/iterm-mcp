@@ -11,10 +11,11 @@ import { defaultHome, writeFileAtomic } from '../shared/index.js';
  *
  * Only the daemon writes it, from one process: TaskService records changes and
  * reads, WorkerMonitor and the stop hook record pushes. Per project, in
- * projects/<id>/mail.json.
+ * projects/<id>/mail.json. The file is read on every call, so two MailBox
+ * objects on one home never disagree.
  */
 
-export interface MailItem {
+interface MailItem {
   /** The pane the member worked in when the change was recorded. Items of another pane (the agent was relaunched elsewhere) are not pushed there. */
   sessionId?: string;
   /** Order of changes in the project: the item is unread while this is above `readSeq`. */
@@ -56,12 +57,6 @@ export function mailText(unreadIds: string[], stalledIds: string[] = []): string
   return `[iterm-mcp] ${parts.join('; ')}`;
 }
 
-/** The line that points a member at its unread tasks. */
-export const pointerText = (taskIds: string[]) => mailText(taskIds);
-
-/** The line for an agent that stopped with tasks still open. */
-export const stallText = (taskIds: string[]) => mailText([], taskIds);
-
 /** The short label opencode shows for a hidden pointer instead of its text. */
 export function pointerLabel(unreadCount: number, stalledCount = 0): string {
   const parts: string[] = [];
@@ -73,7 +68,6 @@ export function pointerLabel(unreadCount: number, stalledCount = 0): string {
 export default class MailBox {
   private readonly home: string;
   private readonly now: () => number;
-  private cache = new Map<string, ProjectMail>();
 
   constructor(home: string = defaultHome(), now: () => number = Date.now) {
     this.home = home;
@@ -85,8 +79,6 @@ export default class MailBox {
   }
 
   private load(projectId: string): ProjectMail {
-    const cached = this.cache.get(projectId);
-    if (cached) return cached;
     let mail: ProjectMail = { seq: 0, items: {} };
     try {
       const parsed = JSON.parse(readFileSync(this.file(projectId), 'utf8'));
@@ -94,7 +86,6 @@ export default class MailBox {
     } catch {
       // No file yet, or an unreadable one: start empty.
     }
-    this.cache.set(projectId, mail);
     return mail;
   }
 
@@ -130,11 +121,15 @@ export default class MailBox {
     if (changed) this.save(projectId, mail);
   }
 
-  /** Unread items of one member, oldest change first. */
-  unread(projectId: string, label: string): UnreadItem[] {
+  /**
+   * Unread items of one member, oldest change first. With `sessionId`, only
+   * those meant for that pane: items from before the agent was relaunched in
+   * another pane are left out.
+   */
+  unread(projectId: string, label: string, sessionId?: string): UnreadItem[] {
     const mine = this.load(projectId).items[label] ?? {};
     return Object.entries(mine)
-      .filter(([, item]) => item.changedSeq > item.readSeq)
+      .filter(([, item]) => item.changedSeq > item.readSeq && (sessionId === undefined || !item.sessionId || item.sessionId === sessionId))
       .map(([taskId, item]) => ({ taskId, ...item }))
       .sort((a, b) => a.changedSeq - b.changedSeq);
   }

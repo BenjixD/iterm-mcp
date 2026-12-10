@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
-import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
+import WorkerMonitor, { type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
-import MailBox from '../../../src/tasks/MailBox.js';
+import MailBox, { mailText } from '../../../src/tasks/MailBox.js';
 import { type Task, type TaskState } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
@@ -122,8 +122,8 @@ describe('cost of a poll', () => {
     await poll(m, 0);
     await poll(m, 60_000);
     expect(sent.map(s => [s.sessionId, s.text])).toEqual([
-      ['W1', stallNudgeText('T-1')],
-      ['W2', stallNudgeText('T-2')],
+      ['W1', mailText([], ['T-1'])],
+      ['W2', mailText([], ['T-2'])],
     ]);
   });
 
@@ -158,7 +158,7 @@ describe('stalled tasks', () => {
     expect(sent).toEqual([]);
     await poll(m, 60_000);
     expect(sent).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] T-1 is open and you stopped: task_update it' }]);
-    expect(sent[0].text).toBe(stallNudgeText('T-1'));
+    expect(sent[0].text).toBe(mailText([], ['T-1']));
     expect(tasks.log).toEqual([{ id: 'T-1', by: 'system', stallNudged: true }]);
     await poll(m, 70_000);
     await poll(m, 100_000);
@@ -319,7 +319,7 @@ describe('with the real TaskStore', () => {
     await round(0);
     await round(60_000);
     expect(sent).toHaveLength(1);
-    expect(sent[0].text).toBe(stallNudgeText(task.id));
+    expect(sent[0].text).toBe(mailText([], [task.id]));
     expect(flags().stallNudged).toBe(true);
     expect(flags().stalled).toBeUndefined();
 

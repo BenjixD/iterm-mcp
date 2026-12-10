@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../../src/events/EventLog.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
+import MailBox from '../../../src/tasks/MailBox.js';
 import TaskService, { toArtifactInput } from '../../../src/tasks/TaskService.js';
 import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import { toTaskStateName } from '../../../src/protocol/types.js';
@@ -85,7 +86,7 @@ beforeEach(() => {
 afterEach(() => rmSync(home, { recursive: true, force: true }));
 
 /** The tasks a member has not read yet. */
-const unread = (label: string) => service.mail.unread('team', label).map(item => item.taskId);
+const unread = (label: string) => new MailBox(home).unread('team', label).map(item => item.taskId);
 
 describe('caller identity', () => {
   test('is the label given, and a label in the arguments is ignored', async () => {
@@ -120,7 +121,7 @@ describe('task_send', () => {
     expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: false, queued: true });
     expect(stored('T-1').status.state).toBe('TASK_STATE_SUBMITTED');
     expect(unread('api')).toEqual(['T-1']);
-    expect(service.mail.unread('team', 'api')[0]).toMatchObject({ sessionId: API, pushes: 0 });
+    expect(new MailBox(home).unread('team', 'api')[0]).toMatchObject({ sessionId: API, pushes: 0 });
     expect(meta(stored('T-1')).toSessionId).toBe(API);
   });
 
@@ -266,10 +267,10 @@ describe('reading clears unread mail', () => {
   test('a change after the read is unread again, and the episode starts over', async () => {
     as('api');
     await call('task_get', { taskId: 'T-1' });
-    service.mail.pushed('team', 'api', ['T-1']);
+    new MailBox(home).pushed('team', 'api', ['T-1']);
     as('orchestrator');
     await call('task_reply', { taskId: 'T-1', message: 'also this' });
-    expect(service.mail.unread('team', 'api')[0]).toMatchObject({ taskId: 'T-1', pushes: 0 });
+    expect(new MailBox(home).unread('team', 'api')[0]).toMatchObject({ taskId: 'T-1', pushes: 0 });
     as('api');
     await call('task_get', { taskId: 'T-1' });
     expect(unread('api')).toEqual([]);
@@ -312,7 +313,7 @@ describe('stopCheck (the Stop hook of a Claude worker)', () => {
     await call('task_send', { to: 'api', message: 'one' });
     await call('task_send', { to: 'api', message: 'two' });
     expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
-    expect(service.mail.unread('team', 'api').map(i => i.pushes)).toEqual([1, 1]);
+    expect(new MailBox(home).unread('team', 'api').map(i => i.pushes)).toEqual([1, 1]);
     expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
     as('api');
     await call('task_list', {});
@@ -349,7 +350,7 @@ describe('stopCheck (the Stop hook of a Claude worker)', () => {
   test('nothing during a continuation the hook caused, or for the orchestrator, a shell or a remote member', async () => {
     await call('task_send', { to: 'api', message: 'one' });
     expect(check('api', true)).toEqual({});
-    expect(service.mail.unread('team', 'api')[0].pushes).toBe(0);
+    expect(new MailBox(home).unread('team', 'api')[0].pushes).toBe(0);
     as('api');
     await call('task_send', { to: 'orchestrator', message: 'q' });
     expect(check('orchestrator')).toEqual({});
