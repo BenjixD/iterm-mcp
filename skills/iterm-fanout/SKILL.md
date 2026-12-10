@@ -59,11 +59,11 @@ Fewer workers than items, each able to run without waiting:
 - If the whole plan is one small edit, say so and offer to do it yourself.
 
 The server lays out the panes (`launch_agents` entries without `sessionId`, or
-`create_session` with `workers: W`): your pane stays larger; workers go beside
-it (up to ~4), below it (~5-6), or in a new window. For a spare pane (logs, dev
-server, shell), call `create_session` with `workers: W` counting it first and
-pass each worker's pane as `sessionId`. Pass `layout` (`side`, `bottom`,
-`window`) only if the user asked.
+`create_session` with `workers: W`): it splits in your tab by default and joins
+the workers already there itself, opening a new window only when the tab would
+get too cluttered (it tells you why). Don't pass `addTo` or `layout` unless the
+user asked. For a spare pane (logs, dev server, shell), call `create_session`
+with `workers: W` counting it first and pass each worker's pane as `sessionId`.
 
 ## 3. Confirm with the user
 

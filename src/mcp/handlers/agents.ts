@@ -6,7 +6,7 @@ import TaskTools from "../TaskTools.js";
 import { addRemoteAgent, stopHookCommand } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
 import { hiddenRemindersEnabled, optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
-import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
+import { sessionIdsOfAgents, markOtherTabs, workerPaneSettings } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
 /** A launcher whose Claude workers get the Stop hook, unless hidden reminders are off. */
@@ -43,8 +43,9 @@ export const launchAgents: Handler = async (args) => {
     orchestratorSessionId: normalizeSessionId(args.orchestratorSessionId),
   }, {
     openPanes: async (count, placement) => {
-      const opened = await new SessionManager().createWorkerPanes({ workers: count, layout: placement.layout, sessionId: placement.orchestratorSessionId, addTo: placement.addTo });
-      return { sessionIds: opened.workers.map(worker => worker.sessionId), description: `Opened ${opened.workers.length} worker pane(s)${opened.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
+      const opened = await new SessionManager().createWorkerPanes({ workers: count, layout: placement.layout, sessionId: placement.orchestratorSessionId, addTo: placement.addTo, ...workerPaneSettings() });
+      const where = opened.reason ? ` in a new window: ${opened.reason}` : opened.addedTo ? " in your tab, joining the existing group" : "";
+      return { sessionIds: opened.workers.map(worker => worker.sessionId), description: `Opened ${opened.workers.length} worker pane(s)${where}${opened.readable ? "" : "; they are smaller than 80x12 and may be hard to read"}.` };
     },
     launchMany: list => launcher.launchMany(list),
     closePanes: async ids => { await new SessionManager().closeSessions(ids); },

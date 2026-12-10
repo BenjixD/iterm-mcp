@@ -95,7 +95,9 @@ equally between sibling panes). Before, the orchestrator became one equal
 cell: 25% of the window with 3 workers, 12.5% with 6 (61x31 panes).
 
 `addTo` adds workers to an existing group (split one of its panes; the group
-rebalances) instead of halving the orchestrator again.
+rebalances) instead of halving the orchestrator again. The server now does this
+itself when the orchestrator's tab already holds worker panes, and opens a new
+window only past 6 workers per tab or a worker under 60x10.
 
 ## End-to-end (guess-game, 3 players)
 

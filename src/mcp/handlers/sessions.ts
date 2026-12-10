@@ -4,17 +4,17 @@ import { ProjectStore } from '../../projects/index.js';
 import { paneRow } from "../replies.js";
 import { parseLayout, requireSessionId, toCreateOptions } from "./args.js";
 import { optionalString } from '../../shared/index.js';
-import { forgetClosedPanes } from "./panes.js";
+import { forgetClosedPanes, workerPaneSettings } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
 export const createSession: Handler = async (args) => {
   const manager = new SessionManager();
   if (args.workers !== undefined) {
-    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout: parseLayout(args.layout), sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile) });
+    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout: parseLayout(args.layout), sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile), ...workerPaneSettings() });
     const where = r.addedTo
-      ? `next to worker pane ${r.addedTo}, in the same group`
+      ? `next to worker pane ${r.addedTo}, in the same group, in the same tab`
       : r.layout === "window"
-      ? "in a new window"
+      ? `in a new window${r.reason ? `: ${r.reason}` : ""}`
       : `${r.layout === "side" ? "to the right of" : "below"} your pane (${r.orchestratorSessionId}), which keeps the larger part; never launch an agent or type into it`;
     return text(`Opened ${r.workers.length} worker pane(s) ${where}. Workers in order (size is columns x rows):${r.readable ? "" : " Warning: the panes are smaller than 80x12 and may be hard to read; consider fewer workers."}\n${JSON.stringify(r.workers.map(w => ({ sessionId: w.sessionId, size: w.size })))}`);
   }

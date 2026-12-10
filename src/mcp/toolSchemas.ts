@@ -35,8 +35,8 @@ const launchAgentProperties = {
 };
 
 const workerPaneProperties = {
-  workers: { type: "integer", minimum: 1, maximum: MAX_WORKERS_PER_WINDOW, description: "Open this many grouped worker panes beside or below yours, instead of rows/columns." },
-  addTo: { type: "string", description: "With workers: join the group of this worker pane." },
+  workers: { type: "integer", minimum: 1, maximum: MAX_WORKERS_PER_WINDOW, description: "Open this many grouped worker panes in your tab (joining its worker group), instead of rows/columns." },
+  addTo: { type: "string", description: "With workers: join this worker pane's group. Only if the user asked; the tab's group is joined by default." },
   layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "With workers. Default \"auto\"; set only if the user asked." }
 };
 
@@ -92,7 +92,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "create_session",
-    description: `Opens panes. For agent workers pass workers: N (grouped beside or below your pane, or in a new window). Otherwise splits a pane into a grid of at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns; with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands into your own pane. Returns every pane's session id.`,
+    description: `Opens panes. For agent workers pass workers: N (grouped in your tab; a new window only if it would be too cluttered). Otherwise splits a pane into a grid of at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns; with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands into your own pane. Returns every pane's session id.`,
     inputSchema: { type: "object", properties: { ...workerPaneProperties, ...createSessionProperties } }
   },
   {

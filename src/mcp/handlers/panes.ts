@@ -2,7 +2,7 @@
 import { checkOpencodeTab, type TabCheck } from '../../agents/index.js';
 import { dropMemberToken } from '../../auth/index.js';
 import { ProjectStore, workersOf } from '../../projects/index.js';
-import { SessionManager, type WaitResult } from '../../terminal/index.js';
+import { DEFAULT_LAYOUT_LIMITS, type LayoutLimits, SessionManager, type WaitResult } from '../../terminal/index.js';
 
 /** The panes of every project's workers, to check whether an agent has quit. */
 export function sessionIdsOfAgents(store = new ProjectStore()): string[] {
@@ -56,4 +56,25 @@ export function forgetClosedPanes(paneIds: string[]): void {
       if (closed.has(worker.sessionId)) dropMemberToken(project.id, worker.label, store.home);
     }
   }
+}
+
+/** A positive integer from an environment variable, else the default. */
+function positiveInt(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return value !== undefined && Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+/** When a tab is too cluttered to split further: ITERM_MCP_MAX_WORKERS_PER_TAB (6), ITERM_MCP_MIN_WORKER_COLUMNS (60) and _ROWS (10). */
+export function layoutLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): LayoutLimits {
+  return {
+    maxWorkersPerTab: positiveInt(env.ITERM_MCP_MAX_WORKERS_PER_TAB, DEFAULT_LAYOUT_LIMITS.maxWorkersPerTab),
+    minWorkerColumns: positiveInt(env.ITERM_MCP_MIN_WORKER_COLUMNS, DEFAULT_LAYOUT_LIMITS.minWorkerColumns),
+    minWorkerRows: positiveInt(env.ITERM_MCP_MIN_WORKER_ROWS, DEFAULT_LAYOUT_LIMITS.minWorkerRows),
+  };
+}
+
+/** What createWorkerPanes needs to keep workers in the orchestrator's tab: the clutter limits and which panes already hold workers. */
+export function workerPaneSettings(store = new ProjectStore()): { limits: LayoutLimits; workerPanes: string[] } {
+  const members = store.list().flatMap(project => project.sessions.filter(member => member.kind !== 'remote').map(member => member.sessionId));
+  return { limits: layoutLimitsFromEnv(), workerPanes: [...members, ...store.agents().map(record => record.sessionId)] };
 }
