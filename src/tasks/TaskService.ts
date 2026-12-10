@@ -1,6 +1,6 @@
 import { EventLog } from '../events/index.js';
 import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
-import MailBox from './MailBox.js';
+import MailBox, { mailText } from './MailBox.js';
 import { TaskWaiter } from './TaskWaiter.js';
 import type { Caller } from './types.js';
 import { taskView } from './views.js';
@@ -436,6 +436,32 @@ export default class TaskService {
       ...(reason ? { message: reason } : {}),
     });
     return { task: updated, nudge: await this.queue(caller, meta.to, taskId) };
+  }
+
+  /**
+   * What a Claude worker's Stop hook may tell the model as its turn ends, so a
+   * pointer reaches it without being typed into the pane: its unread tasks
+   * (counted as a pointer), else open tasks it did not update (flagged, so each
+   * unchanged state is reminded once). Nothing on a continuation the hook
+   * itself caused (`stopHookActive`), and nothing for the orchestrator.
+   */
+  stopCheck(caller: Caller, stopHookActive: boolean): { reason?: string } {
+    const { project, label } = caller;
+    const sessionId = this.paneOf(project, label);
+    if (stopHookActive || !sessionId) return {};
+    const unread = this.mail.unread(project.id, label).filter(item => !item.sessionId || item.sessionId === sessionId);
+    if (unread.length) {
+      const ids = unread.map(item => item.taskId);
+      this.mail.pushed(project.id, label, ids);
+      return { reason: mailText(ids) };
+    }
+    const open = this.store.list(project.id, { to: label, states: [toTaskState('submitted'), toTaskState('working')] }).filter(task => {
+      const meta = itermMeta(task);
+      return !meta.stalled && !meta.stallNudged && (!meta.toSessionId || meta.toSessionId === sessionId);
+    }).reverse(); // oldest update first
+    if (open.length === 0) return {};
+    for (const task of open) this.store.update(project.id, task.id, { by: 'system', stallNudged: true });
+    return { reason: mailText([], open.map(task => task.id)) };
   }
 
   /** task_wait: news on the tasks the caller sent or was assigned (the orchestrator: all), or on `taskIds`. */

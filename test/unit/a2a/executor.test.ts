@@ -253,6 +253,26 @@ describe('agent/updateTask', () => {
   });
 });
 
+describe('agent/stopCheck', () => {
+  test('gives a worker its unread pointer, then its open task, then nothing; a continuation gets nothing', async () => {
+    const sent = await fetch(`http://127.0.0.1:${port}/p/team/agents/api/`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok.orchestrator}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'SendMessage', params: { message: userMessage('do it'), configuration: { returnImmediately: true } } }),
+    });
+    expect(sent.status).toBe(200);
+    expect(await ok('agent/stopCheck', { stopHookActive: true })).toEqual({});
+    expect(await ok('agent/stopCheck', {})).toEqual({ reason: '[iterm-mcp] 1 task needs you (T-1): task_list' });
+    await ok('agent/getTask', { id: 'T-1' });
+    expect(await ok('agent/stopCheck', {})).toEqual({ reason: '[iterm-mcp] T-1 is open and you stopped: task_update it' });
+    expect(await ok('agent/stopCheck', {})).toEqual({});
+  });
+
+  test('is the caller\'s own: the orchestrator has none', async () => {
+    expect(await ok('agent/stopCheck', {}, { label: 'orchestrator' })).toEqual({});
+  });
+});
+
 describe('agent/wait', () => {
   beforeEach(seed);
 

@@ -99,10 +99,15 @@ export const UPDATE_STATES: readonly TaskStateName[] = ['working', 'input-requir
 /** The longest a task_wait / agent/wait call blocks. */
 export const MAX_WAIT_SECONDS = 60;
 
-export const EXECUTOR_METHODS = ['agent/getTask', 'agent/listTasks', 'agent/updateTask', 'agent/wait'] as const;
+export const EXECUTOR_METHODS = ['agent/getTask', 'agent/listTasks', 'agent/updateTask', 'agent/wait', 'agent/stopCheck'] as const;
 export type ExecutorMethod = (typeof EXECUTOR_METHODS)[number];
 
 export interface ExecutorGetTaskParams { id: string; historyLength?: number }
+
+/** What a Claude worker's Stop hook asks as its turn ends: is there something the model should see before it stops? */
+export interface ExecutorStopCheckParams { stopHookActive?: boolean }
+/** `reason` is the line to give the model (the hook blocks the stop with it); none when there is nothing. */
+export interface ExecutorStopCheckResult { reason?: string }
 
 /** Same filters and paging as task_list. */
 export interface ExecutorListTasksParams {

@@ -1,12 +1,12 @@
 import type { Caller, TaskService } from '../tasks/index.js';
 import type { Args } from '../shared/index.js';
-import { EXECUTOR_METHODS, type ExecutorGetTaskParams, type ExecutorListTasksParams, type ExecutorMethod, type ExecutorUpdateTaskParams, type ExecutorWaitParams } from '../protocol/index.js';
+import { EXECUTOR_METHODS, type ExecutorGetTaskParams, type ExecutorListTasksParams, type ExecutorMethod, type ExecutorStopCheckParams, type ExecutorUpdateTaskParams, type ExecutorWaitParams } from '../protocol/index.js';
 import { RPC_CODES, RpcError, invalidParams } from './jsonrpc.js';
 
 /**
  * The executor API: the JSON-RPC methods an agent's iterm-mcp process calls to
  * read its tasks, update them and wait for news (agent/getTask, listTasks,
- * updateTask, wait), under /_agent/p/<projectId>/<label>/. Each runs
+ * updateTask, wait, and stopCheck for a Claude worker's Stop hook), under /_agent/p/<projectId>/<label>/. Each runs
  * TaskService for the caller and returns what the matching task_* tool shows.
  */
 
@@ -35,6 +35,10 @@ export async function runExecutor(service: TaskService, caller: Caller, method: 
     case 'agent/wait': {
       const { taskIds, returnWhen, timeoutSeconds, cursor } = params as ExecutorWaitParams as Args;
       return service.wait(caller, { taskIds, returnWhen, timeoutSeconds, cursor }, signal);
+    }
+    case 'agent/stopCheck': {
+      const { stopHookActive } = params as ExecutorStopCheckParams;
+      return service.stopCheck(caller, stopHookActive === true);
     }
     default:
       throw new RpcError(RPC_CODES.MethodNotFound, `Method not found: ${method}`);

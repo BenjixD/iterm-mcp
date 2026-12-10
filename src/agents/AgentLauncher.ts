@@ -2,6 +2,7 @@
 // BriefWatcher watches the start.
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
 import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore } from '../projects/index.js';
@@ -11,7 +12,7 @@ import {
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { renderBrief } from './brief.js';
-import { buildCommandLine } from './commandLine.js';
+import { buildCommandLine, type StopHook } from './commandLine.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
@@ -419,6 +420,16 @@ export default class AgentLauncher {
    * Starts an agent (Claude Code by default) in an existing iTerm session, with
    * an optional starting brief, and optionally registers it in a project.
    */
+  /**
+   * The Stop hook a Claude worker is started with, so reminders reach the model
+   * as its turn ends instead of being typed into its pane. ITERM_MCP_HIDDEN_REMINDERS=0 turns it off.
+   */
+  private stopHookFor(project: Project, label: string): StopHook | undefined {
+    if (process.env.ITERM_MCP_HIDDEN_REMINDERS === '0') return undefined;
+    const script = fileURLToPath(new URL('../a2a/stopHook.js', import.meta.url));
+    return { command: process.execPath, args: [script, this.store.home, project.id, label] };
+  }
+
   async launch(options: LaunchRequest, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchResult> {
     const workingDirectory = this.checkTarget(options);
 
@@ -442,6 +453,7 @@ export default class AgentLauncher {
     const commandLine = buildCommandLine({
       workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle,
       addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model,
+      stopHook: project && kind === 'claude' ? this.stopHookFor(project, label) : undefined,
     });
 
     // Recorded before the agent starts, so its first call is already traceable.

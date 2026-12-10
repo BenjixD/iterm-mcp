@@ -305,6 +305,58 @@ describe('reading clears unread mail', () => {
   });
 });
 
+describe('stopCheck (the Stop hook of a Claude worker)', () => {
+  const check = (label: string, stopHookActive = false) => service.stopCheck(service.caller('team', label), stopHookActive);
+
+  test('points at unread tasks and counts it as a pointer', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    await call('task_send', { to: 'api', message: 'two' });
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
+    expect(service.mail.unread('team', 'api').map(i => i.pushes)).toEqual([1, 1]);
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
+    as('api');
+    await call('task_list', {});
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1, T-2 are open and you stopped: task_update each' });
+  });
+
+  test('reminds once about open tasks it did not update; an update starts over', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    as('api');
+    await call('task_get', { taskId: 'T-1' });
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1 is open and you stopped: task_update it' });
+    expect(meta(stored('T-1')).stallNudged).toBe(true);
+    expect(check('api')).toEqual({});
+    await call('task_update', { taskId: 'T-1', state: 'working', message: 'on it' });
+    expect(meta(stored('T-1')).stallNudged).toBeUndefined();
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1 is open and you stopped: task_update it' });
+  });
+
+  test('says nothing for a task waiting on someone else, a finished one, or a task of another pane', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    await call('task_send', { to: 'api', message: 'two' });
+    await call('task_send', { to: 'api', message: 'three' });
+    as('api');
+    await call('task_list', {});
+    await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'q?' });
+    await call('task_update', { taskId: 'T-2', state: 'completed', message: 'done' });
+    store.update('team', 'T-3', { by: 'orchestrator', state: 'TASK_STATE_WORKING' });
+    const task = stored('T-3');
+    (task.metadata as Result)[TEAM_EXTENSION_URI].toSessionId = 'OLD-PANE';
+    writeFileSync(join(home, 'projects', 'team', 'tasks', 'T-3.json'), JSON.stringify(task));
+    expect(check('api')).toEqual({});
+  });
+
+  test('nothing during a continuation the hook caused, or for the orchestrator, a shell or a remote member', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    expect(check('api', true)).toEqual({});
+    expect(service.mail.unread('team', 'api')[0].pushes).toBe(0);
+    as('api');
+    await call('task_send', { to: 'orchestrator', message: 'q' });
+    expect(check('orchestrator')).toEqual({});
+    expect(check('logs')).toEqual({});
+  });
+});
+
 describe('task_get', () => {
   beforeEach(async () => {
     await call('task_send', { to: 'api', message: 'first' });
