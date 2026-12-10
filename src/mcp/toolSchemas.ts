@@ -137,14 +137,14 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "wait_for_sessions",
-    description: "Watches several panes at once. Claude Code and opencode panes settle when the agent stops working; others after settleSeconds without change. Each result has the pane's health for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited; starting and the last three come with a reason) and only the output added since you last got this pane (outputIsNew; unchanged: true if none). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; \"any\" returns when one pane has news, the others marked interrupted. A permission or trust prompt ends the wait by default (needsApproval, with the prompt text): tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true. This is pane health only; whether a worker finished or needs input is in its tasks: use task_wait.",
+    description: "Watches several panes at once. Claude Code and opencode panes settle when the agent stops working; others after settleSeconds without change. Each result has the pane's health for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited; starting and the last three come with a reason) and, only with outputLines > 0, the output added since you last got this pane (outputIsNew; unchanged: true if none). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; \"any\" returns when one pane has news, the others marked interrupted. A permission or trust prompt ends the wait by default (needsApproval, with the prompt text): tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true. This is pane health only; whether a worker finished or needs input is in its tasks: use task_wait.",
     inputSchema: {
       type: "object",
       properties: {
         sessionIds: { type: "array", minItems: 1, items: { type: "string" } },
         timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 120. Panes still changing come back with settled: false." },
         settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "Default 3." },
-        outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per pane. Default 25." },
+        outputLines: { type: "integer", minimum: 0, maximum: 200, description: "Pane text lines per pane. Default 0: a state line only, plus text for panes a person must act on (prompt, model-unavailable, unsent, exited)." },
         returnOnApproval: { type: "boolean", description: "Stop as soon as any pane waits on a prompt. Default true." },
         waitThroughApprovals: { type: "boolean", description: "Keep watching prompting panes until the user answers. Default false; use after telling the user." },
         maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway after a prompt sits this long. Default 180." },

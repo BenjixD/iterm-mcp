@@ -10,7 +10,7 @@ Every tool the server offers. Parameters and exact behavior are in the schemas i
 | `read_terminal_output` | Read the last N lines of a pane. |
 | `send_control_character`, `send_keys` | Send Ctrl-C and the like, or named keys (`Enter`, `Escape`, arrows...) without Return. |
 | `send_to_sessions` | Type into several panes at once, for shell panes and free-form chat. Work for an agent is a task (`task_send`). Flags agent panes where the text may still be sitting unsent. |
-| `wait_for_sessions` | Health check of several panes: returns when they settle, with the new output and, for agents, a `state` (`working`, `idle`, `approval`, `exited`, `starting`, `unsent`, `model-unavailable`). Returns early at a permission or trust prompt (`needsApproval`) so you can tell the user. It says nothing about what a worker achieved: that comes from `task_wait`. |
+| `wait_for_sessions` | Health check of several panes: returns when they settle, with a `state` for agents (`working`, `idle`, `approval`, `exited`, `starting`, `unsent`, `model-unavailable`). Returns early at a permission or trust prompt (`needsApproval`) so you can tell the user. Pane text comes only with `outputLines` > 0, or for a pane a person must act on (approval prompt, `model-unavailable`, `unsent`, `exited`). It says nothing about what a worker achieved: that comes from `task_wait`. |
 | `watch_project` | The same for every live agent of a project; returns on the first news. Listed only with `ITERM_MCP_ALL_TOOLS=1`. |
 
 Text and Return are typed 300 ms apart (`ITERM_MCP_SUBMIT_DELAY_MS`), because Claude Code treats a burst as a paste and a newline in a paste doesn't submit.
@@ -40,7 +40,7 @@ Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestr
 
 ### Launching agents
 
-`launch_agents` opens a pane for each entry without a `sessionId`, writes the entry's `prompt` (or `promptFile`) to a brief file, starts the agent, and registers it in the project. Placeholders in a brief (`{{label}}`, `{{role}}`, `{{teamFile}}`, ...) are filled in per agent. An entry with a `task` is sent that task once its agent is up; an agent stopped at a permission or trust prompt is not, and comes back with `health.needsApproval`.
+`launch_agents` opens a pane for each entry without a `sessionId`, writes the entry's `prompt` (or `promptFile`) to a brief file, starts the agent, and registers it in the project. Placeholders in a brief (`{{label}}`, `{{role}}`, `{{teamFile}}`, ...) are filled in per agent. An entry with a `task` is sent that task once its agent is up; an agent stopped at a permission or trust prompt is not, and comes back with `health.needsApproval`. `health` is the pane's state and reason, never its text.
 
 * **CLI:** workers run the same CLI as the orchestrator (`claude` or `opencode`), found from the process tree and then the environment. `ITERM_MCP_AGENT_COMMAND`, or `command` on an entry, overrides it.
 * **Model:** Claude Sonnet 5.5 unless `ITERM_MCP_WORKER_MODEL` or the entry's `model` says otherwise; `default` leaves it to the CLI. For opencode (`provider/model`, `anthropic` assumed) the model is checked against `opencode models` in the working directory: the same model through another allowed provider is used with a warning, and an unavailable one fails before anything is typed.
