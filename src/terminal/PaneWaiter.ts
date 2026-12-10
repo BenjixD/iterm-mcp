@@ -9,7 +9,7 @@ import { RunAppleScript, conciseError, validateSessionId } from './applescript.j
 import { sleep } from '../shared/index.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
-import { AgentUi, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
+import { AgentUi, BLOCKED_ON_PERSON, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
 import { compactOutput } from './paneOutput.js';
 import type AgentPanes from './AgentPanes.js';
 
@@ -20,7 +20,7 @@ export interface WaitOptions {
   /** A pane is settled once its contents stop changing for this long. */
   settleMs?: number;
   pollMs?: number;
-  /** Lines of output to return per pane. */
+  /** Lines of output to return per pane. 0: none, except for a pane in a state a person has to act on (a prompt, no usable model, unsent text, exited). */
   outputLines?: number;
   /** Stop watching all panes as soon as one waits on an approval prompt, so the caller can tell the user. Default true. */
   returnOnApproval?: boolean;
@@ -98,6 +98,9 @@ const SEND_GRACE_MS = 3_000;
 const MIN_READ_LINES = 400;
 /** Lines returned for a pane that is still working when another pane ends an "any" wait. */
 const PEEK_LINES = 5;
+/** Pane states a person has to act on: with `outputLines: 0` their pane text is still returned, this many lines of it. */
+const NEEDS_PERSON: ReadonlySet<PaneStatus> = new Set<PaneStatus>([...BLOCKED_ON_PERSON, 'unsent']);
+const NEEDS_PERSON_LINES = 15;
 /** How much of the content a wait remembers per pane to find what is new next time. */
 const SEEN_TAIL_LINES = 200;
 
@@ -201,13 +204,16 @@ class WaitRun {
    * results the caller gets in full.
    */
   result(sessionId: string, screen: string, reading: PaneReading, extra: Partial<WaitResult>, remember: boolean): WaitResult {
-    const { newOnly, outputLines } = this.settings;
+    const { newOnly } = this.settings;
+    const stateOnly = this.settings.outputLines === 0 && !(reading.state && NEEDS_PERSON.has(reading.state)) && !extra.needsApproval;
+    const outputLines = this.settings.outputLines === 0 ? NEEDS_PERSON_LINES : this.settings.outputLines;
     const key = seenKey(sessionId);
-    const previous = newOnly ? seenContent.get(key) : undefined;
+    const previous = newOnly && !stateOnly ? seenContent.get(key) : undefined;
     const fresh = previous ? linesAfter(previous, reading.content) : undefined;
     const lines = fresh ?? reading.content;
     const limit = extra.interrupted && reading.state === 'working' ? Math.min(PEEK_LINES, outputLines) : outputLines;
-    if (remember) seenContent.set(key, reading.content.slice(-SEEN_TAIL_LINES));
+    // Text that is not returned is not marked as seen: a later read with outputLines gets it.
+    if (remember && !stateOnly) seenContent.set(key, reading.content.slice(-SEEN_TAIL_LINES));
     return {
       sessionId,
       settled: false,
@@ -217,7 +223,7 @@ class WaitRun {
       ...(reading.reason ? { reason: reading.reason } : {}),
       ...(reading.confidence ? { confidence: reading.confidence } : {}),
       // Drop the agent UI's chrome before taking the last lines, so they are content.
-      output: compactOutput(lines.join('\n')).split('\n').slice(-limit).join('\n'),
+      output: stateOnly ? '' : compactOutput(lines.join('\n')).split('\n').slice(-limit).join('\n'),
       ...(fresh !== undefined ? { outputIsNew: true } : {}),
       ...(fresh !== undefined && fresh.length === 0 ? { unchanged: true } : {}),
       ...(looksScrolled(screen) ? { looksScrolled: true } : {}),

@@ -69,6 +69,37 @@ describe('SessionIO.wait', () => {
   });
 });
 
+describe('SessionIO.wait with outputLines 0', () => {
+  test('returns state without pane text, and does not mark the text as seen', async () => {
+    const runner = jest.fn(paneRunner(() => 'line1\nSTATUS: done — ok\n'));
+    const wait = (outputLines?: number) => new SessionIO(runner).wait({ sessionIds: ['A'], pollMs: 5, settleMs: 10, timeoutMs: 100, outputLines });
+    const [quiet] = await wait(0);
+    expect(quiet).toMatchObject({ sessionId: 'A', settled: true, output: '' });
+    expect(quiet.outputIsNew).toBeUndefined();
+    const [full] = await wait(5);
+    expect(full.output).toContain('STATUS: done');
+    expect(full.unchanged).toBeUndefined();
+  });
+
+  test('still returns the pane text when the state needs a person: a permission prompt', async () => {
+    const runner = jest.fn(paneRunner(() => PERMISSION));
+    const [result] = await new SessionIO(runner).wait({ sessionIds: ['P'], pollMs: 5, settleMs: 10, timeoutMs: 100, outputLines: 0 });
+    expect(result).toMatchObject({ needsApproval: true });
+    expect(result.output).toContain('Do you want to proceed?');
+  });
+
+  test('still returns the pane text of an agent that has exited, or whose model is unavailable', async () => {
+    const gone = { exited: async () => true, exitedMany: async (ids: string[]) => new Set(ids) };
+    const [exited] = await new SessionIO(paneRunner(() => 'last words\n'), Date.now, gone).wait({ sessionIds: ['A'], agentPanes: ['A'], pollMs: 5, timeoutMs: 100, outputLines: 0 });
+    expect(exited).toMatchObject({ state: 'exited' });
+    expect(exited.output).toContain('last words');
+    const waitUnavailable = (outputLines: number) => new SessionIO(paneRunner(() => fixture('opencode-model-unavailable'))).wait({ sessionIds: ['B'], pollMs: 5, settleMs: 10, timeoutMs: 100, outputLines });
+    const [unavailable] = await waitUnavailable(0);
+    expect(unavailable).toMatchObject({ state: 'model-unavailable' });
+    expect(unavailable.output).toBe((await waitUnavailable(15))[0].output);
+  });
+});
+
 describe('SessionIO.wait on a scrolled pane', () => {
   test('wait_for_sessions flags a scrolled pane', async () => {
     const runner = jest.fn(paneRunner(() => '3:19 old reply\n  Jump to bottom (click)\n'));

@@ -74,7 +74,7 @@ export const waitForSessions: Handler = async (args) => {
     sessionIds: Array.isArray(args.sessionIds) ? args.sessionIds.map(String) : [],
     timeoutMs: clamp(args.timeoutSeconds, 120, 1, 600) * 1000,
     settleMs: clamp(args.settleSeconds, 3, 1, 60) * 1000,
-    outputLines: clamp(args.outputLines, 25, 1, 200),
+    outputLines: clamp(args.outputLines, 0, 0, 200),
     returnOnApproval: args.returnOnApproval !== false,
     waitThroughApprovals: args.waitThroughApprovals === true,
     maxApprovalWaitMs: clamp(args.maxApprovalWaitSeconds, 180, 10, 3600) * 1000,

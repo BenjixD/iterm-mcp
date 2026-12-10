@@ -5,7 +5,7 @@ import { parseSkills, ProjectStore } from '../../projects/index.js';
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
-import { optionalString, ORCHESTRATOR_LABEL } from '../../shared/index.js';
+import { optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
@@ -13,8 +13,8 @@ import { Handler, text } from "./shared.js";
 const AGENT_START_WAIT_MS = 20_000;
 const AGENT_START_POLL_MS = 500;
 
-/** launch_agents' health check of freshly launched agents: how long to wait for them to settle, and how much output to read. */
-const HEALTH_CHECK = { timeoutMs: 60_000, settleMs: 3_000, outputLines: 15, maxApprovalWaitMs: 180_000 };
+/** launch_agents' health check of freshly launched agents: how long to wait for them to settle, and no pane text (the health reported is state, reason and approval). */
+const HEALTH_CHECK = { timeoutMs: 60_000, settleMs: 3_000, outputLines: 0, maxApprovalWaitMs: 180_000 };
 
 /** The panes (of `ids`) whose agent has taken over the foreground, once all have or AGENT_START_WAIT_MS has passed. */
 async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
@@ -31,7 +31,7 @@ async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
 
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
-    ? args.agents.map((entry: any) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: optionalString(entry?.task) }))
+    ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }) }))
     : [];
   const launcher = new AgentLauncher();
   const flow = await launchFanout(entries, {

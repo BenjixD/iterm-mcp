@@ -14,47 +14,38 @@ type Tools = ListToolsResult["tools"];
 
 const skillsProperty = {
   type: "array",
-  description: "For the A2A Agent Card and the roster. Default: one skill made from label and role.",
-  items: {
-    type: "object",
-    properties: {
-      id: { type: "string", description: "Default: slug of name." },
-      name: { type: "string" },
-      description: { type: "string" },
-      tags: { type: "array", items: { type: "string" }, description: "Default [projectId, \"worker\"]." },
-      examples: { type: "array", items: { type: "string" } }
-    },
-    required: ["name", "description"]
-  }
+  description: "Agent Card skills, each { id?, name, description, tags?, examples? }. Default: one made from label and role.",
+  items: { type: "object" }
 };
 
 const launchAgentProperties = {
   sessionId: { type: "string", description: "Existing pane at a shell prompt. Omit to open a new worker pane." },
   workingDirectory: { type: "string", description: "Usually the repo root. Absolute or ~/ path." },
-  prompt: { type: "string", description: "Starting brief. Omit for an empty session. {{label}}, {{role}}, {{teamFile}}, {{sessionId}}, {{projectId}}, {{projectName}} and {{workingDirectory}} are filled in per agent." },
-  promptFile: { type: "string", description: "Instead of prompt: an existing file as the brief (e.g. one brief for several agents). Placeholders in it are filled in per agent." },
-  label: { type: "string", description: "Short task name, e.g. 'api-auth'; also names the brief file." },
+  prompt: { type: "string", description: "Starting brief; omit for an empty session. {{label}}, {{role}}, {{teamFile}}, {{sessionId}}, {{projectId}}, {{projectName}}, {{workingDirectory}} are filled in per agent. Longer than a few lines: use promptFile." },
+  promptFile: { type: "string", description: "Instead of prompt: a file as the brief (shareable by several agents; placeholders filled per agent)." },
+  label: { type: "string", description: "Short name, e.g. 'api-auth'." },
   role: { type: "string", description: "One line on what it owns; listed in the team file." },
-  task: { type: "string", description: "Sent as a task once it is up (needs projectId). Say what done looks like; it can just point at the brief." },
+  task: { type: "string", description: "Sent as a task once it is up (needs projectId): what to do and what done looks like; may point at the brief." },
+  taskFile: { type: "string", description: "Instead of task: a file with its text." },
   skills: skillsProperty,
   projectId: { type: "string", description: "Project to register it in." },
   extraArgs: { type: "string", description: "Extra CLI flags, e.g. '--permission-mode plan'." },
-  model: { type: "string", description: "Default: $ITERM_MCP_WORKER_MODEL, else claude-sonnet-5-5. A name like 'claude-opus-5-5', or for opencode 'provider/model' (checked against the models allowed in workingDirectory; a bare name is anthropic's; if that provider isn't allowed, the same model via another allowed one is used). 'default' leaves it to the CLI." },
-  command: { type: "string", description: "Default: $ITERM_MCP_AGENT_COMMAND, else the CLI you run in (claude or opencode)." }
+  model: { type: "string", description: "Default: $ITERM_MCP_WORKER_MODEL, else claude-sonnet-5-5. opencode: 'provider/model' (bare name = anthropic), checked against models allowed in workingDirectory; another allowed provider of the same model is used if needed. 'default': the CLI's own." },
+  command: { type: "string", description: "Default: $ITERM_MCP_AGENT_COMMAND, else your own CLI." }
 };
 
 const workerPaneProperties = {
-  workers: { type: "integer", minimum: 1, maximum: MAX_WORKERS_PER_WINDOW, description: "Open this many worker panes, grouped and readable, while your pane keeps the larger part. Use instead of rows/columns. Returns only the worker panes." },
-  addTo: { type: "string", description: "With workers: add to an existing worker group by splitting this worker pane." },
-  layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "With workers. \"auto\" (default) picks side, bottom or a new window from your pane's size. Set it only if the user asked for a placement." }
+  workers: { type: "integer", minimum: 1, maximum: MAX_WORKERS_PER_WINDOW, description: "Open this many grouped worker panes beside or below yours, instead of rows/columns." },
+  addTo: { type: "string", description: "With workers: join the group of this worker pane." },
+  layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "With workers. Default \"auto\"; set only if the user asked." }
 };
 
 const createSessionProperties = {
-  location: { type: "string", enum: ["current", "window", "tab"], description: "\"current\" (default): split a pane in place, keeping it top-left. \"window\": new window. \"tab\": new tab." },
-  sessionId: { type: "string", description: "With \"current\": the pane to split. Default: your own pane, then the focused one." },
+  location: { type: "string", enum: ["current", "window", "tab"], description: "\"current\" (default): split a pane in place. Or a new \"window\" or \"tab\"." },
+  sessionId: { type: "string", description: "With \"current\": the pane to split. Default: yours, then the focused one." },
   rows: { type: "integer", minimum: 1, maximum: MAX_ROWS, description: "Default 1." },
   columns: { type: "integer", minimum: 1, maximum: MAX_COLUMNS, description: "Default 1." },
-  profile: { type: "string", description: "iTerm profile name (default profile if omitted)." }
+  profile: { type: "string", description: "iTerm profile name." }
 };
 
 const layoutItemProperties = Object.fromEntries(Object.entries(createSessionProperties).map(([k, v]) => [k, (({ description: _d, ...rest }) => rest)(v)]));
@@ -74,7 +65,7 @@ export const listTools = async (): Promise<ListToolsResult> => {
 const allToolSchemas = (): Tools => [
   {
     name: "write_to_terminal",
-    description: "Writes text to a terminal pane, usually to run a command. Waits until the pane goes quiet (for a Claude agent pane: its whole reply); after about two minutes it stops waiting and says so, and the command may still be running. To message several panes use send_to_sessions, then wait_for_sessions.",
+    description: "Writes text to a pane, usually to run a command, and waits until it goes quiet (about two minutes at most, then says so; the command may still run). For several panes use send_to_sessions.",
     inputSchema: {
       type: "object",
       properties: { command: { type: "string", description: "Command or text to write." }, sessionId: sessionIdProperty },
@@ -83,7 +74,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "read_terminal_output",
-    description: "Reads the last N+1 lines of a pane (the extra line keeps the final line from being cut off), blank runs collapsed.",
+    description: "Reads the last N+1 lines of a pane, blank runs collapsed.",
     inputSchema: {
       type: "object",
       properties: { linesOfOutput: { type: "integer", description: "N." }, sessionId: sessionIdProperty },
@@ -101,17 +92,17 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "create_session",
-    description: `Opens panes. For agent workers pass workers: N: they are grouped beside or below your pane (or in a new window) and sized to stay readable. Otherwise it splits a pane into a grid of at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns. With location "current" (default) it splits the pane you run in, in place: that pane stays top-left (isOriginal: true) and the rest are new; never launch an agent or type commands into your own pane. Returns the session id of every pane.`,
+    description: `Opens panes. For agent workers pass workers: N (grouped beside or below your pane, or in a new window). Otherwise splits a pane into a grid of at most ${MAX_ROWS} rows x ${MAX_COLUMNS} columns; with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands into your own pane. Returns every pane's session id.`,
     inputSchema: { type: "object", properties: { ...workerPaneProperties, ...createSessionProperties } }
   },
   {
     name: "list_sessions",
-    description: "Lists every iTerm pane across all windows and tabs: id, name, tty, whether active. Project panes also show projectId and label; isSelf marks the pane this server runs in. Pass projectId to list only that project's panes (avoids leftovers from earlier runs).",
+    description: "Lists every iTerm pane: id, name, tty, whether active; project panes also projectId and label; isSelf marks yours. projectId: only that project's panes.",
     inputSchema: { type: "object", properties: { projectId: { type: "string" } } }
   },
   {
     name: "send_to_sessions",
-    description: "Types a message into several panes and presses Return in each (a separate keystroke, so Claude prompts submit reliably) without waiting for replies; about 0.6 s later it flags panes where the message may still sit unsent. Messages to project agents get a sender marker added by the server, e.g. \"[from orchestrator]\"; text typed by the user has none. Then call wait_for_sessions to collect replies. Newlines become spaces unless collapseNewlines is false.",
+    description: "Types a message into several panes and presses Return in each, without waiting for replies; flags panes where it may still sit unsent. Messages to project agents get a server-added sender marker, e.g. \"[from orchestrator]\". Collect replies with wait_for_sessions. Newlines become spaces unless collapseNewlines is false.",
     inputSchema: {
       type: "object",
       properties: {
@@ -128,7 +119,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "send_keys",
-    description: "Presses keys in one pane, in order, without adding Return: Enter, Escape, Tab, ShiftTab, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, or one printable character. Use it to submit text left in a prompt (Enter), jump to the bottom of a scrolled view (End), or move through a menu. Enter on a permission or trust prompt answers it: never do that for the user.",
+    description: "Presses keys in one pane, in order, without Return: Enter, Escape, Tab, ShiftTab, Backspace, Space, Up, Down, Left, Right, Home, End, PageUp, PageDown, or one printable character. E.g. Enter to submit text left in a prompt, End to jump to the bottom of a scrolled view. Never answer a permission or trust prompt for the user.",
     inputSchema: {
       type: "object",
       properties: { sessionId: { type: "string" }, keys: { type: "array", minItems: 1, items: { type: "string" }, description: "e.g. [\"Down\", \"Enter\"]." } },
@@ -137,42 +128,42 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "wait_for_sessions",
-    description: "Watches several panes at once. Claude Code and opencode panes settle when the agent stops working; others after settleSeconds without change. Each result has the pane's health for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited; starting and the last three come with a reason) and only the output added since you last got this pane (outputIsNew; unchanged: true if none). returnWhen \"all\" (default) waits for every pane, e.g. to collect replies after send_to_sessions; \"any\" returns when one pane has news, the others marked interrupted. A permission or trust prompt ends the wait by default (needsApproval, with the prompt text): tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true. This is pane health only; whether a worker finished or needs input is in its tasks: use task_wait.",
+    description: "Pane health check; returns when the panes settle (agents: stop working; others: settleSeconds without change). Each result has state for agent panes (working, starting, idle, approval, unsent, model-unavailable, exited) with a reason when not working or idle. Pane text only with outputLines > 0 (what was added since you last got the pane) or when the pane needs a person. returnWhen \"any\" returns on the first news, the others marked interrupted. A permission or trust prompt ends the wait (needsApproval, approvalPrompt): tell the user which pane and what it asks, never answer it yourself, then call again with waitThroughApprovals: true. Whether a worker finished is in its task: use task_wait.",
     inputSchema: {
       type: "object",
       properties: {
         sessionIds: { type: "array", minItems: 1, items: { type: "string" } },
-        timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 120. Panes still changing come back with settled: false." },
+        timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 120." },
         settleSeconds: { type: "integer", minimum: 1, maximum: 60, description: "Default 3." },
-        outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per pane. Default 25." },
-        returnOnApproval: { type: "boolean", description: "Stop as soon as any pane waits on a prompt. Default true." },
-        waitThroughApprovals: { type: "boolean", description: "Keep watching prompting panes until the user answers. Default false; use after telling the user." },
-        maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway after a prompt sits this long. Default 180." },
+        outputLines: { type: "integer", minimum: 0, maximum: 200, description: "Pane text lines per pane. Default 0: state only (text still comes for a pane that needs a person)." },
+        returnOnApproval: { type: "boolean", description: "Default true." },
+        waitThroughApprovals: { type: "boolean", description: "Keep watching prompting panes until answered; use after telling the user." },
+        maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "Default 180." },
         returnWhen: { type: "string", enum: ["all", "any"] },
-        newOnly: { type: "boolean", description: "Only output added since you last got the pane. Default true; false: the last outputLines lines." }
+        newOnly: { type: "boolean", description: "Default true: only what was added since you last got the pane." }
       },
       required: ["sessionIds"]
     }
   },
   {
     name: "watch_project",
-    description: "Watches the panes of every live agent in one or more projects (plus extra panes) and returns when one has news: paused with new output, waiting on a permission or trust prompt, can't work (model-unavailable, unsent), or exited. Pane health only; what workers achieved, and whether one is blocked or needs input, comes from task_wait. Agents still working come back as working with a few lines. Keep calls short (default 60 s): you can't answer the user while it waits. To keep watching a team don't loop: in opencode create event automations on this server's worker.attention and task.updated events (see tools.opencode.list_mcp_events) and end your turn.",
+    description: "wait_for_sessions over every live agent pane of one or more projects (plus extra panes); returns on the first news: paused with new output, a permission or trust prompt, can't work (model-unavailable, unsent), or exited. Health only: results come from task_wait. Keep calls short (default 60 s). To keep watching a team in opencode, use event automations on worker.attention and task.updated instead of looping.",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "string" },
-        projectIds: { type: "array", items: { type: "string" }, description: "Several projects, instead of projectId." },
-        sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes, e.g. agents outside any project." },
+        projectIds: { type: "array", items: { type: "string" }, description: "Instead of projectId." },
+        sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes." },
         timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 60. Keep it short." },
         outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per agent with news. Default 15." },
         waitThroughApprovals: { type: "boolean", description: "Keep watching prompting agents until the user answers. Default false; use after telling the user." },
-        maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "With waitThroughApprovals: return anyway after a prompt sits this long. Default 180." }
+        maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "Default 180." }
       }
     }
   },
   {
     name: "create_sessions",
-    description: "Runs several create_session layouts in order in one call (each can change which window is current). Returns each layout's panes or error.",
+    description: "Runs several create_session layouts in order (each can change which window is current). Returns each one's panes or error.",
     inputSchema: {
       type: "object",
       properties: { layouts: { type: "array", minItems: 1, items: { type: "object", properties: layoutItemProperties }, description: "Each entry takes the same fields as create_session, except workers/addTo/layout." } },
@@ -181,21 +172,21 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "launch_agents",
-    description: "Starts agents, one per entry (one entry for a single agent), all concurrently: cds into workingDirectory and runs the CLI you run in (claude or opencode) with the prompt as its brief (saved to a file first, so long prompts are safe). Names each pane and registers it in projectId if given. An entry without sessionId gets a new worker pane (as create_session with workers), so no separate create_session call is needed. Each succeeds or fails alone; a sessionId or a label (in one project) used twice is rejected. With a `task` on any entry it also checks the agents came up (like wait_for_sessions, up to 60 s) and task_sends each healthy one its task, returning taskId; an agent on a permission or trust prompt is not sent it and comes back with health.needsApproval. Without `task`: opencode returns once it has taken its brief (up to about 45 s), Claude at once.",
+    description: "Starts agents, one per entry, concurrently: runs your own CLI (claude or opencode) in workingDirectory with the prompt as its brief and registers it in projectId if given. An entry without sessionId gets a new worker pane (as create_session with workers). Entries succeed or fail alone; a duplicate sessionId or label is rejected. With a task on any entry it checks the agents came up (up to 60 s) and task_sends each healthy one its task (taskId); one on a permission or trust prompt is not sent it and has health.needsApproval. health is state and reason, never pane text. Without a task, opencode returns once it took its brief (up to about 45 s), Claude at once.",
     inputSchema: {
       type: "object",
       properties: {
         agents: { type: "array", minItems: 1, items: { type: "object", properties: launchAgentProperties, required: ["workingDirectory"] } },
-        layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "For entries without sessionId, as create_session." },
-        addTo: { type: "string", description: "For entries without sessionId: add to this worker pane's group, as create_session." },
-        orchestratorSessionId: { type: "string", description: "Your own pane ($ITERM_SESSION_ID), whose size decides the layout for new panes." }
+        layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "As create_session, for entries without sessionId." },
+        addTo: { type: "string", description: "As create_session, for entries without sessionId." },
+        orchestratorSessionId: { type: "string", description: "Your pane ($ITERM_SESSION_ID); its size decides the layout." }
       },
       required: ["agents"]
     }
   },
   {
     name: "close_sessions",
-    description: "Closes panes. Ends whatever runs in them, including agents. Only call it after the user has confirmed closing these specific sessions.",
+    description: "Closes panes, ending whatever runs in them, including agents. Only after the user confirmed closing these sessions.",
     inputSchema: {
       type: "object",
       properties: { sessionIds: { type: "array", minItems: 1, items: { type: "string" } } },
@@ -204,22 +195,22 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "create_project",
-    description: "Creates a project: a named group of sessions (agents and shells) working toward one goal, possibly across repos. Saved on disk. The pane you call it from becomes its orchestrator. Its shared team file (TEAM.md) holds the context and roster, kept up to date automatically; pass its path to agents with {{teamFile}} in their brief.",
+    description: "Creates a project: a named group of agents and shells working toward one goal. The calling pane becomes its orchestrator. Its team file (TEAM.md) holds the context and a roster kept current; give agents its path with {{teamFile}} in their brief.",
     inputSchema: {
       type: "object",
       properties: {
         name: { type: "string", description: "The id is derived from it." },
         description: { type: "string" },
         designDoc: { type: "string", description: "Absolute path to the plan the tasks come from." },
-        context: { type: "string", description: "Markdown for the whole team: goal, decisions, conventions, contracts. Written to the team file; replace later with set_project_context." },
-        orchestratorSessionId: { type: "string", description: "Your own pane: $ITERM_SESSION_ID (`echo $ITERM_SESSION_ID`). Pass it whenever you can: opencode shares one server between sessions, so this is how the server knows your pane." }
+        context: { type: "string", description: "Markdown for the team file: goal, decisions, conventions, contracts. Replace later with set_project_context." },
+        orchestratorSessionId: { type: "string", description: "Your pane: $ITERM_SESSION_ID. Pass it whenever you can (opencode shares one server between sessions)." }
       },
       required: ["name"]
     }
   },
   {
     name: "set_project_context",
-    description: "Replaces the general context in a project's team file (goal, decisions, conventions, contracts). The roster and message rules are kept up to date automatically. Tell running agents to re-read the file after a significant change.",
+    description: "Replaces the context in a project's team file (roster and rules are kept automatically). Tell running agents to re-read it after a significant change.",
     inputSchema: {
       type: "object",
       properties: { projectId: projectIdProperty, context: { type: "string", description: "Markdown. Empty string clears it." } },
@@ -233,16 +224,16 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "get_project",
-    description: "Shows a project and each session: label, kind, working directory, brief file, whether the pane is open, optionally recent output. Pending set_agent_model switches are listed as scheduledModelSwitches.",
+    description: "Shows a project and each session: label, kind, working directory, brief file, whether the pane is open, optionally recent output. Pending set_agent_model switches: scheduledModelSwitches.",
     inputSchema: {
       type: "object",
-      properties: { projectId: projectIdProperty, outputLines: { type: "integer", minimum: 0, maximum: 200, description: "Recent lines per open pane. Default 0." } },
+      properties: { projectId: projectIdProperty, outputLines: { type: "integer", minimum: 0, maximum: 200, description: "Pane text lines per open pane. Default 0." } },
       required: ["projectId"]
     }
   },
   {
     name: "add_session_to_project",
-    description: "Adds an existing session to a project (or updates its entry) and names the pane. For plain shells or agents you started yourself. A session belongs to at most one project.",
+    description: "Adds an existing pane to a project (or updates its entry) and names it; for shells or agents you started yourself. One project per pane.",
     inputSchema: {
       type: "object",
       properties: {
@@ -268,7 +259,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "delete_project",
-    description: "Deletes a project and moves its folder (tokens, tasks, events) to $ITERM_MCP_HOME/archive/, so its tokens stop working. Panes stay open unless closeSessions is true; set that only after the user confirmed closing them.",
+    description: "Deletes a project, archiving its folder (tokens, tasks, events) under $ITERM_MCP_HOME/archive/. Panes stay open unless closeSessions is true; set that only after the user confirmed closing them.",
     inputSchema: {
       type: "object",
       properties: { projectId: projectIdProperty, closeSessions: { type: "boolean", description: "Also close every open pane. Default false." } },
@@ -277,32 +268,32 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "relaunch_agent",
-    description: "Restarts the agent in a pane, keeping its label, role, brief, working directory and project entry: quits it (Ctrl-C until exited) and starts it again from the same brief, optionally on another model or with other flags. For a worker whose model is unavailable, whose brief never went in, or that should start over; it does not keep the old conversation. Returns what launch_agents returns per agent.",
+    description: "Quits the agent in a pane and restarts it from the same brief (label, role, directory and project entry kept; the conversation is lost), optionally on another model or flags. For a worker whose model is unavailable, whose brief never went in, or that should start over. Returns what launch_agents does.",
     inputSchema: {
       type: "object",
       properties: {
         sessionId: { type: "string", description: "The agent's pane." },
         projectId: { type: "string", description: "Default: the project the pane is in." },
-        model: { type: "string", description: "As a launch_agents entry." },
-        extraArgs: { type: "string", description: "As a launch_agents entry." },
-        command: { type: "string", description: "As a launch_agents entry." },
+        model: { type: "string" },
+        extraArgs: { type: "string" },
+        command: { type: "string" },
         workingDirectory: { type: "string", description: "Only for a pane not in a project, or to change it." },
-        promptFile: { type: "string", description: "Only for a pane not in a project, or for a different brief." },
+        promptFile: { type: "string", description: "Only for a pane outside a project, or another brief." },
         label: { type: "string", description: "Only to change it." },
         role: { type: "string", description: "Only to change it." },
-        skills: { type: "array", items: { type: "object" }, description: "Only to change them; as a launch_agents entry." }
+        skills: { type: "array", items: { type: "object" } }
       },
       required: ["sessionId"]
     }
   },
   {
     name: "set_agent_model",
-    description: "Switches a running worker to another model in place, keeping its conversation (opencode's API; /model for Claude Code). For opencode the model is checked against those allowed in the worker's directory, as at launch: another allowed provider of the same model is used instead; otherwise it fails with alternatives. when \"after-task\" switches once the worker's open task is completed, failed, canceled, rejected or waiting for input (lasts until this server restarts); \"cancel\" drops the pane's pending switch (get_project lists them as scheduledModelSwitches). A newer \"after-task\" for the pane replaces the pending one.",
+    description: "Switches a running worker to another model, keeping its conversation (opencode's API; /model for Claude Code). opencode models are checked as at launch, with alternatives listed on failure. when \"after-task\": switches once the worker's open task is completed, failed, canceled, rejected or waiting for input (until this server restarts); \"cancel\" drops the pending switch; a newer \"after-task\" replaces it.",
     inputSchema: {
       type: "object",
       properties: {
         sessionId: { type: "string", description: "The worker's pane." },
-        model: { type: "string", description: "e.g. 'claude-sonnet-5-5'; for opencode 'provider/model'. Not needed for \"cancel\"." },
+        model: { type: "string", description: "e.g. 'claude-sonnet-5-5'; opencode: 'provider/model'." },
         when: { type: "string", enum: ["now", "after-task", "cancel"], description: "Default \"now\"." }
       },
       required: ["sessionId"]

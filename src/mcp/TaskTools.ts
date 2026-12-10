@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { findMemberBySessionId, type Project, ProjectStore } from '../projects/index.js';
 import { callerSessionId } from '../terminal/index.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, DaemonInfo, type ExecutorMethod, memberExecutorUrl, memberHttpUrl, Task, TaskStateName, toTaskStateName } from '../protocol/index.js';
-import { Args, str } from '../shared/index.js';
+import { Args, str, textOrFile } from '../shared/index.js';
 import { ensureDaemon, errorNameFor } from '../a2a/index.js';
 import { type Caller, listView, type NudgeResult, updateView } from '../tasks/index.js';
 import { ensureMemberToken } from '../auth/index.js';
@@ -17,6 +17,9 @@ import { ensureMemberToken } from '../auth/index.js';
 
 export const TASK_TOOL_NAMES = ['task_send', 'task_get', 'task_list', 'task_update', 'task_reply', 'task_cancel', 'task_wait'] as const;
 export type TaskToolName = (typeof TASK_TOOL_NAMES)[number];
+
+/** Messages task_get returns unless historyLength says otherwise: the whole history is re-read on every turn of the caller. */
+export const TASK_GET_HISTORY = 2;
 
 export function isTaskTool(name: string): name is TaskToolName {
   return (TASK_TOOL_NAMES as readonly string[]).includes(name);
@@ -85,7 +88,7 @@ export default class TaskTools {
   async call(name: TaskToolName, args: Args = {}): Promise<unknown> {
     switch (name) {
       case 'task_send': return this.taskSend(args);
-      case 'task_get': return this.executor(args, 'agent/getTask', params(args, { taskId: 'id' }), ['taskId']);
+      case 'task_get': return this.executor(args, 'agent/getTask', { historyLength: TASK_GET_HISTORY, ...params(args, { taskId: 'id' }) }, ['taskId']);
       case 'task_list': return listView(await this.executor(args, 'agent/listTasks', { historyLength: 1, ...params(args) }));
       case 'task_update': return updateView(await this.executor(args, 'agent/updateTask', params(args, { taskId: 'id' }), ['taskId']));
       case 'task_reply': return this.taskReply(args);
@@ -194,7 +197,6 @@ export default class TaskTools {
         entries.push({ to: label, message });
       }
     };
-
     if (args.messages !== undefined && args.messages !== null) {
       if (!Array.isArray(args.messages)) throw new Error('messages must be an array of { to, message }');
       args.messages.forEach((raw, i) => {
@@ -202,11 +204,11 @@ export default class TaskTools {
         if (!entry || typeof entry !== 'object') throw new Error(`messages[${i}] must be an object with to and message`);
         const to = assigneeLabels(entry.to);
         if (to.length === 0) throw new Error(`messages[${i}].to is required: a member label, or a list of them`);
-        add(to, str(entry.message, `messages[${i}].message`, { required: true })!);
+        add(to, textOrFile(entry, 'message', { prefix: `messages[${i}].`, required: true })!);
       });
     }
     const single = assigneeLabels(args.to);
-    if (single.length > 0) add(single, str(args.message, 'message', { required: true })!);
+    if (single.length > 0) add(single, textOrFile(args, 'message', { required: true })!);
     if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
 
     const contextId = str(args.contextId, 'contextId');

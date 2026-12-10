@@ -95,7 +95,7 @@ export function taskView(task: Task, historyLength?: number) {
 
 /**
  * task_list as the model sees it: each task with its last message unless
- * historyLength says otherwise (task_get has the whole conversation), no
+ * historyLength says otherwise (task_get has more), no
  * createdAt, no pageSize, and nextPageToken only when there is another page.
  */
 export function listView(page: Record<string, any>): Record<string, any> {

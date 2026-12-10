@@ -1,9 +1,9 @@
 // Starts agent CLIs in existing panes and restarts them: command line, brief, model, project registration.
 // BriefWatcher watches the start.
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
-import { expandHome, sleep, slugify } from '../shared/index.js';
+import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
 import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
@@ -293,10 +293,7 @@ export default class AgentLauncher {
     let template: string | undefined;
     if (options.briefFile) {
       const sharedPath = resolve(expandHome(options.briefFile));
-      if (!existsSync(sharedPath) || !statSync(sharedPath).isFile()) {
-        throw new Error(`promptFile does not exist or is not a file: ${sharedPath}`);
-      }
-      template = readFileSync(sharedPath, 'utf8');
+      template = readTextFile(options.briefFile, 'promptFile');
       briefPath = sharedPath; // used as is, unless it has placeholders
     } else if (hasBrief) {
       template = options.brief!;

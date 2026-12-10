@@ -2,7 +2,7 @@
 name: iterm-project-teardown
 description: Wind down a whole iTerm project: check for unfinished or uncommitted work, then, after the user confirms, close some or all panes and remove the project. Use when the user asks to close, clean up or tear down a project, or when every worker reports done. A single finished worker: iterm-project-status.
 argument-hint: "[project id]"
-allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__task_list
+allowed-tools: mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__task_list mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait
 ---
 
 # Tear down a project
@@ -20,13 +20,12 @@ even if you started this skill yourself because the work looked finished.
 2. **Check for open tasks.** `task_list` with the project id (the
    orchestrator sees every task). Note any task not `completed`, `failed`,
    `canceled` or `rejected`, and which worker holds it, especially
-   `input-required`. Then `get_project` with `outputLines: 15` for pane health
-   only: a permission prompt, a crash.
-3. **Check for unsaved work.** For each agent session with a
-   `workingDirectory`, see whether the repo has uncommitted changes or
-   unpushed commits (`git -C <dir> status --short` and
-   `git -C <dir> log @{u}.. --oneline`, if you can run shell commands).
-   Don't commit or push anything yourself.
+   `input-required`. Then `get_project` and `wait_for_sessions` for pane
+   health: a permission prompt, a crash.
+3. **Check for unsaved work.** Don't run git yourself: `task_send` each live
+   worker (or a read-only subagent) a request to report uncommitted changes and
+   unpushed commits in its `workingDirectory` in one line, and `task_wait`.
+   Nobody commits or pushes for it.
 4. **Confirm with the user.** Show which panes are still busy, which repos have
    uncommitted or unpushed work, and ask what to do:
    - close everything and delete the project
