@@ -179,7 +179,7 @@ const allToolSchemas = (): Tools => [
         agents: { type: "array", minItems: 1, items: { type: "object", properties: launchAgentProperties, required: ["workingDirectory"] } },
         layout: { type: "string", enum: ["auto", "side", "bottom", "window"], description: "As create_session, for entries without sessionId." },
         addTo: { type: "string", description: "As create_session, for entries without sessionId." },
-        orchestratorSessionId: { type: "string", description: "Your pane ($ITERM_SESSION_ID); its size decides the layout." }
+        orchestratorSessionId: { type: "string", description: "Your pane (opencode: isSelf in list_sessions); its size sets the layout." }
       },
       required: ["agents"]
     }

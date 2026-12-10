@@ -258,11 +258,29 @@ tell application "iTerm2"
 end tell`;
 }
 
-/** Opens a window and prints its first pane's id. */
-export function newWindowScript(profile?: string): string {
+/**
+ * Opens a window and prints its first pane's id. With `likeSessionId` the
+ * window gets the size of that pane's window instead of the profile's default
+ * (best effort: if it can't be read or set, the default stays).
+ */
+export function newWindowScript(profile?: string, likeSessionId?: string): string {
+  const read = likeSessionId
+    ? `set likeBounds to missing value
+  try
+    ${findSessionLines(likeSessionId, 'likeSession', 'likeWindow').join('\n    ')}
+    if likeWindow is not missing value then set likeBounds to bounds of likeWindow
+  end try
+  `
+    : '';
+  const apply = likeSessionId
+    ? `
+  try
+    if likeBounds is not missing value then set bounds of w to likeBounds
+  end try`
+    : '';
   return `tell application "iTerm2"
   activate
-  set w to (create window ${profileClause(profile)})
+  ${read}set w to (create window ${profileClause(profile)})${apply}
   return id of current session of w
 end tell`;
 }

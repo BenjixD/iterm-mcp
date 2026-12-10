@@ -68,6 +68,8 @@ export interface WorkerPanesResult {
   workers: WorkerCell[];
   /** The worker pane that was split to make room, when the panes joined an existing group (addTo, or found in the tab). */
   addedTo?: string;
+  /** The pane the layout was planned against (not with addTo): the orchestrator's, with its size when measured. */
+  measured?: PaneSize;
   /** For a new window chosen over a split: why, e.g. "7 workers would exceed 6 per tab". */
   reason?: string;
   /** False when even the best layout leaves workers smaller than 80x12. */
@@ -179,12 +181,11 @@ export default class SessionManager {
     if (options.addTo) return this.addWorkerPanes(options.addTo, options.workers, options.profile, limits, known);
     const target = await this.paneSize(options.sessionId);
     const prefer = options.layout && options.layout !== 'auto' ? options.layout : undefined;
-    if (!prefer) {
-      const group = await this.workersInTab(target.sessionId, known);
-      if (group.length > 0) return this.joinGroup(group, group.length, options.workers, target, options.profile, limits);
-    }
-    const plan = planLayout(options.workers, target.columns, target.rows, prefer, limits);
-    return this.createFromPlan(plan, target.sessionId, options.profile, limits);
+    const group = prefer ? [] : await this.workersInTab(target.sessionId, known);
+    const result = group.length > 0
+      ? await this.joinGroup(group, group.length, options.workers, target, options.profile, limits)
+      : await this.createFromPlan(planLayout(options.workers, target.columns, target.rows, prefer, limits), target.sessionId, options.profile, limits);
+    return { ...result, measured: target };
   }
 
   /** The known worker panes in the same tab as `sessionId` (not itself); none if the tab can't be listed. */
@@ -238,10 +239,11 @@ export default class SessionManager {
 
   /**
    * Opens a new window and returns its pane once its size has settled: a new
-   * window reports a default size for a moment before iTerm sizes it.
+   * window reports a default size for a moment before iTerm sizes it. It is
+   * sized like the window of `like` (the orchestrator's pane) when given.
    */
-  private async openWindow(profile?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
-    const sessionId = (await this.run(newWindowScript(profile))).trim();
+  private async openWindow(profile?: string, like?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
+    const sessionId = (await this.run(newWindowScript(profile, like))).trim();
     let last = await this.paneSize(sessionId);
     for (let check = 0; check < MAX_WINDOW_SIZE_CHECKS; check++) {
       await sleep(this.settlePollMs);
@@ -257,7 +259,7 @@ export default class SessionManager {
     if (plan.layout === 'window') {
       // Plan inside the real window, which may be much bigger than the pane we came from.
       const count = plan.strips.reduce((a, b) => a + b, 0);
-      const win = await this.openWindow(profile);
+      const win = await this.openWindow(profile, orchestratorId);
       plan = planLayout(count, win.columns, win.rows, 'window', limits);
       orchestratorId = win.sessionId;
     }

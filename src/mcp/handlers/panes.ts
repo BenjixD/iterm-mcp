@@ -78,3 +78,9 @@ export function workerPaneSettings(store = new ProjectStore()): { limits: Layout
   const members = store.list().flatMap(project => project.sessions.filter(member => member.kind !== 'remote').map(member => member.sessionId));
   return { limits: layoutLimitsFromEnv(), workerPanes: [...members, ...store.agents().map(record => record.sessionId)] };
 }
+
+/** Which pane a layout was planned against and how big it was, so a wrong pane shows; empty if none was measured. */
+export function planningNote(measured: { sessionId: string; columns: number; rows: number } | undefined, note?: string): string {
+  if (!measured) return '';
+  return `Planned against your pane ${measured.sessionId} (${measured.columns}x${measured.rows}).${note ? ` ${note}` : ''} `;
+}

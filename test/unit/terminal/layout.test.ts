@@ -1,6 +1,7 @@
 import { describe, expect, test } from '@jest/globals';
 import { DEFAULT_LAYOUT_LIMITS, planJoin, planLayout } from '../../../src/terminal/layout.js';
 import SessionManager from '../../../src/terminal/SessionManager.js';
+import { newWindowScript } from '../../../src/terminal/sessionScripts.js';
 
 describe('planLayout', () => {
   // A full-screen window on a laptop: 245 x 63 characters.
@@ -160,7 +161,7 @@ describe('createWorkerPanes joining the group in the orchestrator tab', () => {
     // After the first "side" split: orchestrator ORCH2 is 122x63, worker WK2 is 122x63.
     const { scripts, manager } = fake([row('1', 1, 'ORCH2'), row('1', 1, 'WK2')], { ORCH2: '122|63', WK2: '122|63' });
     const r = await manager.createWorkerPanes({ workers: 2, sessionId: 'ORCH2', workerPanes: ['WK2'] });
-    expect(r).toMatchObject({ addedTo: 'WK2', layout: 'side', readable: true });
+    expect(r).toMatchObject({ addedTo: 'WK2', layout: 'side', readable: true, measured: { sessionId: 'ORCH2', columns: 122, rows: 63 } });
     expect(r.reason).toBeUndefined();
     expect(scripts.some(s => s.includes('create window'))).toBe(false);
     expect(scripts[scripts.length - 1]).toContain('tell c_0 to set c_1 to (split horizontally');
@@ -232,5 +233,33 @@ describe('createWorkerPanes joining the group in the orchestrator tab', () => {
     expect(first.workers.map(w => w.sessionId)).toEqual(['N1', 'N2']);
     const again = await manager.createWorkerPanes({ workers: 1, sessionId: 'ORCH8' });
     expect(again.addedTo).toMatch(/^N[12]$/);
+  });
+});
+
+describe('a new window', () => {
+  test('is sized like the orchestrator\'s window when it is opened for a layout', () => {
+    const script = newWindowScript(undefined, 'ORCH');
+    expect(script).toContain('"ORCH"');
+    expect(script).toContain('set likeBounds to bounds of likeWindow');
+    expect(script).toContain('set bounds of w to likeBounds');
+    expect(script.indexOf('set likeBounds')).toBeLessThan(script.indexOf('create window'));
+  });
+
+  test('keeps the profile default without a reference pane', () => {
+    expect(newWindowScript()).not.toContain('bounds');
+  });
+
+  test('createWorkerPanes asks for the orchestrator\'s size', async () => {
+    const scripts: string[] = [];
+    const runner = async (script: string) => {
+      scripts.push(script);
+      if (script.includes('create window')) return 'NEW\n';
+      if (script.includes('columns of targetSession')) return script.includes('"NEW"') ? 'NEW|245|63\n' : 'ORCHW|80|25\n';
+      return 'W1|\nA|0|0|245x63\n';
+    };
+    const m = new SessionManager(runner);
+    m.settlePollMs = 0;
+    await m.createWorkerPanes({ workers: 1, sessionId: 'ORCHW' });
+    expect(scripts.find(s => s.includes('create window'))).toContain('"ORCHW"');
   });
 });

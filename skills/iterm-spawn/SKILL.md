@@ -24,8 +24,8 @@ code yourself while it runs (a worker, or a read-only subagent, does).
    - Agent: one `launch_agents` call with one entry. Leave `sessionId` out and
      the server opens a pane in your tab (joining the workers already there; a
      new window only if the tab is too cluttered), never your own. In opencode also pass `orchestratorSessionId`: your
-     pane, the part after the colon in `echo $ITERM_SESSION_ID` (Claude Code's
-     server knows it). Don't pass `addTo` or `layout` unless the user asked. For a tab, call
+     pane, marked `isSelf` in `list_sessions` (never `$ITERM_SESSION_ID`: under
+     opencode that is the service's pane). Claude Code's server knows it. Don't pass `addTo` or `layout` unless the user asked. For a tab, call
      `create_session` (`workers: 1`, `location: "tab"`) first and pass its pane
      as `sessionId`. Entry: `workingDirectory`, a short kebab-case `label`,
      `projectId` if any, and the brief (runs Claude Sonnet 5.5 unless the user

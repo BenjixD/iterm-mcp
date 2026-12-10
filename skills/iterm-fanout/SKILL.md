@@ -78,9 +78,11 @@ unless the user explicitly asks).
 
 ## 4. Create the project and the panes
 
-0. Your own pane: Claude Code's server already knows it. In opencode run
-   `echo $ITERM_SESSION_ID` once (the part after the colon) and pass it as
-   `orchestratorSessionId` below; without a shell, leave it out. Don't call `list_sessions` to find yourself.
+0. Your own pane: Claude Code's server already knows it. In opencode call
+   `list_sessions` once and take the pane marked `isSelf` (else the one titled
+   `OC | <your session title>`); pass it as `orchestratorSessionId` below. Never
+   use `$ITERM_SESSION_ID` from your shell: under opencode it is the shared
+   service's pane, and a layout planned against it can open a new window.
 1. `create_project`: `name`, one-line `description`, `orchestratorSessionId`,
    `designDoc` (absolute path), and `context`: what every worker shares (goal,
    key decisions, conventions, shared contracts, order of work). The server

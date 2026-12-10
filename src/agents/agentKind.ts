@@ -156,7 +156,7 @@ export async function ttyRunsOpencode(tty: string, processes = new ProcessTracke
 let cached: AgentKind | undefined | null = null;
 
 /** detectOrchestratorAgent, worked out once per server. */
-function orchestratorAgent(): AgentKind | undefined {
+export function orchestratorAgent(): AgentKind | undefined {
   if (cached === null) cached = detectOrchestratorAgent();
   return cached;
 }
