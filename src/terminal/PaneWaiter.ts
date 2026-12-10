@@ -9,7 +9,7 @@ import { RunAppleScript, conciseError, validateSessionId } from './applescript.j
 import { sleep } from '../shared/index.js';
 import { callerAgentSessionId, callerSessionId } from './caller.js';
 import { PaneRead, readPanes } from './paneReads.js';
-import { AgentUi, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
+import { AgentUi, BLOCKED_ON_PERSON, PaneReading, PaneStatus, detectApprovalPrompt, linesAfter, looksScrolled, readPane, settleKey } from './paneState.js';
 import { compactOutput } from './paneOutput.js';
 import type AgentPanes from './AgentPanes.js';
 
@@ -99,7 +99,7 @@ const MIN_READ_LINES = 400;
 /** Lines returned for a pane that is still working when another pane ends an "any" wait. */
 const PEEK_LINES = 5;
 /** Pane states a person has to act on: with `outputLines: 0` their pane text is still returned, this many lines of it. */
-const NEEDS_PERSON = new Set(['approval', 'model-unavailable', 'unsent', 'exited']);
+const NEEDS_PERSON: ReadonlySet<PaneStatus> = new Set<PaneStatus>([...BLOCKED_ON_PERSON, 'unsent']);
 const NEEDS_PERSON_LINES = 15;
 /** How much of the content a wait remembers per pane to find what is new next time. */
 const SEEN_TAIL_LINES = 200;

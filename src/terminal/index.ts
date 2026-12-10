@@ -12,5 +12,5 @@ export { callerAgentSessionId, callerSessionId, callerSource, normalizeSessionId
 export { MAX_WORKERS_PER_WINDOW } from './layout.js';
 export { tidyOutput } from './paneOutput.js';
 export { type PaneRead, readPanes } from './paneReads.js';
-export { CLAUDE_UI_PATTERN, contentLines, detectApprovalPrompt, detectUi, hasAgentReply, looksScrolled, type PaneReading, type PaneStatus, readPane } from './paneState.js';
+export { BLOCKED_ON_PERSON, CLAUDE_UI_PATTERN, contentLines, detectApprovalPrompt, detectUi, hasAgentReply, looksScrolled, type PaneReading, type PaneStatus, readPane } from './paneState.js';
 export { formatWaitResults } from './waitFormat.js';

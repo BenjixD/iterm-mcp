@@ -24,6 +24,9 @@ export type AgentUi = 'claude' | 'opencode';
  */
 export type PaneStatus = 'exited' | 'approval' | 'working' | 'model-unavailable' | 'unsent' | 'starting' | 'idle';
 
+/** Pane states only a person can resolve; an orchestrator is told about them (events reuses this list). */
+export const BLOCKED_ON_PERSON = ['approval', 'model-unavailable', 'exited'] as const satisfies readonly PaneStatus[];
+
 /** Footer text only a running Claude Code input box shows (a shell prompt never does). */
 export const CLAUDE_UI_PATTERN = /\? for shortcuts|shift\+tab to cycle|esc to interrupt|accept edits on|plan mode on|auto mode on|bypass permissions on|· \/effort|← for agents/i;
 const OPENCODE_UI_PATTERN = /ctrl\+p commands|esc interrupt|╹▀▀▀/;
