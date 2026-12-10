@@ -30,7 +30,7 @@ Files, under `$ITERM_MCP_HOME/projects/<id>/`: `tasks/<taskId>.json` (one A2A Ta
 
 ## The daemon
 
-`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), nudges panes, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes.
+`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), keeps unread mail and points idle panes at it, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes.
 
 ## The A2A binding
 

@@ -108,7 +108,7 @@
 
     <rect class="mod" x="925" y="206" width="310" height="48" rx="6" stroke="#8fd1aa"/>
     <text x="937" y="225" class="t" font-weight="600">TaskService</text>
-    <text x="937" y="242" class="s">only writer of the task store; nudges assignees</text>
+    <text x="937" y="242" class="s">only writer of the task store; unread mail</text>
 
     <rect class="mod" x="925" y="262" width="310" height="48" rx="6" stroke="#8fd1aa"/>
     <text x="937" y="281" class="t" font-weight="600">Tokens</text>
@@ -151,9 +151,9 @@
   <path d="M812 451 H862 V174 H906" fill="none" stroke="#2f9e5b" stroke-width="1.6" marker-end="url(#ag)"/>
   <text x="852" y="312" class="lbl" transform="rotate(-90 852 312)" text-anchor="middle">A2A JSON-RPC + bearer token</text>
 
-  <!-- Daemon nudges / health reads -> panes -->
+  <!-- Daemon pointers / health reads -> panes -->
   <path d="M921 342 H884 V608 H215 V579" fill="none" stroke="#d9822b" stroke-width="1.6" stroke-dasharray="5 3" marker-end="url(#ao)"/>
-  <text x="228" y="600" class="lbl">nudges typed into panes: <tspan class="mono">[from orchestrator] T-7: …</tspan> · health reads</text>
+  <text x="228" y="600" class="lbl">pointers typed into idle panes: <tspan class="mono">[iterm-mcp] 1 task needs you (T-7): task_list</tspan> · health reads</text>
 
   <!-- ============ Storage ============ -->
   <rect x="30" y="640" width="1220" height="130" rx="10" fill="#fff8ec" stroke="#d08a1c" stroke-width="1.5"/>

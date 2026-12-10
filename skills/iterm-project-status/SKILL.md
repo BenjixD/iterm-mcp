@@ -135,7 +135,7 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
   check with the user, then `set_project_context` and tell workers to re-read
   the team file.
 - **`stalled`:** `wait_for_sessions` for a prompt or crash, then `task_reply` to
-  nudge; report it if still stalled.
+  ask where it is (the worker is pointed at it); report it if still stalled.
 - **`unread`:** the worker has not read the named tasks (`reason`) after two
   pointers or ten minutes: read its pane, then `relaunch_agent` if the agent
   is stuck or gone.
