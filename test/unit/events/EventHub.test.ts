@@ -309,7 +309,7 @@ describe('events/stream', () => {
     expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
     expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
     const attention = (eventTypeList().find(e => e.name === 'worker.attention') as Json).payloadSchema.properties;
-    expect(attention.kind.enum).toEqual(['approval', 'model-unavailable', 'exited', 'stopped', 'stalled']);
+    expect(attention.kind.enum).toEqual(['approval', 'model-unavailable', 'exited', 'stopped', 'stalled', 'unread']);
     expect(attention).not.toHaveProperty('status');
   });
 

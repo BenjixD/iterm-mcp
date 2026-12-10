@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog, { decodeCursor } from '../../../src/events/EventLog.js';
-import TaskStore, { summarize } from '../../../src/tasks/TaskStore.js';
+import TaskStore from '../../../src/tasks/TaskStore.js';
+import MailBox from '../../../src/tasks/MailBox.js';
 import TaskService, { toArtifactInput } from '../../../src/tasks/TaskService.js';
 import type { RemoteGateway } from '../../../src/protocol/contracts.js';
-import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
 import { toTaskStateName } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 
@@ -20,10 +20,8 @@ let projects: ProjectStore;
 let log: EventLog;
 let store: TaskStore;
 let service: TaskService;
-let sent: OutgoingMessage[];
 let label: string;
 let exitedPanes: Set<string>;
-let sendOutcome: (m: OutgoingMessage) => { ok: boolean; error?: string };
 let clock: number;
 
 const ORCH = 'ORCH-PANE';
@@ -75,20 +73,20 @@ beforeEach(() => {
   projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   projects.addMember('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
   setContextId('team', CONTEXT);
-  sent = [];
-  sendOutcome = () => ({ ok: true });
   exitedPanes = new Set();
   clock = 0;
   as('orchestrator');
   service = new TaskService({
     store, projects, events: log,
-    send: async (messages: OutgoingMessage[]) => messages.map((m: Result) => { sent.push(m); return { sessionId: m.sessionId, ...sendOutcome(m) }; }),
     agentExited: async (sessionId: string) => exitedPanes.has(sessionId),
     now: () => clock,
     sleep: async (ms: number) => { clock += ms; },
   });
 });
 afterEach(() => rmSync(home, { recursive: true, force: true }));
+
+/** The tasks a member has not read yet. */
+const unread = (label: string) => new MailBox(home).unread('team', label).map(item => item.taskId);
 
 describe('caller identity', () => {
   test('is the label given, and a label in the arguments is ignored', async () => {
@@ -118,11 +116,12 @@ describe('caller identity', () => {
 });
 
 describe('task_send', () => {
-  test('creates a submitted task and nudges the assignee with the design text, marked with the sender', async () => {
+  test('creates a submitted task and keeps it unread for the assignee; nothing is typed', async () => {
     const [r] = await call('task_send', { to: 'api', message: 'Add retry to the billing client\nwith backoff' });
-    expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: true });
+    expect(r).toEqual({ taskId: 'T-1', to: 'api', nudged: false, queued: true });
     expect(stored('T-1').status.state).toBe('TASK_STATE_SUBMITTED');
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1: Add retry to the billing client (task_get T-1)' }]);
+    expect(unread('api')).toEqual(['T-1']);
+    expect(new MailBox(home).unread('team', 'api')[0]).toMatchObject({ sessionId: API, pushes: 0 });
     expect(meta(stored('T-1')).toSessionId).toBe(API);
   });
 
@@ -132,7 +131,7 @@ describe('task_send', () => {
     expect(r).toMatchObject({ taskId: 'T-1', to: 'orchestrator', nudged: false, delivered: 'events' });
     expect(r).not.toHaveProperty('error');
     expect(stored('T-1').status.state).toBe('TASK_STATE_SUBMITTED');
-    expect(sent).toEqual([]);
+    expect(unread('orchestrator')).toEqual([]);
   });
 
   test('a worker result has no delivered or note', async () => {
@@ -141,21 +140,15 @@ describe('task_send', () => {
     expect(ok).not.toHaveProperty('note');
   });
 
-  test('cuts the summary to 120 characters', async () => {
-    await call('task_send', { to: 'api', message: 'x'.repeat(300) });
-    expect(sent[0].text).toBe(`[from orchestrator] T-1: ${summarize('x'.repeat(300))} (task_get T-1)`);
-    expect(sent[0].text.length).toBeLessThan(220);
-  });
-
   test('one task per recipient; never nudges the orchestrator', async () => {
     as('api');
     const out = await call('task_send', { to: ['orchestrator', 'web', 'web'], message: 'need a hand' });
     expect(out).toEqual([
       { taskId: 'T-1', to: 'orchestrator', nudged: false, delivered: 'events', note: expect.stringMatching(/task_wait and task\.updated events.*Not a failure/) },
-      { taskId: 'T-2', to: 'web', nudged: true },
+      { taskId: 'T-2', to: 'web', nudged: false, queued: true },
     ]);
-    expect(sent.map((m: Result) => m.sessionId)).toEqual([WEB]);
-    expect(sent[0].text).toBe('[from api] T-2: need a hand (task_get T-2)');
+    expect(unread('web')).toEqual(['T-2']);
+    expect(unread('orchestrator')).toEqual([]);
     expect(meta(stored('T-1')).toSessionId).toBeUndefined();
   });
 
@@ -166,46 +159,36 @@ describe('task_send', () => {
     expect(out[0].error).toMatch(/yourself/);
     expect(out[1].error).toMatch(/not a member/);
     expect(out[2].error).toMatch(/shell/);
-    expect(sent).toHaveLength(1);
+    expect(unread('web')).toEqual(['T-1']);
   });
 
-  test('keeps the task and reports when the nudge fails', async () => {
-    sendOutcome = () => ({ ok: false, error: 'pane gone' });
-    const [r] = await call('task_send', { to: 'api', message: 'x' });
-    expect(r).toMatchObject({ taskId: 'T-1', nudged: false });
-    expect(r.error).toMatch(/pane gone/);
-    expect(store.get('team', 'T-1')).toBeDefined();
-  });
-
-  test('never types the nudge into a pane that shows a shell: the task is kept and the reason reported', async () => {
+  test('a pane that shows a shell: the task is kept, still unread, and the reason reported', async () => {
     exitedPanes.add(API);
     const [r] = await call('task_send', { to: 'api', message: 'Implement slugify' });
-    expect(sent).toEqual([]);
-    expect(r).toMatchObject({ taskId: 'T-1', to: 'api', nudged: false, exited: true });
+    expect(unread('api')).toEqual(['T-1']);
+    expect(r).toMatchObject({ taskId: 'T-1', to: 'api', nudged: false, queued: true, exited: true });
     expect(r.reason).toMatch(/shell/);
     expect(r.reason).toMatch(/relaunch_agent/);
     expect(store.get('team', 'T-1')?.status.state).toBe('TASK_STATE_SUBMITTED');
     expect(toTaskStateName(store.get('team', 'T-1')!.status.state)).toBe('submitted');
   });
 
-  test('a reply, a cancel and a state nudge are refused the same way, and a running agent is still nudged', async () => {
+  test('a reply, a cancel and a state change say the same about a pane that shows a shell, and a running agent has none', async () => {
     const [t] = await call('task_send', { to: 'api', message: 'x' });
-    expect(t.nudged).toBe(true);
-    sent.length = 0;
+    expect(t).not.toHaveProperty('exited');
     exitedPanes.add(API);
     const reply = await call('task_reply', { taskId: t.taskId, message: 'more detail' });
     expect(reply).toMatchObject({ nudged: false, exited: true });
     const cancel = await call('task_cancel', { taskId: t.taskId });
     expect(cancel).toMatchObject({ nudged: false, exited: true });
-    expect(sent).toEqual([]);
     exitedPanes.add(WEB);
     as('web');
     const [fromWeb] = await call('task_send', { to: 'api', message: 'y' });
     expect(fromWeb).toMatchObject({ nudged: false, exited: true });
     exitedPanes.delete(API);
     const [again] = await call('task_send', { to: 'api', message: 'z' });
-    expect(again.nudged).toBe(true);
-    expect(sent.map((m: Result) => m.sessionId)).toEqual([API]);
+    expect(again).toMatchObject({ nudged: false, queued: true });
+    expect(again).not.toHaveProperty('exited');
   });
 
   test('requires a message and recipients', async () => {
@@ -218,7 +201,8 @@ describe('task_send', () => {
     as('api');
     const [r] = await call('task_send', { to: 'dup', message: 'x' });
     expect(r.nudged).toBe(false);
-    expect(sent).toEqual([]);
+    expect(r).not.toHaveProperty('queued');
+    expect(unread('dup')).toEqual([]);
   });
 });
 
@@ -258,13 +242,128 @@ describe('contextId and extensions', () => {
   });
 });
 
+describe('reading clears unread mail', () => {
+  beforeEach(async () => {
+    await call('task_send', { to: ['api', 'web'], message: 'go' });
+  });
+
+  test('task_get clears that task for the reader only', async () => {
+    as('api');
+    await call('task_get', { taskId: 'T-1' });
+    expect(unread('api')).toEqual([]);
+    expect(unread('web')).toEqual(['T-2']);
+  });
+
+  test('task_list clears the tasks on the page', async () => {
+    as('api');
+    await call('task_send', { to: 'web', message: 'more' });
+    as('web');
+    await call('task_list', { pageSize: 1 });
+    expect(unread('web')).toEqual(['T-2']);
+    await call('task_list', {});
+    expect(unread('web')).toEqual([]);
+  });
+
+  test('a change after the read is unread again, and the episode starts over', async () => {
+    as('api');
+    await call('task_get', { taskId: 'T-1' });
+    new MailBox(home).pushed('team', 'api', ['T-1']);
+    as('orchestrator');
+    await call('task_reply', { taskId: 'T-1', message: 'also this' });
+    expect(new MailBox(home).unread('team', 'api')[0]).toMatchObject({ taskId: 'T-1', pushes: 0 });
+    as('api');
+    await call('task_get', { taskId: 'T-1' });
+    expect(unread('api')).toEqual([]);
+  });
+
+  test('task_wait results clear what they return', async () => {
+    as('api');
+    await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'q' });
+    as('orchestrator');
+    await call('task_reply', { taskId: 'T-1', message: 'a' });
+    as('api');
+    expect(unread('api')).toEqual(['T-1']);
+    const r = await call('task_wait', { timeoutSeconds: 0 });
+    expect(r.changed.map((t: Result) => t.id)).toEqual(['T-1']);
+    expect(unread('api')).toEqual([]);
+  });
+
+  test('the sender reads the result it was waiting for', async () => {
+    as('web');
+    const [peer] = await call('task_send', { to: 'api', message: 'peer ask' });
+    as('api');
+    await call('task_update', { taskId: peer.taskId, state: 'completed', message: 'done' });
+    expect(unread('web')).toEqual(['T-2', peer.taskId]);
+    as('web');
+    await call('task_get', { taskId: peer.taskId });
+    expect(unread('web')).toEqual(['T-2']);
+  });
+
+  test('finishing a task clears it for the assignee', async () => {
+    as('api');
+    await call('task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
+    expect(unread('api')).toEqual([]);
+  });
+});
+
+describe('stopCheck (the Stop hook of a Claude worker)', () => {
+  const check = (label: string, stopHookActive = false) => service.stopCheck(service.caller('team', label), stopHookActive);
+
+  test('points at unread tasks and counts it as a pointer', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    await call('task_send', { to: 'api', message: 'two' });
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
+    expect(new MailBox(home).unread('team', 'api').map(i => i.pushes)).toEqual([1, 1]);
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] 2 tasks need you (T-1, T-2): task_list' });
+    as('api');
+    await call('task_list', {});
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1, T-2 are open and you stopped: task_update each' });
+  });
+
+  test('reminds once about open tasks it did not update; an update starts over', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    as('api');
+    await call('task_get', { taskId: 'T-1' });
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1 is open and you stopped: task_update it' });
+    expect(meta(stored('T-1')).stallNudged).toBe(true);
+    expect(check('api')).toEqual({});
+    await call('task_update', { taskId: 'T-1', state: 'working', message: 'on it' });
+    expect(meta(stored('T-1')).stallNudged).toBeUndefined();
+    expect(check('api')).toEqual({ reason: '[iterm-mcp] T-1 is open and you stopped: task_update it' });
+  });
+
+  test('says nothing for a task waiting on someone else, a finished one, or a task of another pane', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    await call('task_send', { to: 'api', message: 'two' });
+    await call('task_send', { to: 'api', message: 'three' });
+    as('api');
+    await call('task_list', {});
+    await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'q?' });
+    await call('task_update', { taskId: 'T-2', state: 'completed', message: 'done' });
+    store.update('team', 'T-3', { by: 'orchestrator', state: 'TASK_STATE_WORKING' });
+    const task = stored('T-3');
+    (task.metadata as Result)[TEAM_EXTENSION_URI].toSessionId = 'OLD-PANE';
+    writeFileSync(join(home, 'projects', 'team', 'tasks', 'T-3.json'), JSON.stringify(task));
+    expect(check('api')).toEqual({});
+  });
+
+  test('nothing during a continuation the hook caused, or for the orchestrator, a shell or a remote member', async () => {
+    await call('task_send', { to: 'api', message: 'one' });
+    expect(check('api', true)).toEqual({});
+    expect(new MailBox(home).unread('team', 'api')[0].pushes).toBe(0);
+    as('api');
+    await call('task_send', { to: 'orchestrator', message: 'q' });
+    expect(check('orchestrator')).toEqual({});
+    expect(check('logs')).toEqual({});
+  });
+});
+
 describe('task_get', () => {
   beforeEach(async () => {
     await call('task_send', { to: 'api', message: 'first' });
     as('api');
     await call('task_update', { taskId: 'T-1', state: 'working', message: 'on it' });
     await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'which one?' });
-    sent.length = 0;
   });
 
   test('shows short state, history and artifacts to sender, assignee and orchestrator', async () => {
@@ -299,7 +398,6 @@ describe('task_get', () => {
 describe('task_update', () => {
   beforeEach(async () => {
     await call('task_send', { to: 'api', message: 'build it' });
-    sent.length = 0;
     as('api');
   });
 
@@ -313,7 +411,7 @@ describe('task_update', () => {
   test('working changes state without a nudge', async () => {
     const r = await call('task_update', { taskId: 'T-1', state: 'working' });
     expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: false });
-    expect(sent).toEqual([]);
+    expect(unread('orchestrator')).toEqual([]);
   });
 
   test.each(['input-required', 'auth-required', 'completed', 'failed', 'rejected'])('%s needs a message', async (state) => {
@@ -326,28 +424,25 @@ describe('task_update', () => {
     expect(await errorOf(call('task_update', { taskId: 'T-1' }))).toMatch(/Nothing to update/);
   });
 
-  test('a worker sender gets the state nudge; the orchestrator never does', async () => {
+  test('a worker sender gets the change as unread mail; the orchestrator never does', async () => {
     as('web');
     const [peer] = await call('task_send', { to: 'api', message: 'peer ask' });
-    sent.length = 0;
     as('api');
     const r = await call('task_update', { taskId: peer.taskId, state: 'input-required', message: 'Backoff cap: 30s or 60s?\nsecond line' });
-    expect(r).toEqual({ taskId: 'T-2', state: 'input-required', nudged: true });
-    expect(sent).toEqual([{ sessionId: WEB, text: '[from api] T-2 input-required: Backoff cap: 30s or 60s?' }]);
+    expect(r).toEqual({ taskId: 'T-2', state: 'input-required', nudged: false, queued: true });
+    expect(unread('web')).toEqual(['T-2']);
 
-    sent.length = 0;
     const r1 = await call('task_update', { taskId: 'T-1', state: 'completed', message: 'done, 14 tests pass' });
     expect(r1).toEqual({ taskId: 'T-1', state: 'completed', nudged: false });
-    expect(sent).toEqual([]);
+    expect(unread('orchestrator')).toEqual([]);
   });
 
-  test.each(['auth-required', 'completed', 'failed', 'rejected'])('%s nudges a worker sender with the state and summary', async (state) => {
+  test.each(['auth-required', 'completed', 'failed', 'rejected'])('%s is unread mail for a worker sender', async (state) => {
     as('web');
     const [peer] = await call('task_send', { to: 'api', message: 'peer ask' });
-    sent.length = 0;
     as('api');
     await call('task_update', { taskId: peer.taskId, state, message: 'because' });
-    expect(sent[0].text).toBe(`[from api] T-2 ${state}: because`);
+    expect(unread('web')).toEqual(['T-2']);
   });
 
   test('artifacts become one-Part A2A Artifacts', async () => {
@@ -389,14 +484,13 @@ describe('task_reply', () => {
     await call('task_send', { to: 'api', message: 'build it' });
     as('api');
     await call('task_update', { taskId: 'T-1', state: 'input-required', message: 'which?' });
-    sent.length = 0;
     as('orchestrator');
   });
 
-  test('adds the message, puts an input-required task back to working and nudges the assignee', async () => {
+  test('adds the message, puts an input-required task back to working and keeps it unread for the assignee', async () => {
     const r = await call('task_reply', { taskId: 'T-1', message: '60s\nplease' });
-    expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: true });
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 reply: 60s (task_get T-1)' }]);
+    expect(r).toEqual({ taskId: 'T-1', state: 'working', nudged: false, queued: true });
+    expect(unread('api')).toEqual(['T-1']);
     expect((stored('T-1').history!.at(-1)!.parts[0] as { text: string }).text).toBe('60s\nplease');
   });
 
@@ -410,10 +504,9 @@ describe('task_reply', () => {
     const [peer] = await call('task_send', { to: 'api', message: 'peer ask' });
     as('api');
     await call('task_update', { taskId: peer.taskId, state: 'input-required', message: 'q' });
-    sent.length = 0;
     as('web');
-    expect((await call('task_reply', { taskId: peer.taskId, message: 'a' })).nudged).toBe(true);
-    expect(sent[0].text).toMatch(/^\[from web\] T-2 reply: a /);
+    expect((await call('task_reply', { taskId: peer.taskId, message: 'a' })).queued).toBe(true);
+    expect(unread('api')).toContain('T-2');
     as('api');
     expect(await errorOf(call('task_reply', { taskId: peer.taskId, message: 'x' }))).toMatch(/Not allowed: only the sender \(web\)/);
     as('logs');
@@ -430,31 +523,24 @@ describe('task_reply', () => {
     expect(await errorOf(call('task_reply', { taskId: 'T-1', message: 'more' }))).toMatch(/UnsupportedOperationError/);
   });
 
-  test('never nudges the orchestrator when a worker task to it gets a reply from it', async () => {
+  test('keeps nothing for the orchestrator when a worker task to it gets a reply from it', async () => {
     as('api');
     const [r] = await call('task_send', { to: 'orchestrator', message: 'q' });
-    sent.length = 0;
     as('orchestrator');
     expect(await errorOf(call('task_reply', { taskId: r.taskId, message: 'x' }))).toMatch(/assignee/);
-    expect(sent).toEqual([]);
+    expect(unread('orchestrator')).toEqual([]);
   });
 });
 
 describe('task_cancel', () => {
   beforeEach(async () => {
     await call('task_send', { to: 'api', message: 'build it' });
-    sent.length = 0;
   });
 
-  test('cancels and nudges the assignee with the reason', async () => {
+  test('cancels and keeps the cancellation unread for the assignee', async () => {
     const r = await call('task_cancel', { taskId: 'T-1', reason: 'plans changed' });
-    expect(r).toEqual({ taskId: 'T-1', state: 'canceled', nudged: true });
-    expect(sent).toEqual([{ sessionId: API, text: '[from orchestrator] T-1 canceled: plans changed. Stop work on it.' }]);
-  });
-
-  test('says when no reason was given', async () => {
-    await call('task_cancel', { taskId: 'T-1' });
-    expect(sent[0].text).toBe('[from orchestrator] T-1 canceled: no reason given. Stop work on it.');
+    expect(r).toEqual({ taskId: 'T-1', state: 'canceled', nudged: false, queued: true });
+    expect(unread('api')).toEqual(['T-1']);
   });
 
   test('only the sender and the orchestrator may cancel; a finished task is TaskNotCancelableError', async () => {
@@ -468,16 +554,14 @@ describe('task_cancel', () => {
   test('a worker sender cancels its own task', async () => {
     as('web');
     const [r] = await call('task_send', { to: 'api', message: 'peer' });
-    sent.length = 0;
     expect((await call('task_cancel', { taskId: r.taskId })).state).toBe('canceled');
-    expect(sent[0].text).toMatch(/^\[from web\] T-2 canceled/);
+    expect(unread('api')).toContain('T-2');
   });
 });
 
 describe('task_wait', () => {
   beforeEach(async () => {
     await call('task_send', { to: ['api', 'web'], message: 'go' });
-    sent.length = 0;
   });
 
   test('returns when a watched task changes, with a compact result and a cursor', async () => {
@@ -498,7 +582,7 @@ describe('task_wait', () => {
   test('wakes during the wait when a change arrives', async () => {
     let polls = 0;
     service = new TaskService({
-      store, projects, events: log, send: async () => [], now: () => clock,
+      store, projects, events: log, now: () => clock,
       sleep: async (ms) => {
         clock += ms;
         if (++polls === 3) { const p = label; as('web'); await call('task_update', { taskId: 'T-2', state: 'working' }); as(p); }
@@ -599,7 +683,7 @@ describe('task_wait', () => {
   test('returnWhen all still notices tasks finishing during the wait', async () => {
     let polls = 0;
     service = new TaskService({
-      store, projects, events: log, send: async () => [], now: () => clock,
+      store, projects, events: log, now: () => clock,
       sleep: async (ms) => {
         clock += ms;
         if (++polls === 5) {
@@ -663,6 +747,19 @@ describe('task_wait', () => {
     expect((await call('task_wait', { cursor: ww.cursor, timeoutSeconds: 2 })).attention[0]).toMatchObject({ label: 'api', kind: 'stalled', tasks: [peer.taskId] });
   });
 
+  test('unread attention names the tasks the worker did not read, even a finished one it sent', async () => {
+    as('api');
+    await call('task_update', { taskId: 'T-1', state: 'completed', message: 'done' });
+    as('web');
+    const [mine] = await call('task_send', { to: 'api', message: 'ask' });
+    as('api');
+    await call('task_update', { taskId: mine.taskId, state: 'completed', message: 'answered' });
+    as('orchestrator');
+    const w = await call('task_wait', { timeoutSeconds: 0 });
+    log.append('team', 'worker.attention', { projectId: 'team', label: 'web', sessionId: WEB, kind: 'unread', state: 'idle', reason: mine.taskId, taskIds: [mine.taskId], confidence: 'confirmed' });
+    expect((await call('task_wait', { cursor: w.cursor, timeoutSeconds: 2 })).attention).toEqual([{ label: 'web', kind: 'unread', reason: mine.taskId, tasks: [mine.taskId] }]);
+  });
+
   test('shows the stalled flag the monitor set', async () => {
     const w = await call('task_wait', { timeoutSeconds: 0 });
     store.update('team', 'T-1', { by: 'system', stalled: true, stallNudged: true });
@@ -677,7 +774,7 @@ describe('task_wait', () => {
 
   test('a cursor from before the log was trimmed is flagged', async () => {
     const small = new EventLog(home, { max: 3, keep: 2 });
-    service = new TaskService({ store, projects, events: small, send: async () => [], now: () => clock, sleep: async ms => { clock += ms; } });
+    service = new TaskService({ store, projects, events: small, now: () => clock, sleep: async ms => { clock += ms; } });
     const cursor = (await call('task_wait', { timeoutSeconds: 0 })).cursor;
     for (let i = 0; i < 5; i++) small.append('team', 'worker.attention', { label: 'api' });
     const r = await call('task_wait', { cursor, timeoutSeconds: 0 });
@@ -701,7 +798,6 @@ describe('task_list', () => {
     await call('task_update', { taskId: 'T-2', state: 'working' });
     as('orchestrator');
     await call('task_update', { taskId: 'T-4', state: 'completed', message: 'done', artifacts: [{ name: 'note', text: 'hi' }] });
-    sent.length = 0;
   });
 
   const touch = (taskId: string, mtimeSeconds: number) => {
@@ -830,13 +926,11 @@ describe('remote members', () => {
   let calls: Array<[string, unknown]>;
   let reply: { send: (body: Result) => unknown; reply: (body: Result) => unknown; cancel: (body: Result) => unknown };
   let gateway: RemoteGateway;
-  let nudges: OutgoingMessage[];
   const card = { name: 'Remote Researcher', description: 'Looks things up', supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], version: '1.0.0', capabilities: {}, defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [{ id: 'r', name: 'R', description: 'R', tags: ['r'] }] };
 
   beforeEach(() => {
     projects.addRemoteMember('team', { label: 'helper', role: 'Researcher', cardUrl: 'http://remote.example/helper/.well-known/agent-card.json', card });
     calls = [];
-    nudges = [];
     reply = {
       send: (body: Result) => {
         const task = store.create('team', { from: body.from, to: body.to, message: body.message, idPrefix: 'R', contextId: body.contextId, remote: { label: body.to, taskId: 'rt-1', cardUrl: 'http://x' } });
@@ -851,20 +945,21 @@ describe('remote members', () => {
       reply: async (body: Result) => { calls.push(['reply', body]); return reply.reply(body); },
       cancel: async (body: Result) => { calls.push(['cancel', body]); return reply.cancel(body); },
     } as unknown as RemoteGateway;
-    service = new TaskService({ store, projects, events: log, gateway, send: async (messages: OutgoingMessage[]) => { nudges.push(...messages); return messages.map((m: Result) => ({ sessionId: m.sessionId, ok: true })); } });
+    service = new TaskService({ store, projects, events: log, gateway });
   });
 
-  test('task_send goes to the gateway, creates R-1 and never nudges', async () => {
+  test('task_send goes to the gateway, creates R-1 and has no mail', async () => {
     const result = await call('task_send', { to: 'helper', message: 'Find the capital of France' });
     expect(result).toEqual([{ taskId: 'R-1', to: 'helper', nudged: false }]);
     expect(calls).toEqual([['send', { projectId: 'team', from: 'orchestrator', to: 'helper', message: 'Find the capital of France', contextId: CONTEXT }]]);
-    expect(nudges).toEqual([]);
+    expect(unread('helper')).toEqual([]);
   });
 
   test('task_send to a pane and a remote member in one call', async () => {
     const result = await call('task_send', { to: ['api', 'helper'], message: 'both' });
     expect(result.map((r: Result) => [r.to, r.taskId])).toEqual([['api', 'T-1'], ['helper', 'R-1']]);
-    expect(nudges.map((n) => n.sessionId)).toEqual([API]);
+    expect(unread('api')).toEqual(['T-1']);
+    expect(unread('helper')).toEqual([]);
   });
 
   test("an error from the gateway is that recipient's error", async () => {
@@ -893,7 +988,7 @@ describe('remote members', () => {
     reply.cancel = (body) => { store.update('team', body.taskId, { by: body.from, state: 'TASK_STATE_CANCELED', message: body.reason }); };
     expect(await call('task_cancel', { taskId: 'R-1', reason: 'not needed' })).toEqual({ taskId: 'R-1', state: 'canceled', nudged: false });
     expect(calls).toEqual([['cancel', { projectId: 'team', from: 'orchestrator', taskId: 'R-1', reason: 'not needed' }]]);
-    expect(nudges).toEqual([]);
+    expect(unread('helper')).toEqual([]);
   });
 
   test('the local rules still apply before anything goes out', async () => {

@@ -56,7 +56,7 @@ Project ─► Task         from, to, state, messages, artifacts
 Project ─► Event log    task.updated | worker.attention
 ```
 
-On disk under home: `projects.json`, and per project `TEAM.md`, `context.json`, `agents/<label>/agent-card.json`, `tasks/`, `events.jsonl`, `briefs/`, `a2a/{tokens,members}.json`; plus `a2a/daemon.json`.
+On disk under home: `projects.json`, and per project `TEAM.md`, `context.json`, `agents/<label>/agent-card.json`, `tasks/`, `mail.json`, `events.jsonl`, `briefs/`, `a2a/{tokens,members}.json`; plus `a2a/daemon.json`.
 
 The registered members are `Project.sessions` (persisted key); the orchestrator is not in that list, so use `membersOf()`, `findMemberByLabel()` and `findMemberBySessionId()` instead of searching it.
 
@@ -68,7 +68,7 @@ Layers, lowest first; a folder imports only from itself and earlier folders:
 
 `shared` → `protocol` → `terminal` → `projects` → `events` → `auth` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
 
-A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts`, `a2a/daemon.ts` (run as a script, so not in the `a2a` barrel), `eval/cli.ts`.
+A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts`, `a2a/daemon.ts` and `a2a/stopHook.ts` (run as scripts, so not in the `a2a` barrel; the second is the Stop hook of Claude workers, see [a2a](a2a.md)), `eval/cli.ts`.
 
 | Folder | Purpose | Main exports of its `index.ts` |
 | --- | --- | --- |
@@ -78,9 +78,9 @@ A folder's public interface is its `index.ts`. Other folders import only that, a
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `Project`, `Member`, member and card helpers |
 | `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, member token functions |
-| `tasks/` | Task storage and rules, delivery to panes, the worker monitor. | `TaskStore`, `TaskService`, `WorkerMonitor`, `Caller`, sender marks, views |
+| `tasks/` | Task storage and rules, the mailbox of unread tasks (`MailBox`), the worker monitor that delivers pointers to idle panes. | `TaskStore`, `TaskService`, `MailBox`, `WorkerMonitor`, `Caller`, sender marks, views |
 | `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, the opencode caller functions |
-| `a2a/` | The A2A server and client and the daemon. | `ensureDaemon`, `addRemoteAgent`, `errorNameFor` |
+| `a2a/` | The A2A server and client and the daemon. | `ensureDaemon`, `addRemoteAgent`, `errorNameFor`, `stopHookCommand` |
 | `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `runTool`, `listTools`, `SERVER_INSTRUCTIONS`, tool errors, tracing |
 | `eval/` | The eval grader. | none: nothing imports it, `cli.ts` is a bin |
 
@@ -98,8 +98,8 @@ If a request carries a `task`, the flow waits for the agents to settle and sends
 
 `TaskTools` works out the caller from the calling pane, reads its member token, and finds the daemon (`ensureDaemon` starts one if none is running). It posts an A2A `SendMessage` to the worker's member URL with the token as a bearer credential.
 
-In the daemon, the A2A server resolves the token to the sender's label and passes the call to `TaskService`. For a pane worker, `TaskService` creates the task in `TaskStore`, which also logs a `task.updated` event. It then nudges the worker: `SessionIO` types `[from orchestrator] T-7: <summary>` into its pane. For a remote agent, the gateway sends the task over A2A instead and mirrors it as an `R-n` task. The result returns to the caller as the tool result.
+In the daemon, the A2A server resolves the token to the sender's label and passes the call to `TaskService`. For a pane worker, `TaskService` creates the task in `TaskStore`, which also logs a `task.updated` event. It then records the change as unread mail for the worker (`MailBox`, `mail.json`); nothing is typed. For a remote agent, the gateway sends the task over A2A instead and mirrors it as an `R-n` task. The result returns to the caller as the tool result.
 
-The worker's own `iterm-mcp` process then calls `task_get` and `task_update`, which go to the daemon's executor API with the worker's member token. `TaskService` applies each change and logs another event. If the worker goes quiet, `WorkerMonitor` nudges once, then flags the task stalled.
+The worker's own `iterm-mcp` process then calls `task_get` and `task_update`, which go to the daemon's executor API with the worker's member token. `TaskService` applies each change and logs another event. Reading a task (`task_get`, `task_list`, `task_wait`) clears its mail. `WorkerMonitor` polls the panes and, once a pane is confirmed idle, delivers one pointer for everything pending, by Stop hook (Claude), hidden message (opencode) or typing (fallback). A task still unread after two pointers or ten minutes raises `worker.attention` `unread`; an idle worker with an open task it did not update gets one reminder, then the task is flagged stalled.
 
 The orchestrator learns of changes through `task_wait` (answered by `TaskWaiter`), or under opencode through a subscribed `task.updated` event pushed by `EventHub`. Its pane is never typed into.

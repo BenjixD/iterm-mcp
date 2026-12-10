@@ -3,11 +3,14 @@ import { AgentPanes, normalizeSessionId, SessionIO, SessionManager } from '../..
 import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, type TaskSendOutcome } from '../../agents/index.js';
 import { parseSkills, ProjectStore } from '../../projects/index.js';
 import TaskTools from "../TaskTools.js";
-import { addRemoteAgent } from '../../a2a/index.js';
+import { addRemoteAgent, stopHookCommand } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
-import { optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
+import { hiddenRemindersEnabled, optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
+
+/** A launcher whose Claude workers get the Stop hook, unless hidden reminders are off. */
+const newLauncher = () => new AgentLauncher(undefined, undefined, undefined, undefined, hiddenRemindersEnabled() ? stopHookCommand : undefined);
 
 /** How long launch_agents waits for a launched agent to take over its pane's foreground before it holds the task back. */
 const AGENT_START_WAIT_MS = 20_000;
@@ -33,7 +36,7 @@ export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
     ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }) }))
     : [];
-  const launcher = new AgentLauncher();
+  const launcher = newLauncher();
   const flow = await launchFanout(entries, {
     layout: parseLayout(args.layout),
     addTo: normalizeSessionId(args.addTo),
@@ -87,7 +90,7 @@ function fanoutReply(flow: FanoutResult, registered: boolean): string {
 
 export const launchAgent: Handler = async (args) => {
   const sessionId = requireSessionId(args);
-  const result = await new AgentLauncher().launch(toLaunchOptions(args));
+  const result = await newLauncher().launch(toLaunchOptions(args));
   if (result.problem) {
     return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.member ? `\nRegistered in project ${args.projectId}.` : ""}`);
   }
@@ -96,7 +99,7 @@ export const launchAgent: Handler = async (args) => {
 
 export const relaunchAgent: Handler = async (args) => {
   const sessionId = requireSessionId(args);
-  const result = await new AgentLauncher().relaunch({
+  const result = await newLauncher().relaunch({
     sessionId,
     projectId: optionalString(args.projectId),
     model: optionalString(args.model),

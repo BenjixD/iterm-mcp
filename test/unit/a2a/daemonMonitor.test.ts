@@ -6,7 +6,8 @@ import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import EventLog from '../../../src/events/EventLog.js';
-import WorkerMonitor, { stallNudgeText } from '../../../src/tasks/WorkerMonitor.js';
+import WorkerMonitor from '../../../src/tasks/WorkerMonitor.js';
+import { mailText } from '../../../src/tasks/MailBox.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
 import { approvalScreen, box } from '../../helpers/opencodeScreens.js';
 import { until } from '../../helpers/until.js';
@@ -25,7 +26,7 @@ let daemons: Array<Awaited<ReturnType<typeof startDaemon>>>;
 let savedEnv: { s: string | undefined };
 
 const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) => {
-  const d = await startDaemon({ home, port: 0, createGateway: noGateway, liveMembers: async () => false, idleMs: 60_000, ...options });
+  const d = await startDaemon({ home, port: 0, createGateway: noGateway, liveMembers: async () => false, agentPanes: false, idleMs: 60_000, ...options });
   daemons.push(d);
   return d;
 };
@@ -71,7 +72,7 @@ describe('the monitor in the daemon', () => {
     await start({ monitor, monitorPollMs: 10 });
     const flagged = () => (store.get('team', task.id)!.metadata![TEAM_EXTENSION_URI] as { stalled?: boolean }).stalled === true;
     expect(await until(flagged)).toBe(true);
-    expect(typed).toEqual([{ sessionId: 'W1', text: stallNudgeText(task.id) }]);
+    expect(typed).toEqual([{ sessionId: 'W1', text: mailText([], [task.id]) }]);
     expect(attention()).toEqual([expect.objectContaining({ kind: 'stalled', label: 'api', reason: task.id })]);
     expect(log.entries('team').filter(e => e.name === 'task.updated').at(-1)!.data).toMatchObject({ taskId: task.id, by: 'system', stalled: true });
   });

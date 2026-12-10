@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import type { RunAppleScript } from '../../../src/terminal/applescript.js';
+import { shellQuote, stopHookSettings } from '../../../src/agents/commandLine.js';
 
 
 
@@ -85,6 +86,40 @@ describe('AgentLauncher', () => {
 
     expect(store.get(project.id)!.sessions[0]).toMatchObject({
       sessionId: 'ABC-1', label: 'API Auth', kind: 'agent', workingDirectory: home, briefPath: result.briefPath,
+    });
+  });
+
+  describe('the stop hook of a project worker', () => {
+    const stopHookFor = (hookHome: string, projectId: string, label: string) => ({ command: '/bin/node', args: ['/x/a2a/stopHook.js', hookHome, projectId, label] });
+    const opencode = { createSession: async () => {}, listModels: async () => [] };
+    const launch = async (extra: Record<string, unknown> = {}, hookFor: typeof stopHookFor | undefined = stopHookFor) => {
+      const project = store.create({ name: 'Team' });
+      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode, hookFor);
+      return launcher.launch({ sessionId: 'H1', workingDirectory: home, label: 'api', projectId: project.id, ...extra });
+    };
+
+    test('claude gets what the caller supplies through --settings, with the home, project and label', async () => {
+      const { commandLine } = await launch();
+      const settings = JSON.parse(/--settings '(.*?)'( |$)/.exec(commandLine)![1]);
+      const [hook] = settings.hooks.Stop[0].hooks;
+      expect(hook).toMatchObject({ type: 'command', command: '/bin/node', args: ['/x/a2a/stopHook.js', home, 'team', 'api'] });
+      expect(commandLine).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Team · api' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
+    });
+
+    test('not for a worker outside a project, for opencode, or when the caller supplies none', async () => {
+      const launcher = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode, stopHookFor);
+      expect((await launcher.launch({ sessionId: 'H2', workingDirectory: home })).commandLine).not.toContain('--settings');
+      expect((await launch({ sessionId: 'H3', command: 'opencode' })).commandLine).not.toContain('--settings');
+      expect((await launch({ sessionId: 'H4', label: 'web' }, undefined)).commandLine).toContain('--settings');
+      const none = new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, opencode);
+      const project = store.create({ name: 'Other' });
+      expect((await none.launch({ sessionId: 'H6', workingDirectory: home, label: 'web', projectId: project.id })).commandLine).not.toContain('--settings');
+    });
+
+    test("is left out when the caller's own --settings is in extraArgs", async () => {
+      const { commandLine } = await launch({ sessionId: 'H5', extraArgs: '--settings /my/settings.json' });
+      expect(commandLine.match(/--settings/g)).toHaveLength(1);
+      expect(commandLine).toContain('--settings /my/settings.json');
     });
   });
 

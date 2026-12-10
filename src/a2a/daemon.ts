@@ -5,8 +5,9 @@ import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'no
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { membersOf, ProjectStore } from '../projects/index.js';
-import { defaultHome, writeFileAtomic } from '../shared/index.js';
-import { TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
+import { defaultHome, hiddenRemindersEnabled, writeFileAtomic } from '../shared/index.js';
+import { postOpencodeSynthetic } from '../agents/index.js';
+import { MailBox, type MonitorDeps, TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
 import { EventLog } from '../events/index.js';
 import { AgentPanes, defaultRunner, type OutgoingMessage, PaneRead, readPanes, type SendResult, SessionManager } from '../terminal/index.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/index.js';
@@ -36,8 +37,20 @@ export interface DaemonOptions {
   createGateway?: CreateRemoteGateway;
   /** True while a project still has live members. Default: an agent pane of a project is open in iTerm. */
   liveMembers?: () => Promise<boolean>;
-  /** Types the nudges. Default: SessionIO.send. */
+  /** Types the pointers the monitor delivers. Default: SessionIO.send. */
   send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  /**
+   * Delivers a pointer to an opencode agent as a hidden message instead of
+   * typing it (see WorkerMonitor). Default: opencode's synthetic message,
+   * unless ITERM_MCP_HIDDEN_REMINDERS=0; `false` always types.
+   */
+  deliverHidden?: MonitorDeps['deliverHidden'] | false;
+  /**
+   * Tells whether the agent of a pane has quit (a shell runs there), for task
+   * results and the monitor. Default: looks at the panes in iTerm (none when
+   * ITERM_MCP_TEST_SCREENS fakes the panes); `false` never looks.
+   */
+  agentPanes?: Pick<AgentPanes, 'exited' | 'exitedMany'> | false;
   pollMs?: number;
   holdMs?: number;
   now?: () => number;
@@ -100,13 +113,22 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
  * ITERM_MCP_TEST_SCREENS names a directory whose files are the panes, named by
  * session id.
  */
-function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, send?: DaemonOptions['send']): WorkerMonitor {
-  const fake = process.env.ITERM_MCP_TEST_SCREENS;
-  const agentPanes = new AgentPanes();
+function defaultMonitor(
+  { projects, events, tasks, mail, now, fake, agentPanes, hidden, send }: {
+    projects: ProjectStore; events: EventLog; tasks: TaskStore; mail: MailBox; now: () => number;
+    /** The directory of fake panes, if any. */
+    fake?: string;
+    agentPanes?: Pick<AgentPanes, 'exitedMany'>;
+    hidden?: MonitorDeps['deliverHidden'];
+    send?: DaemonOptions['send'];
+  },
+): WorkerMonitor {
   return new WorkerMonitor({
     store: projects,
     log: events,
     tasks,
+    mail,
+    now,
     readScreens: fake
       ? async ids => new Map(ids.map((id): [string, PaneRead] => {
         try {
@@ -116,9 +138,25 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
         }
       }))
       : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
-    ...(fake ? {} : { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) }),
+    ...(agentPanes ? { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) } : {}),
+    ...(hidden ? { deliverHidden: hidden } : {}),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
+  }, {
+    ...(positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) ? { unreadPushes: positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) } : {}),
+    ...(positiveNumber(process.env.ITERM_MCP_UNREAD_SECS) ? { unreadMs: positiveNumber(process.env.ITERM_MCP_UNREAD_SECS)! * 1000 } : {}),
   });
+}
+
+/** An opencode agent takes a pointer as a hidden message; any other agent has none, so it is typed. */
+const opencodeHidden: NonNullable<MonitorDeps['deliverHidden']> = async (agent, text, label) => {
+  if (!agent.agentSessionId) return false;
+  await postOpencodeSynthetic(agent.agentSessionId, text, label);
+  return true;
+};
+
+function positiveNumber(value: string | undefined): number | undefined {
+  const n = Number(value);
+  return value !== undefined && Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 function preferredPort(home: string, options: DaemonOptions): { port: number; explicit: boolean } {
@@ -209,9 +247,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const events = new EventLog(home);
     const store = new TaskStore(home);
     gateway = (options.createGateway ?? createRemoteGateway)({ home, ...(options.now ? { now: options.now } : {}) });
+    const now = options.now ?? Date.now;
+    const mail = new MailBox(home, now);
+    const fakeScreens = process.env.ITERM_MCP_TEST_SCREENS;
+    const agentPanes = options.agentPanes === false || fakeScreens ? undefined : options.agentPanes ?? new AgentPanes();
+    const hidden = options.deliverHidden === false || fakeScreens || !hiddenRemindersEnabled() ? undefined : options.deliverHidden ?? opencodeHidden;
     const service = new TaskService({
-      store, projects, events, gateway,
-      ...(options.send ? { send: options.send } : {}),
+      store, projects, events, gateway, mail,
+      ...(agentPanes ? { agentExited: (sessionId: string) => agentPanes.exited(sessionId) } : {}),
     });
     const adminToken = randomBytes(24).toString('hex');
     server = createA2AServer({ home, service, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
@@ -226,7 +269,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
 
     const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
     const idleMs = options.idleMs ?? IDLE_MS;
-    const now = options.now ?? Date.now;
     let stopping: Promise<void> | undefined;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -246,7 +288,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     };
 
     if (options.monitor !== false) {
-      const monitor = options.monitor ?? defaultMonitor(projects, events, store, options.send);
+      const monitor = options.monitor ?? defaultMonitor({ projects, events, tasks: store, mail, now, fake: fakeScreens, agentPanes, hidden, send: options.send });
       monitorTimer = startMonitorPolling(monitor, options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || DEFAULT_MONITOR_POLL_MS));
     }
 

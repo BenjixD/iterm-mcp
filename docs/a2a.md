@@ -18,15 +18,19 @@ pane (model) ──task_* tool──▶ iterm-mcp process ──A2A JSON-RPC / e
 
 States are the A2A ones (`TASK_STATE_*` on the wire); the tools show short names (`input-required`). The caller is always the member whose pane makes the call, never a tool argument. Ids are `T-<n>`, or `R-<n>` for a task mirrored from a remote agent. A task keeps its project's `contextId` unless the sender gives another.
 
-**Nudges.** Claude Code and opencode only start a turn when text is submitted, so a change the other side must act on also types one line into its pane: `[from orchestrator] T-7: <summary>`. Nothing is typed into a pane that shows a shell (the agent quit), and never into the orchestrator's pane: it learns through `task_wait` or `task.updated` events ([events](events.md)). Results report what happened (`nudged`, `error?`, `exited?`, `delivered: "events"`).
+**Mail.** A change the other side must act on (a new task, a reply, a cancel, or a worker's question or result to the sender) is recorded as unread mail for that member in `projects/<id>/mail.json`; only the daemon writes it. Nothing is typed when the change is made, so a send result says `nudged: false, queued: true`. A member's mail is cleared when it reads the task: `task_get`, a `task_list` page, `task_wait`, or the A2A `GetTask` and `ListTasks`.
 
-**Stalled tasks.** If an agent goes idle on an open task without updating it, the monitor nudges it once, then flags the task `stalled` and raises `worker.attention`.
+**Pointers.** Text typed into a working pane would land in the middle of its turn, so the monitor ([events](events.md)) waits until the pane is confirmed idle (two polls, 4 s apart). It then delivers one line for everything the pane has pending, with ids and no task text: `[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`. A Claude worker is started with a Stop hook (`build/a2a/stopHook.js`, passed with `--settings`) that asks the daemon when a turn ends and, if there is a pointer, blocks the stop with it, so the model gets it without anything typed. An opencode worker gets it as a hidden message (opencode's synthetic message, queued behind its turn). A pane that has neither, or where that fails, is typed into, only when idle. `ITERM_MCP_HIDDEN_REMINDERS=0` turns the hook and the hidden message off. The orchestrator's pane is never typed into (it learns through `task_wait` or `task.updated` events), nor a pane that shows a shell. Results report what happened (`nudged`, `queued`, `error?`, `exited?`, `delivered: "events"`).
+
+**Unread.** A task still unread after two pointers (`ITERM_MCP_UNREAD_PUSHES`) or ten minutes (`ITERM_MCP_UNREAD_SECS`) raises `worker.attention` `unread` once, naming the tasks; `task_wait` returns it as `attention`. If the agent has exited, it is raised at once.
+
+**Stalled tasks.** If an agent goes idle on an open task without updating it, it gets one reminder (`[iterm-mcp] T-7 is open and you stopped: task_update it`, in the same line as any pointer; for a Claude worker, once per unchanged state through the Stop hook), then the task is flagged `stalled` and `worker.attention` is raised.
 
 Files, under `$ITERM_MCP_HOME/projects/<id>/`: `tasks/<taskId>.json` (one A2A Task each), `events.jsonl` (see [events](events.md)), `a2a-log.md` (one line per change; the `iterm-fanout` skill can show it with `tail -f`).
 
 ## The daemon
 
-`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), nudges panes, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes.
+`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), keeps unread mail and points idle panes at it, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes.
 
 ## The A2A binding
 

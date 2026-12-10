@@ -64,7 +64,7 @@ than ~60 s in a turn**: you can't hear the user while a call waits.
 No MCP events there, so poll in rounds: `task_wait` (at most 60 s), handle what
 comes back, call again with the returned `cursor`. It returns changed tasks
 (`state`, `lastMessage`, `artifacts`) and an `attention` entry when a worker is
-stuck (a prompt, a crash, a stalled task). A task with `to: "orchestrator"` is a
+stuck (a prompt, a crash, a stalled or unread task). A task with `to: "orchestrator"` is a
 worker's message to you, whatever its state (usually `submitted`): handle it.
 Answer the user's messages first; post a one-line progress note every few
 rounds.
@@ -94,7 +94,8 @@ into your pane; it arrives as a `task.updated` event with `to: "orchestrator"`.
    ```
 
    `worker.attention` covers permission/trust prompts, an unusable model, a
-   crashed or stopped agent, and a task gone quiet (`kind: "stalled"`).
+   crashed or stopped agent, a task gone quiet (`kind: "stalled"`), and tasks a
+   worker never read (`kind: "unread"`).
 3. **Health timer** (opencode doesn't restart an exited local MCP server, and no
    events arrive until it's reconnected):
 
@@ -134,7 +135,10 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
   check with the user, then `set_project_context` and tell workers to re-read
   the team file.
 - **`stalled`:** `wait_for_sessions` for a prompt or crash, then `task_reply` to
-  nudge; report it if still stalled.
+  ask where it is (the worker is pointed at it); report it if still stalled.
+- **`unread`:** the worker has not read the named tasks (`reason`) after two
+  pointers or ten minutes: read its pane, then `relaunch_agent` if the agent
+  is stuck or gone.
 - **`approval`:** tell the user in one line per pane which pane (row, column,
   label) and the prompt's first line, e.g. "p2 (row 1, col 0) is asking to run
   `jot -r 1 1 10`; answer it in that pane." Never answer it yourself or wait.

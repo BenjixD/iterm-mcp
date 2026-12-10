@@ -11,7 +11,7 @@ import {
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { renderBrief } from './brief.js';
-import { buildCommandLine } from './commandLine.js';
+import { buildCommandLine, type StopHook } from './commandLine.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
@@ -123,6 +123,9 @@ export type LaunchOutcome =
   | { ok: true; result: LaunchResult }
   | { ok: false; sessionId: string; label?: string; error: string; state?: string; launched?: true };
 
+/** The Stop hook for a worker: given the state home, the project id and the label. */
+type StopHookFor = (home: string, projectId: string, label: string) => StopHook | undefined;
+
 export default class AgentLauncher {
   private store: ProjectStore;
   private io: SessionIO;
@@ -131,6 +134,8 @@ export default class AgentLauncher {
   private timing: LaunchTiming;
   private watcher: BriefWatcher;
   private opencode: OpencodeOps;
+  /** The Stop hook a Claude worker of a project is started with, so reminders reach the model as its turn ends instead of being typed. None: no hook. */
+  private stopHookFor?: StopHookFor;
   /** Brief deliveries of the Claude agents started by this launcher, by pane (kept once done); callers and tests can wait for them. */
   readonly deliveries = new Map<string, Promise<boolean>>();
 
@@ -144,7 +149,9 @@ export default class AgentLauncher {
     runner?: RunAppleScript,
     timing: LaunchTiming = {},
     opencode: Partial<OpencodeOps> = {},
+    stopHookFor?: StopHookFor,
   ) {
+    this.stopHookFor = stopHookFor;
     this.store = store;
     this.io = new SessionIO(runner);
     this.panes = new SessionManager(runner);
@@ -442,6 +449,7 @@ export default class AgentLauncher {
     const commandLine = buildCommandLine({
       workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle,
       addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model,
+      stopHook: project && kind === 'claude' ? this.stopHookFor?.(this.store.home, project.id, label) : undefined,
     });
 
     // Recorded before the agent starts, so its first call is already traceable.

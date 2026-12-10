@@ -5,7 +5,7 @@ The server implements the [MCP Events extension](https://modelcontextprotocol.io
 | Event | When | `data` |
 | --- | --- | --- |
 | `task.updated` | A task is created or changed: new task, state change, reply, artifact, or flagged stalled. | `projectId`, `taskId`, `contextId`, `status`, `from`, `to`, `by`, `summary?`, `artifacts?`, `stalled?` |
-| `worker.attention` | A worker needs someone: a permission or trust prompt, an unusable model, an exited or stopped agent, or a stalled task (`kind: "stalled"`). | `projectId`, `label`, `sessionId`, `kind`, `state`, `reason?`, `confidence` |
+| `worker.attention` | A worker needs someone: a permission or trust prompt, an unusable model, an exited or stopped agent, a stalled task (`kind: "stalled"`), or tasks the worker has left unread after two pointers or ten minutes (`kind: "unread"`, `taskIds` lists them). | `projectId`, `label`, `sessionId`, `kind`, `state`, `reason?`, `taskIds?`, `confidence` |
 
 Types: `src/events/types.ts`; the schemas the server advertises: `src/events/EventHub.ts`.
 

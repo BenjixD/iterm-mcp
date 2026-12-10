@@ -36,7 +36,7 @@ iTerm halves a pane on every split: grids of 1, 2 or 4 columns come out even, 3 
 | `relaunch_agent` | Quit the agent in a pane and start it again from the same brief, optionally on another model. For a worker whose model is unavailable, whose brief never went in, or that should start over. |
 | `set_agent_model` | Switch a running worker's model in place, now or `after-task`. |
 
-Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestrator's context, the roster and the task rules, rewritten whenever the project changes. Messages the server types into an agent's pane start with the sender, from the registry and not from the model: `[from orchestrator]`, or `[from p2] T-7: <summary>` for a task nudge.
+Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestrator's context, the roster and the task rules, rewritten whenever the project changes. Messages the server types into an agent's pane start with the sender, from the registry and not from the model: `[from orchestrator]`. Task reminders are pointers, `[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`, with ids only; the sender is in the task.
 
 ### Launching agents
 

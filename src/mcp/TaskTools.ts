@@ -249,6 +249,7 @@ function nudgeOf(result: Json): NudgeResult {
   const nudge = (result.nudge ?? {}) as Json;
   return {
     nudged: nudge.nudged === true,
+    ...(nudge.queued === true ? { queued: true as const } : {}),
     ...(typeof nudge.error === 'string' ? { error: nudge.error } : {}),
     ...(typeof nudge.warning === 'string' ? { warning: nudge.warning } : {}),
     ...(typeof nudge.reason === 'string' ? { reason: nudge.reason } : {}),

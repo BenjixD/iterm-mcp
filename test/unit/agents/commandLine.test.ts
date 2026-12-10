@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { buildCommandLine, shellQuote } from '../../../src/agents/commandLine.js';
+import { buildCommandLine, shellQuote, stopHookSettings } from '../../../src/agents/commandLine.js';
 
 const build = (workingDirectory: string, command: string, extraArgs?: string, briefPath?: string, paneTitle?: string, addDir?: string) =>
   buildCommandLine({ workingDirectory, command, extraArgs, briefPath, paneTitle, addDir, env: {} });
@@ -51,6 +51,29 @@ describe('buildCommandLine', () => {
       .toBe(`cd '/r' && opencode --session 'ses_abc' --prompt "$(cat '/b.md')"`);
     expect(buildCommandLine({ workingDirectory: '/r', command: 'claude', agentSessionId: 'ses_abc', env: {} }))
       .toBe(`cd '/r' && claude`);
+  });
+});
+
+describe('buildCommandLine stop hook', () => {
+  const stopHook = { command: '/usr/bin/node', args: ['/b/a2a/stopHook.js', "/h o'me", 'team', 'api'] };
+
+  test('claude gets a Stop hook in --settings, quoted for the shell', () => {
+    const line = buildCommandLine({ workingDirectory: '/r', command: 'claude', stopHook, env: {} });
+    expect(line).toBe(`cd '/r' && claude --settings ${shellQuote(stopHookSettings(stopHook))}`);
+    expect(JSON.parse(stopHookSettings(stopHook))).toEqual({
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: '/usr/bin/node', args: stopHook.args, timeout: 5 }] }] },
+    });
+  });
+
+  test('not for other commands, and not when extraArgs has its own --settings', () => {
+    expect(buildCommandLine({ workingDirectory: '/r', command: 'opencode', stopHook, env: {} })).toBe(`cd '/r' && opencode`);
+    expect(buildCommandLine({ workingDirectory: '/r', command: 'claude', extraArgs: '--settings /s.json', stopHook, env: {} })).toBe(`cd '/r' && claude --settings /s.json`);
+    expect(buildCommandLine({ workingDirectory: '/r', command: 'claude', extraArgs: '--setting-sources user', stopHook, env: {} })).toContain(`--settings '{`);
+  });
+
+  test('comes before extraArgs and the brief', () => {
+    const line = buildCommandLine({ workingDirectory: '/r', command: 'claude', extraArgs: '--permission-mode plan', briefPath: '/b.md', stopHook, env: {} });
+    expect(line).toMatch(/claude --settings '.*' --permission-mode plan -- "\$\(cat '\/b\.md'\)"$/);
   });
 });
 
