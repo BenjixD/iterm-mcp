@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { orchestratorPane } from '../../../src/mcp/handlers/orchestratorPane.js';
+import { orchestratorPane, ownPane } from '../../../src/mcp/handlers/orchestratorPane.js';
 import { planningNote } from '../../../src/mcp/handlers/panes.js';
 
 const deps = (over: Partial<Parameters<typeof orchestratorPane>[1]> = {}) => ({
@@ -52,6 +52,26 @@ describe('orchestratorPane', () => {
 
   test('a passed pane is trusted under Claude Code', async () => {
     expect(await orchestratorPane('MINE', deps({ ownPane: () => 'OWN' }))).toEqual({ pane: 'MINE' });
+  });
+});
+
+describe('ownPane', () => {
+  const opencode = (source: string | undefined, own: string | undefined) => deps({ agentSessionId: () => 'ses_1', ownPane: () => own, source: () => source });
+
+  test('Claude Code: the pane of the environment', () => {
+    expect(ownPane(deps({ ownPane: () => 'OWN' }))).toEqual({ pane: 'OWN' });
+  });
+
+  test('opencode: certain for registry and title, guessed for focus', () => {
+    expect(ownPane(opencode('registry', 'P'))).toEqual({ pane: 'P' });
+    expect(ownPane(opencode('title', 'P'))).toEqual({ pane: 'P' });
+    expect(ownPane(opencode('focus', 'P'))).toEqual({ pane: 'P', guessed: true });
+  });
+
+  test('opencode: unknown is no pane, never the service\'s environment pane', () => {
+    expect(ownPane(opencode('none', undefined))).toEqual({});
+    expect(ownPane(deps({ serverIsOpencode: () => true, ownPane: () => 'SERVICE' }))).toEqual({});
+    expect(ownPane(deps({ agentSessionId: () => 'ses_1', ownPane: () => 'SERVICE', source: () => undefined }))).toEqual({});
   });
 });
 

@@ -1,10 +1,10 @@
 // Handlers that create, list and close iTerm panes.
-import { callerSessionId, normalizeSessionId, SessionManager } from '../../terminal/index.js';
+import { normalizeSessionId, SessionManager } from '../../terminal/index.js';
 import { ProjectStore } from '../../projects/index.js';
 import { paneRow } from "../replies.js";
 import { parseLayout, requireSessionId, toCreateOptions } from "./args.js";
 import { optionalString } from '../../shared/index.js';
-import { orchestratorPane } from "./orchestratorPane.js";
+import { orchestratorPane, ownPane } from "./orchestratorPane.js";
 import { forgetClosedPanes, planningNote, workerPaneSettings } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
@@ -37,10 +37,10 @@ export const listSessions: Handler = async (args) => {
   for (const p of store.list()) {
     for (const s of p.sessions) owner.set(s.sessionId, { projectId: p.id, label: s.label });
   }
-  const self = callerSessionId();
+  const self = ownPane();
   const manager = new SessionManager();
   const sessions = (await manager.listSessions())
-    .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))
+    .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self.pane ? { isSelf: true, ...(self.guessed ? { selfGuessed: true } : {}) } : {}) }))
     .filter(s => !filter || (s as { projectId?: string }).projectId === filter);
   const warn = manager.lastListErrors.length
     ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`

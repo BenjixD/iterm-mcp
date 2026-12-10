@@ -21,7 +21,7 @@ Text and Return are typed 300 ms apart (`ITERM_MCP_SUBMIT_DELAY_MS`), because Cl
 | --- | --- |
 | `create_session` | With `workers: N`, open N grouped worker panes in your tab: beside or below your pane, or, when the tab already holds worker panes, added to that group (`addTo` picks a group pane). Splitting is the default; a new window opens only if the tab would get too cluttered (more than 6 workers, a worker under 60x10, or your pane under 80x20; see below) or with `layout: "window"`, and the reply says why. Without it, split a pane into a `rows` x `columns` grid, or open a window or tab. |
 | `create_sessions` | Several of those in one call. |
-| `list_sessions` | All panes with window, tab, tty, project and label; your own pane is marked `isSelf`. |
+| `list_sessions` | All panes with window, tab, tty, project and label; your own pane is marked `isSelf` when the server knows it (`selfGuessed` when it only guessed from focus; under opencode an unknown pane is never marked). |
 | `close_sessions` | Close panes. |
 
 Clutter limits (read once by the server): `ITERM_MCP_MAX_WORKERS_PER_TAB` (6), `ITERM_MCP_MIN_WORKER_COLUMNS` (60), `ITERM_MCP_MIN_WORKER_ROWS` (10). 80x12 stays the preferred worker size that ranks the splits, not a reason to leave the tab.
