@@ -2,11 +2,11 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import { RARE_TOOLS, listTools } from '../../../src/mcp/toolSchemas.js';
 
 // The tools/list payload is sent to every client on every turn. Baseline was
-// 38,771 bytes; the default list is now about 23,050 and the full list (with
-// ITERM_MCP_ALL_TOOLS) about 27,200. If you add a tool or a parameter, keep its
+// 38,771 bytes; the default list is now about 20,500 and the full list (with
+// ITERM_MCP_ALL_TOOLS) about 24,300. If you add a tool or a parameter, keep its
 // text short; raise a budget only if the addition earns it.
-const BUDGET_BYTES = 24_000;
-const BUDGET_ALL_BYTES = 28_200;
+const BUDGET_BYTES = 20_700;
+const BUDGET_ALL_BYTES = 24_500;
 const MAX_DESCRIPTION_CHARS = 1_000;
 
 const saved = process.env.ITERM_MCP_ALL_TOOLS;
