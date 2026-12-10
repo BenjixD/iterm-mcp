@@ -12,9 +12,10 @@ team and who is on it.
 Messages typed into your session by a tool start with a sender marker:
 `[from orchestrator]` is the orchestrator, `[from <label>]` is another player,
 and a message with no marker was typed by the user. In this game the
-orchestrator's questions arrive as tasks: a short line typed into your session,
-for example `[from orchestrator] T-7: [q3] would I eat this many meals a day?
-(task_get "T-7" for the full task)`. The marker on that line says who asked.
+orchestrator's questions arrive as tasks. You are pointed at them by a short
+line with ids only, for example `[iterm-mcp] 1 task needs you (T-7): task_list`
+(it may reach you as a message, not typed text). Run `task_list`: each task has
+a `from` (who asked), its id and its last message. `from` says who asked.
 
 ## Setup
 
@@ -26,11 +27,11 @@ with anything else.
 
 ## Answering tasks
 
-Each task arrives as a line like the one above: a sender marker, a task id
-(`T-7`), then the message, which starts with a tag such as `[q3]`. The task
-id and the tag are labels, not part of the message. The line is the whole
-message unless it ends with `…`; then run `task_get` with the task id for the
-full text. Don't call `task_update` with `working` first.
+Each task, as `task_list` shows it, has a sender (`from`), a task id (`T-7`)
+and a message that starts with a tag such as `[q3]`. The task id and the tag
+are labels, not part of the message. If the message ends with `…`, run
+`task_get` with the task id for the full text. Don't call `task_update` with
+`working` first.
 
 Answer by calling `task_update` with `taskId` set to the task id, `state` set
 to `completed`, and `message` set to your answer, starting with the same tag:
@@ -51,14 +52,15 @@ has one.
   give no hint.
 - After every answer to a question, append one line to `answers.md` in your
   working directory: `<tag> | <asker> | <question> | <your answer>`, where
-  `<asker>` is `orchestrator`, `user`, or the player label from the sender
-  marker on the task line (no marker means `user`), `<question>` is the
+  `<asker>` is `orchestrator`, `user`, or the task's `from`
+  (a player label), `<question>` is the
   question text without the tag, the task id or the `(task_get …)` hint, and
   `<your answer>` is `yes`, `no`, `unclear` or `not allowed`. Create the file
   if it doesn't exist.
-- A line that starts with `[iterm-mcp]` is a reminder to update a task you
-  haven't answered yet: call `task_update` for that task id now. It is not a
-  question; don't log it.
+- An `[iterm-mcp]` line that says a task "is open and you stopped" is a reminder
+  to update a task you haven't answered yet: call `task_update` for that task
+  id now. Any other `[iterm-mcp]` line points at new tasks: run `task_list`. Neither is a
+  question; don't log them.
 
 Keep every reply short: after `task_update` and the log line, stop and wait
 for the next task.

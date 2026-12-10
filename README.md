@@ -56,7 +56,7 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 * **Pane** (the tools call it a *session*): one iTerm split, identified by its `sessionId`.
 * **Project**: a named team with a shared team file, `TEAM.md`, holding the goal, roster and working rules.
 * **Orchestrator and workers**: the orchestrator is the agent that created the project; workers are the agents it launches in other panes. Each has a **label** and starts from a **brief**.
-* **Task**: how work moves between members. Every assignment, question and result is a task with state and history, not text typed into a pane. A small background process (the daemon) stores tasks and types a short `[from orchestrator] T-7: ...` line into the worker's pane; remote A2A agents can join.
+* **Task**: how work moves between members. Every assignment, question and result is a task with state and history, not text typed into a pane. A small background process (the daemon) stores tasks and keeps them as unread mail until the worker reads them. It points an idle worker at them with a short ids-only line (`[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`), never typing into a working pane; remote A2A agents can join.
 * **Skills**: `iterm-fanout`, `iterm-spawn`, `iterm-project-status` and `iterm-project-teardown` walk an agent through using all this.
 
 ## Configuration
@@ -68,6 +68,8 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 | `ITERM_MCP_WORKER_MODEL` | Worker model (default Claude Sonnet 5.5). |
 | `ITERM_MCP_ALL_TOOLS=1` | Also list the rarely used tools. |
 | `ITERM_MCP_TRACE=<file>` | Log every tool call as a JSON line. |
+| `ITERM_MCP_UNREAD_PUSHES`, `ITERM_MCP_UNREAD_SECS` | Unread tasks are reported to the orchestrator (`worker.attention` `unread`) after this many pointers (default 2) or seconds (default 600). |
+| `ITERM_MCP_HIDDEN_REMINDERS=0` | Type every reminder into the pane, instead of giving Claude workers a Stop hook and opencode workers a hidden message. |
 
 ## Learn more
 

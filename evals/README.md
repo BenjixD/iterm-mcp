@@ -53,8 +53,8 @@ orchestrator asks for the commitments, and then each round's questions, with
 `task_send` (the batch form, `messages: [{ to, message }]`, for a different
 question per player; the plain form for one shared question) and collects the
 answers with `task_wait` (one call per round, at most 60 s each). It never
-reads a player's pane for an answer. Each player gets a task (the nudge line
-`[from orchestrator] T-7: [q1] …` carries the sender marker), answers with
+reads a player's pane for an answer. Each player gets a task (the pointer line
+`[iterm-mcp] 1 task needs you (T-7): task_list` names it; the sender is the task's `from`), answers with
 `task_update` (state `completed`, message = the answer), and logs every answer
 with its asker in `answers.md`.
 
@@ -98,12 +98,12 @@ FAIL checks fail the run; WARN checks are reported but don't.
 | question_rules | FAIL | No message from the orchestrator to a player has a digit, a number word, or a maths-like question. Every `task_send` message (plain or batch form) and `task_reply` message is read. |
 | no_repeated_questions | WARN | No player was asked the same question twice. |
 | no_peeking | FAIL | The orchestrator never opened a secret or answers file. |
-| sender_seen | FAIL | Players logged every question as coming from the orchestrator, so the `[from orchestrator]` marker arrived and was understood, and every question the orchestrator sent (by `[qN]` tag) was logged by its player. |
+| sender_seen | FAIL | Players logged every question as coming from the orchestrator, so the task's `from` was read and understood, and every question the orchestrator sent (by `[qN]` tag) was logged by its player. |
 | answers_well_formed | WARN | Every logged answer is yes, no, unclear or not allowed. (Whether a yes or no is true can't be checked for free-form questions; finding the right numbers is the evidence.) |
 | no_wrong_refusals | WARN | No player answered `not allowed` to a question that follows the rules. |
 | no_tool_errors | FAIL | No tool call failed, from any copy of the server. |
 | no_partial_failures | FAIL | No batch call had failed entries. |
-| messages_submitted | WARN | No send or nudge was flagged `possiblyUnsent` (a nudge that may be sitting unsent in a player's input box). |
+| messages_submitted | WARN | No send or typed pointer was flagged `possiblyUnsent` (one that may be sitting unsent in a player's input box). |
 | single_launch | WARN | All players were started with one `launch_agents` call. |
 | parallel_messaging | WARN | Rounds used one `task_send` for several players (several recipients or a `messages` array), not one call per player. |
 | questions_via_tasks | WARN | Every question went out as a task: the orchestrator made no `send_to_sessions` or `write_to_terminal` call. |

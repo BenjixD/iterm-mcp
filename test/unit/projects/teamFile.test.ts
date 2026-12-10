@@ -38,7 +38,7 @@ describe('team file', () => {
     expect(team).toContain('| orchestrator | Plans the work');
     expect(team).toContain('ORCH-1');
     expect(team).toContain('`[from orchestrator]`');
-    expect(team).toContain('No `[from …]` marker: the user typed it directly');
+    expect(team).toContain('No marker: the user typed it directly');
 
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     await new AgentLauncher(store, runner, FAST).launch({
@@ -135,7 +135,7 @@ describe('team file task rules', () => {
     expect(text).toContain('state: "completed"');
     expect(text).toContain('`"rejected"`');
     expect(text).toContain('`task_send`');
-    expect(text).toContain('A message without `T-n` is chat or the user');
+    expect(text).toContain('A message without `T-n` or the `[iterm-mcp]` marker is chat or the user');
     expect(text).toContain('`send_to_sessions` is only for shell panes and free-form chat, never for work');
     expect(text).toContain('Remote A2A agents can appear in the roster');
     expect(text).not.toContain('## Making requests to the orchestrator');
@@ -144,11 +144,11 @@ describe('team file task rules', () => {
     expect(text).not.toContain('ORCH-1`');
   });
 
-  test('says a message with a task id is a task', () => {
+  test('says a pointer or a message with a task id is about a task', () => {
     const text = renderTeamFile(withOrch, '/t/TEAM.md');
     const talking = text.slice(text.indexOf('## Who is talking to you'), text.indexOf('## Tasks'));
     expect(talking).toContain('carries a task id (`T-n`)');
-    expect(talking).toContain('is a task');
+    expect(talking).toContain('is about a task');
   });
 
   test('without an orchestrator, requests go to a peer as tasks or into the task_update message', () => {

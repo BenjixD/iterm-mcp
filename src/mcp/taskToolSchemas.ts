@@ -12,7 +12,7 @@ const memberProperty = { anyOf: [{ type: "string" }, { type: "array", items: { t
 export const taskToolSchemas = (): Tools => [
   {
     name: "task_send",
-    description: "Gives work to members as tasks and nudges their panes; use it for all assignments and questions between members. One text for all: `to` and `message` (or messageFile). Different text per member: `messages`. Returns one { taskId?, to, nudged, error?, warning?, reason?, exited?, delivered?, note? } per recipient; failures have error and no taskId. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"), not failed. A worker whose pane shows a shell is not typed into: the task is kept with exited: true; relaunch_agent it.",
+    description: "Gives work to members as tasks; use it for all assignments and questions between members. One text for all: `to` and `message` (or messageFile). Different text per member: `messages`. Returns one { taskId?, to, nudged, queued?, error?, warning?, reason?, exited?, delivered?, note? } per recipient; failures have error and no taskId. A worker's task is queued (queued: true, nudged: false) and the worker is pointed at it once its pane is idle. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"), not failed. A worker whose pane shows a shell gets nothing: the task is kept with exited: true; relaunch_agent it.",
     inputSchema: {
       type: "object",
       properties: {
@@ -92,7 +92,7 @@ export const taskToolSchemas = (): Tools => [
   },
   {
     name: "task_reply",
-    description: "Sender or orchestrator. Adds a message (answer or new instructions) to an open task and nudges the assignee; a task waiting for input goes back to working.",
+    description: "Sender or orchestrator. Adds a message (answer or new instructions) to an open task; the assignee is pointed at it once idle. A task waiting for input goes back to working.",
     inputSchema: {
       type: "object",
       properties: { taskId: taskIdProperty, message: { type: "string" }, projectId: taskProjectIdProperty },
