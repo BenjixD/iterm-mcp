@@ -12,6 +12,8 @@ In opencode with Code Mode, call tools inside `execute` as
 independent calls in one `execute`.
 
 Use this for one extra session; for a plan with several items use `iterm-fanout`.
+You hand work over and report; you don't investigate, build, run git/gh or read
+code yourself while it runs (a worker, or a read-only subagent, does).
 
 1. **Work out the task** from `$ARGUMENTS` and the conversation: what the
    session does, its directory (ask if unclear), and whether it needs an agent
@@ -27,29 +29,29 @@ Use this for one extra session; for a plan with several items use `iterm-fanout`
      of their session ids so the new pane joins that group. For a tab, call
      `create_session` (`workers: 1`, `location: "tab"`) first and pass its pane
      as `sessionId`. Entry: `workingDirectory`, a short kebab-case `label`,
-     `projectId` if any, and a `prompt` brief (runs Claude Sonnet 5.5 unless the
-     user asked for another `model`). The session can't see this conversation,
-     so the brief must stand alone: goal, relevant context and decisions, files
-     involved, what done looks like, and that the user may type to it directly.
-     No boilerplate about who you are or how to report; the team file covers
-     that. With a project, add `task` (what to do and what done looks like; it
-     may point at the brief): the server checks the agent came up and sends it
-     the task, which covers steps 4 and 5.
+     `projectId` if any, and the brief (runs Claude Sonnet 5.5 unless the user
+     asked for another `model`). A few lines: `prompt`; anything longer: write it
+     to a file with your write tool and pass `promptFile`. The session can't see
+     this conversation, so the brief must stand alone: goal, relevant context
+     and decisions, files involved, what done looks like, and that the user may
+     type to it directly. No boilerplate about who you are or how to report; the
+     team file covers that. With a project, add `task` (or `taskFile`): what to
+     do and what done looks like; it may point at the brief. The server checks
+     the agent came up and sends it the task, which covers steps 4 and 5.
    - Shell: `create_session` (`workers: 1`, same placement options), then
      `write_to_terminal` to `cd` and run the command, then
      `add_session_to_project` with `kind: "shell"` if there's a project.
-4. **Check it started** (health check, not for results), unless `launch_agents`
-   did with a `task`: `wait_for_sessions` with `timeoutSeconds: 60`,
-   `outputLines: 15`. On `needsApproval` (trust or permission prompt; shown as
-   `health.needsApproval` by `launch_agents`), tell the user in one line what it
-   asks (never answer it for them) and call `wait_for_sessions` again with
-   `waitThroughApprovals: true` rather than asking whether to continue; once it
-   is answered, send the task if it wasn't.
-5. **Give it work as a task** if the brief only set the scene and no `task` was
-   sent: `task_send` (`to`: its label, `message`: what to do and what done looks
-   like). Watch with `task_wait` (Claude Code; at most 60 s a call) or the
-   automations on `task.updated` and `worker.attention` in
-   `iterm-project-status` (opencode; the worker's messages to you arrive as
-   events, you are never typed into); answer with `task_reply`;
-   follow up with a new `task_send`.
+4. **Check it started** (not for results), unless `launch_agents` did with a
+   `task`: `wait_for_sessions` with `timeoutSeconds: 60` (a state per pane). On
+   `needsApproval` (trust or permission prompt; `health.needsApproval` in
+   `launch_agents`), tell the user in one line what it asks (never answer it for
+   them) and call `wait_for_sessions` again with `waitThroughApprovals: true`
+   rather than asking whether to continue; once it is answered, send the task
+   if it wasn't.
+5. **Give it work as a task** if no `task` was sent: `task_send` (`to`: its
+   label, `message` or `messageFile`: what to do and what done looks like).
+   Watch with `task_wait` (Claude Code; at most 60 s a call) or the
+   `task.updated` and `worker.attention` automations in `iterm-project-status`
+   (opencode; its worker's messages arrive as events); answer with
+   `task_reply`; follow up with a new `task_send`.
 6. **Report** the session id, where it is (window/tab), and what it's doing.
