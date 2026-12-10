@@ -5,7 +5,7 @@ import { parseSkills, ProjectStore } from '../../projects/index.js';
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
-import { optionalString, ORCHESTRATOR_LABEL, readTextFile } from '../../shared/index.js';
+import { optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
@@ -29,18 +29,9 @@ async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
   return new Set(ids.filter(id => !down.has(id)));
 }
 
-/** An entry's task: `task`, or the text of the file `taskFile` names (read before anything is launched). */
-export function taskOf(entry: any, name: string): string | undefined {
-  const task = optionalString(entry?.task);
-  const file = optionalString(entry?.taskFile);
-  if (file === undefined) return task;
-  if (task !== undefined) throw new Error(`Pass ${name}.task or ${name}.taskFile, not both`);
-  return readTextFile(file, `${name}.taskFile`);
-}
-
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
-    ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: taskOf(entry, `agents[${i}]`) }))
+    ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }) }))
     : [];
   const launcher = new AgentLauncher();
   const flow = await launchFanout(entries, {
