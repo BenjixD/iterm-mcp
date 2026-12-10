@@ -756,7 +756,7 @@ describe('task_wait', () => {
     await call('task_update', { taskId: mine.taskId, state: 'completed', message: 'answered' });
     as('orchestrator');
     const w = await call('task_wait', { timeoutSeconds: 0 });
-    log.append('team', 'worker.attention', { projectId: 'team', label: 'web', sessionId: WEB, kind: 'unread', state: 'idle', reason: mine.taskId, confidence: 'confirmed' });
+    log.append('team', 'worker.attention', { projectId: 'team', label: 'web', sessionId: WEB, kind: 'unread', state: 'idle', reason: mine.taskId, taskIds: [mine.taskId], confidence: 'confirmed' });
     expect((await call('task_wait', { cursor: w.cursor, timeoutSeconds: 2 })).attention).toEqual([{ label: 'web', kind: 'unread', reason: mine.taskId, tasks: [mine.taskId] }]);
   });
 

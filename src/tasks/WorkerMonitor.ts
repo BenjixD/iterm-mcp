@@ -400,7 +400,7 @@ export default class WorkerMonitor {
     if (over.length === 0) return;
     const ids = over.map(item => item.taskId);
     this.mail().raised(projectId, agent.label, ids);
-    emit({ kind: 'unread', state, reason: ids.join(', ') });
+    emit({ kind: 'unread', state, reason: ids.join(', '), taskIds: ids });
   }
 
   /** Remembers since when each open task has been unchanged; a changed task starts over. */

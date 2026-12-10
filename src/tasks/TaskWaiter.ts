@@ -145,7 +145,7 @@ export class TaskWaiter {
     for (const event of raised) {
       const worker = String(event.data.label);
       // Unread names its tasks: the worker may be the sender of a finished one, not the assignee of an open one.
-      const unread = event.data.kind === 'unread' ? new Set(String(event.data.reason ?? '').split(', ')) : undefined;
+      const unread = event.data.kind === 'unread' ? new Set(Array.isArray(event.data.taskIds) ? event.data.taskIds.map(String) : []) : undefined;
       const tasks = unread
         ? watched.filter(task => unread.has(task.id)).map(task => task.id)
         : open.filter(task => itermMeta(task).to === worker).map(task => task.id);

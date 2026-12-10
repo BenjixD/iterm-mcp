@@ -21,6 +21,8 @@ export interface WorkerEventData {
   state: PaneStatus | 'remote';
   /** Why the pane is in this state, or the prompt it shows (for stalled: the task id; for unread: the ids of the unread tasks). */
   reason?: string;
+  /** For kind "unread": the ids of the tasks the worker has not read (also listed in `reason`, for people). */
+  taskIds?: string[];
   /** Always "confirmed": seen on two polls in a row. */
   confidence: 'confirmed';
 }

@@ -433,7 +433,7 @@ describe('mail', () => {
     await poll(m, 40_000);
     expect(sent).toHaveLength(2);
     await m.poll();
-    expect(attention()).toEqual([expect.objectContaining({ kind: 'unread', label: 'api', sessionId: 'W1', reason: 'T-7', state: 'idle' })]);
+    expect(attention()).toEqual([expect.objectContaining({ kind: 'unread', label: 'api', sessionId: 'W1', reason: 'T-7', taskIds: ['T-7'], state: 'idle' })]);
     await poll(m, 80_000);
     await poll(m, 120_000);
     expect(attention().filter(a => a.kind === 'unread')).toHaveLength(1);
@@ -477,7 +477,7 @@ describe('mail', () => {
     await poll(m, 0);
     await poll(m, 600_000);
     expect(sent).toEqual([]);
-    expect(attention().map(a => [a.kind, a.reason])).toEqual([['exited', expect.any(String)], ['unread', 'T-7, T-9']]);
+    expect(attention().map(a => [a.kind, a.reason, a.taskIds])).toEqual([['exited', expect.any(String), undefined], ['unread', 'T-7, T-9', ['T-7', 'T-9']]]);
     expect(unread('api')).toHaveLength(2);
   });
 
