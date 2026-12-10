@@ -9,7 +9,6 @@ import { TokenStore, issueRemoteToken } from '../../src/auth/TokenStore.js';
 import { createA2AServer } from '../../src/a2a/server.js';
 import type { RemoteGateway } from '../../src/protocol/contracts.js';
 import type { Message } from '../../src/protocol/types.js';
-import type { OutgoingMessage } from '../../src/terminal/SessionIO.js';
 
 const ORCH = 'ORCH-PANE';
 export const API = 'API-PANE';
@@ -28,7 +27,6 @@ export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: 
   const guest = issueRemoteToken(projects, tokens, 'team', 'guest', 'A remote reviewer').token;
   const other = issueRemoteToken(projects, tokens, 'team', 'other').token;
   const local = Object.fromEntries(['orchestrator', 'api', 'web'].map(label => [label, tokens.issue('team', label)]));
-  const sent: OutgoingMessage[] = [];
   const gatewayCalls: Array<[string, unknown]> = [];
   const gateway: RemoteGateway = {
     send: async (input: unknown) => { gatewayCalls.push(['send', input]); throw new Error('UnsupportedOperationError: fake gateway'); },
@@ -39,12 +37,11 @@ export function makeWorld(options: { gateway?: Partial<RemoteGateway>; holdMs?: 
     stop: async () => {},
     ...(options.gateway ?? {}),
   };
-  const service = new TaskService({
-    store, projects, events, gateway,
-    send: async (messages) => messages.map(m => { sent.push(m); return { sessionId: m.sessionId, ok: true }; }),
-  });
+  const service = new TaskService({ store, projects, events, gateway });
+  /** The tasks `label` has not read yet. */
+  const unread = (label: string) => service.mail.unread('team', label).map(item => item.taskId);
   const server = createA2AServer({ home, service, gateway, adminToken: 'admin-secret', pollMs: 10, holdMs: options.holdMs ?? 400, keepAliveMs: 40, tokens, ...(options.maxOpen ? { maxOpen: options.maxOpen } : {}) });
-  return { home, projects, events, store, tokens, service, sent, gateway, gatewayCalls, server, guest, other, local };
+  return { home, projects, events, store, tokens, service, unread, gateway, gatewayCalls, server, guest, other, local };
 }
 
 type World = ReturnType<typeof makeWorld>;

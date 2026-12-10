@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { membersOf, ProjectStore } from '../projects/index.js';
 import { defaultHome, writeFileAtomic } from '../shared/index.js';
-import { TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
+import { MailBox, TaskService, TaskStore, WorkerMonitor } from '../tasks/index.js';
 import { EventLog } from '../events/index.js';
 import { AgentPanes, defaultRunner, type OutgoingMessage, PaneRead, readPanes, type SendResult, SessionManager } from '../terminal/index.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/index.js';
@@ -36,7 +36,7 @@ export interface DaemonOptions {
   createGateway?: CreateRemoteGateway;
   /** True while a project still has live members. Default: an agent pane of a project is open in iTerm. */
   liveMembers?: () => Promise<boolean>;
-  /** Types the nudges. Default: SessionIO.send. */
+  /** Types the pointers the monitor delivers. Default: SessionIO.send. */
   send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
   pollMs?: number;
   holdMs?: number;
@@ -100,13 +100,15 @@ async function defaultLiveMembers(projects: ProjectStore): Promise<boolean> {
  * ITERM_MCP_TEST_SCREENS names a directory whose files are the panes, named by
  * session id.
  */
-function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, send?: DaemonOptions['send']): WorkerMonitor {
+function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskStore, mail: MailBox, now: () => number, send?: DaemonOptions['send']): WorkerMonitor {
   const fake = process.env.ITERM_MCP_TEST_SCREENS;
   const agentPanes = new AgentPanes();
   return new WorkerMonitor({
     store: projects,
     log: events,
     tasks,
+    mail,
+    now,
     readScreens: fake
       ? async ids => new Map(ids.map((id): [string, PaneRead] => {
         try {
@@ -118,7 +120,15 @@ function defaultMonitor(projects: ProjectStore, events: EventLog, tasks: TaskSto
       : (ids, tailLines) => readPanes(defaultRunner, ids, tailLines),
     ...(fake ? {} : { agentsExited: (ids: string[]) => agentPanes.exitedMany(ids) }),
     ...(send ? { send: async (sessionId, text) => (await send([{ sessionId, text }]))[0]?.ok === true } : {}),
+  }, {
+    ...(positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) ? { unreadPushes: positiveNumber(process.env.ITERM_MCP_UNREAD_PUSHES) } : {}),
+    ...(positiveNumber(process.env.ITERM_MCP_UNREAD_SECS) ? { unreadMs: positiveNumber(process.env.ITERM_MCP_UNREAD_SECS)! * 1000 } : {}),
   });
+}
+
+function positiveNumber(value: string | undefined): number | undefined {
+  const n = Number(value);
+  return value !== undefined && Number.isFinite(n) && n > 0 ? n : undefined;
 }
 
 function preferredPort(home: string, options: DaemonOptions): { port: number; explicit: boolean } {
@@ -209,9 +219,14 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     const events = new EventLog(home);
     const store = new TaskStore(home);
     gateway = (options.createGateway ?? createRemoteGateway)({ home, ...(options.now ? { now: options.now } : {}) });
+    const now = options.now ?? Date.now;
+    const mail = new MailBox(home, now);
+    // Whether a task's assignee still runs is looked up in iTerm only when this daemon runs the real monitor.
+    const looksAtPanes = options.monitor === undefined && !options.send && !process.env.ITERM_MCP_TEST_SCREENS;
+    const agentPanes = looksAtPanes ? new AgentPanes() : undefined;
     const service = new TaskService({
-      store, projects, events, gateway,
-      ...(options.send ? { send: options.send } : {}),
+      store, projects, events, gateway, mail,
+      ...(agentPanes ? { agentExited: (sessionId: string) => agentPanes.exited(sessionId) } : {}),
     });
     const adminToken = randomBytes(24).toString('hex');
     server = createA2AServer({ home, service, gateway, adminToken, pollMs: options.pollMs, holdMs: options.holdMs });
@@ -226,7 +241,6 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
 
     const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
     const idleMs = options.idleMs ?? IDLE_MS;
-    const now = options.now ?? Date.now;
     let stopping: Promise<void> | undefined;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -246,7 +260,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     };
 
     if (options.monitor !== false) {
-      const monitor = options.monitor ?? defaultMonitor(projects, events, store, options.send);
+      const monitor = options.monitor ?? defaultMonitor(projects, events, store, mail, now, options.send);
       monitorTimer = startMonitorPolling(monitor, options.monitorPollMs ?? (Number(process.env.ITERM_MCP_EVENT_POLL_MS) || DEFAULT_MONITOR_POLL_MS));
     }
 

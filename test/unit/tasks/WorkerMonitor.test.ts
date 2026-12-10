@@ -6,6 +6,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { stallNudgeText, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
+import MailBox from '../../../src/tasks/MailBox.js';
 import { type Task, type TaskState } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
@@ -57,12 +58,16 @@ let taskStore: Pick<TaskStore, 'list' | 'update'>;
 let sent: Array<{ sessionId: string; text: string }>;
 let t: number;
 let sendOk: boolean;
+let mail: MailBox;
+let exitedPanes: Set<string>;
 const fakeReads = screenReads(() => screens);
 const monitor = (opts: MonitorOptions = {}) => new WorkerMonitor({
   store, log,
   readScreens: fakeReads,
   now: () => t,
   tasks: taskStore,
+  mail,
+  agentsExited: async (ids: string[]) => new Set(ids.filter(id => exitedPanes.has(id))),
   send: async (sessionId: string, text: string) => { sent.push({ sessionId, text }); return sendOk; },
 }, { taskIdleMs: 60_000, stallMs: 120_000, ...opts });
 const poll = async (m: WorkerMonitor, at: number) => { t = at; tasks.now = at; await m.poll(); await m.poll(); };
@@ -81,6 +86,8 @@ beforeEach(() => {
   sent = [];
   sendOk = true;
   t = 0;
+  mail = new MailBox(home, () => t);
+  exitedPanes = new Set();
 });
 afterEach(() => {
   rmSync(home, { recursive: true, force: true });
@@ -141,7 +148,7 @@ describe('stalled tasks', () => {
     await poll(m, 59_000);
     expect(sent).toEqual([]);
     await poll(m, 60_000);
-    expect(sent).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] You stopped without updating task T-1. Call task_update for it: working, input-required, completed or failed.' }]);
+    expect(sent).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] T-1 is open and you stopped: task_update it' }]);
     expect(sent[0].text).toBe(stallNudgeText('T-1'));
     expect(tasks.log).toEqual([{ id: 'T-1', by: 'system', stallNudged: true }]);
     await poll(m, 70_000);
@@ -322,5 +329,160 @@ describe('with the real TaskStore', () => {
     expect(sent).toHaveLength(1);
     await round(260_000);
     expect(sent).toHaveLength(2);
+  });
+});
+
+describe('mail', () => {
+  const unread = (label: string) => mail.unread('team', label);
+  const SHELL_SCREEN = '~/repo $ ';
+
+  test('an unread task is pointed at once the pane is confirmed idle, with ids only', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    mail.notify('team', 'api', 'T-9', 'W1');
+    const m = monitor();
+    await m.poll();
+    expect(sent).toEqual([]); // not confirmed yet
+    await m.poll();
+    expect(sent).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] 2 tasks need you (T-7, T-9): task_list' }]);
+    expect(unread('api').map(i => i.pushes)).toEqual([1, 1]);
+  });
+
+  test('nothing is typed into a working pane, and the pointer comes when it goes idle', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    screens.W1 = box(['Building'], { busy: true });
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 600_000);
+    expect(sent).toEqual([]);
+    screens.W1 = box(['Done.']);
+    await poll(m, 601_000);
+    expect(sent.map(x => x.text)).toEqual(['[iterm-mcp] 1 task needs you (T-7): task_list']);
+  });
+
+  test('nothing is typed over an approval prompt or into the orchestrator', async () => {
+    store.addMember('team', { sessionId: 'O1', label: 'orchestrator', kind: 'agent' });
+    screens.O1 = box(['Waiting.']);
+    mail.notify('team', 'orchestrator', 'T-1', 'O1');
+    mail.notify('team', 'web', 'T-2', 'W2');
+    screens.W2 = approvalScreen;
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 600_000);
+    expect(sent).toEqual([]);
+  });
+
+  test('one line covers every unread task and a stalled one', async () => {
+    tasks.add('T-20', 'api');
+    const m = monitor();
+    await poll(m, 0);
+    mail.notify('team', 'api', 'T-7', 'W1');
+    await m.poll();
+    expect(sent).toHaveLength(1);
+    mail.markRead('team', 'api', ['T-7']);
+    sent.length = 0;
+    mail.notify('team', 'api', 'T-7', 'W1');
+    await poll(m, 60_000);
+    expect(sent).toEqual([{ sessionId: 'W1', text: '[iterm-mcp] 1 task needs you (T-7): task_list; T-20 is open and you stopped: task_update it' }]);
+    expect(tasks.meta('T-20').stallNudged).toBe(true);
+  });
+
+  test('a read in between means nothing is typed', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    const m = monitor();
+    await m.poll();
+    mail.markRead('team', 'api', ['T-7']);
+    await m.poll();
+    expect(sent).toEqual([]);
+  });
+
+  test('a failed typing is retried on the next poll and not counted', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    sendOk = false;
+    const m = monitor();
+    await poll(m, 0);
+    expect(unread('api')[0].pushes).toBe(0);
+    sendOk = true;
+    await m.poll();
+    expect(unread('api')[0].pushes).toBe(1);
+  });
+
+  test('the same task is not pointed at again within repushMs', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    const m = monitor({ repushMs: 30_000 });
+    await poll(m, 0);
+    await poll(m, 10_000);
+    expect(sent).toHaveLength(1);
+    await poll(m, 30_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  test('unread after two pointers raises worker.attention "unread" once', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    const m = monitor();
+    await poll(m, 0);
+    expect(attention()).toEqual([]);
+    await poll(m, 40_000);
+    expect(sent).toHaveLength(2);
+    await m.poll();
+    expect(attention()).toEqual([expect.objectContaining({ kind: 'unread', label: 'api', sessionId: 'W1', reason: 'T-7', state: 'idle' })]);
+    await poll(m, 80_000);
+    await poll(m, 120_000);
+    expect(attention().filter(a => a.kind === 'unread')).toHaveLength(1);
+    expect(sent).toHaveLength(4); // still pointed at, but reported once
+  });
+
+  test('a new change starts a new episode: pointers and the report start over', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 40_000);
+    await m.poll();
+    expect(attention()).toHaveLength(1);
+    mail.markRead('team', 'api', ['T-7']);
+    mail.notify('team', 'api', 'T-7', 'W1');
+    await poll(m, 80_000);
+    expect(unread('api')[0]).toMatchObject({ pushes: 1 });
+    expect(attention()).toHaveLength(1);
+    await poll(m, 120_000);
+    expect(attention()).toHaveLength(2);
+  });
+
+  test('unread longer than unreadMs after a pointer is reported even with one pointer', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    const m = monitor({ unreadMs: 600_000 });
+    await poll(m, 0);
+    expect(unread('api')[0].pushes).toBe(1);
+    screens.W1 = box(['Working'], { busy: true });
+    await poll(m, 599_000);
+    expect(attention()).toEqual([]);
+    await poll(m, 600_000);
+    expect(attention()).toEqual([expect.objectContaining({ kind: 'unread', reason: 'T-7', state: 'working' })]);
+  });
+
+  test('an exited agent gets nothing typed; the unread tasks are reported instead, once', async () => {
+    mail.notify('team', 'api', 'T-7', 'W1');
+    mail.notify('team', 'api', 'T-9', 'W1');
+    screens.W1 = SHELL_SCREEN;
+    exitedPanes.add('W1');
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 600_000);
+    expect(sent).toEqual([]);
+    expect(attention().map(a => [a.kind, a.reason])).toEqual([['exited', expect.any(String)], ['unread', 'T-7, T-9']]);
+    expect(unread('api')).toHaveLength(2);
+  });
+
+  test('mail from before the agent moved to another pane is not pointed at in the new one', async () => {
+    mail.notify('team', 'api', 'T-7', 'OLD-PANE');
+    const m = monitor();
+    await poll(m, 0);
+    expect(sent).toEqual([]);
+  });
+
+  test('more than five ids are counted, not listed', async () => {
+    for (const id of ['T-1', 'T-2', 'T-3', 'T-4', 'T-5', 'T-6', 'T-7']) mail.notify('team', 'api', id, 'W1');
+    const m = monitor();
+    await poll(m, 0);
+    expect(sent.map(x => x.text)).toEqual(['[iterm-mcp] 7 tasks need you (T-1, T-2, T-3, T-4, T-5 +2 more): task_list']);
   });
 });

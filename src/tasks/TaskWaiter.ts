@@ -139,11 +139,16 @@ export class TaskWaiter {
   private attention(watch: Watch, events: LoggedEvent[]) {
     const raised = events.filter(event => event.name === 'worker.attention');
     if (raised.length === 0) return [];
-    const open = this.watchedTasks(watch, false).filter(task => isOpen(task) && itermMeta(task).to !== watch.caller.label);
+    const watched = this.watchedTasks(watch, false);
+    const open = watched.filter(task => isOpen(task) && itermMeta(task).to !== watch.caller.label);
     const byWorkerAndKind = new Map<string, { label: string; kind: unknown; reason?: unknown; tasks: string[] }>();
     for (const event of raised) {
       const worker = String(event.data.label);
-      const tasks = open.filter(task => itermMeta(task).to === worker).map(task => task.id);
+      // Unread names its tasks: the worker may be the sender of a finished one, not the assignee of an open one.
+      const unread = event.data.kind === 'unread' ? new Set(String(event.data.reason ?? '').split(', ')) : undefined;
+      const tasks = unread
+        ? watched.filter(task => unread.has(task.id)).map(task => task.id)
+        : open.filter(task => itermMeta(task).to === worker).map(task => task.id);
       if (tasks.length === 0) continue;
       byWorkerAndKind.set(`${worker}/${event.data.kind}`, { label: worker, kind: event.data.kind, ...(event.data.reason ? { reason: event.data.reason } : {}), tasks });
     }

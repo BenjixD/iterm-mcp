@@ -1,22 +1,22 @@
 import { EventLog } from '../events/index.js';
 import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
-import { markMessage } from './sender.js';
+import MailBox from './MailBox.js';
 import { TaskWaiter } from './TaskWaiter.js';
 import type { Caller } from './types.js';
 import { taskView } from './views.js';
-import { AgentPanes, OutgoingMessage, SendResult, SessionIO } from '../terminal/index.js';
-import TaskStore, { ArtifactInput, MessageContent, summarize } from './TaskStore.js';
+import TaskStore, { ArtifactInput, MessageContent } from './TaskStore.js';
 import { Args, ORCHESTRATOR_LABEL, str } from '../shared/index.js';
 import { isInterruptedState, isTerminalState, itermMeta, messageText, Part, type RemoteGateway, Task, TASK_STATE_NAMES, TaskState, TaskStateName, toTaskState, toTaskStateName, UPDATE_STATES } from '../protocol/index.js';
 
 /**
- * The task rules, in the daemon: who may do what to a task, the nudge typed
- * into the other side's pane, paging. The A2A server and the executor API both
+ * The task rules, in the daemon: who may do what to a task, the mail kept for
+ * the other side (which the monitor points it at once its pane is idle),
+ * paging. The A2A server and the executor API both
  * call it; it is the only writer of tasks. The caller is a member of a
  * project (see Caller), never named by the call's arguments.
  */
 
-/** States that need a message (the question, the result, the reason), and whose change the sender must act on, so it gets a nudge if it is a worker. */
+/** States that need a message (the question, the result, the reason), and whose change the sender must act on, so it gets mail if it is a worker. */
 const MESSAGE_STATES: readonly TaskStateName[] = ['input-required', 'auth-required', 'completed', 'failed', 'rejected'];
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -26,13 +26,9 @@ interface TaskServiceDeps {
   store?: TaskStore;
   projects?: ProjectStore;
   events?: EventLog;
-  /** Types the nudges. Default: SessionIO.send. */
-  send?: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
-  /**
-   * Is a shell, not the agent, what runs in this pane? A nudge is never typed
-   * into such a pane: the shell would run it as a command. Default: look at
-   * the pane's tty, unless `send` is replaced (tests), then no check is made.
-   */
+  /** What each member has not read yet. Shared with the monitor, which delivers the pointers. Default: the store's home. */
+  mail?: MailBox;
+  /** Is a shell, not the agent, what runs in this pane? Only used to tell the sender in the result. Default: not checked. */
   agentExited?: (sessionId: string) => Promise<boolean>;
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
@@ -43,10 +39,13 @@ interface TaskServiceDeps {
 }
 
 export interface NudgeResult {
+  /** Never true: nothing is typed when a task changes. */
   nudged: boolean;
+  /** The change is kept for the assignee; its pane gets a pointer once it is idle (or the stop hook returns one). */
+  queued?: true;
   error?: string;
   warning?: string;
-  /** Why nobody was nudged, when the pane shows a shell (exited is then true). The task is kept. */
+  /** Why the pane won't get the pointer, when it shows a shell (exited is then true). The task is kept. */
   reason?: string;
   exited?: true;
   /** "events": the task is stored and the assignee (the orchestrator) learns through task_wait and events; nobody is typed into. Not a failure. */
@@ -109,7 +108,7 @@ export default class TaskService {
   readonly projects: ProjectStore;
   readonly events: EventLog;
   private gateway?: RemoteGateway;
-  private send: (messages: OutgoingMessage[]) => Promise<SendResult[]>;
+  readonly mail: MailBox;
   private agentExited?: (sessionId: string) => Promise<boolean>;
   private waiter: TaskWaiter;
 
@@ -118,9 +117,8 @@ export default class TaskService {
     this.projects = deps.projects ?? new ProjectStore();
     this.events = deps.events ?? new EventLog();
     this.gateway = deps.gateway;
-    this.send = deps.send ?? (messages => new SessionIO().send(messages));
-    const panes = deps.send ? undefined : new AgentPanes();
-    this.agentExited = deps.agentExited ?? (panes ? id => panes.exited(id) : undefined);
+    this.mail = deps.mail ?? new MailBox(this.events.home, deps.now);
+    this.agentExited = deps.agentExited;
     this.waiter = new TaskWaiter({
       store: this.store,
       events: this.events,
@@ -167,30 +165,30 @@ export default class TaskService {
   }
 
   /**
-   * Types a short line into a member's pane, marked as from the caller. Never
-   * the orchestrator's pane (it learns through wait and events), and never
-   * the caller's own.
+   * Keeps a change for a member to look at. Nothing is typed: the monitor
+   * points the member's pane at it once the pane is idle, and the member
+   * reading the task clears it. Never the orchestrator (it learns through
+   * wait and events) and never the caller's own pane.
    */
-  private async nudge(caller: Caller, label: string, text: string): Promise<NudgeResult> {
+  private async queue(caller: Caller, label: string, taskId: string): Promise<NudgeResult> {
     const sessionId = this.paneOf(caller.project, label);
     if (!sessionId || sessionId === this.paneOfCaller(caller)) return { nudged: false };
+    this.mail.notify(caller.project.id, label, taskId, sessionId);
     if (this.agentExited && await this.agentExited(sessionId).catch(() => false)) {
       return {
         nudged: false,
+        queued: true,
         exited: true,
-        reason: `The agent "${label}" is not running: its pane shows a shell, so the nudge was not typed (the shell would run it as a command). The task is kept; use relaunch_agent to start the agent again, and it will see the task with task_list.`,
+        reason: `The agent "${label}" is not running: its pane shows a shell, so nothing will reach it. The task is kept; use relaunch_agent to start the agent again, and it will see the task with task_list.`,
       };
     }
-    try {
-      const [r] = await this.send([{ sessionId, text: markMessage(text, { sender: caller.label, prefix: `[from ${caller.label}] ` }) }]);
-      if (!r?.ok) return { nudged: false, error: `Could not nudge ${label}: ${r?.error ?? 'unknown error'}` };
-      return {
-        nudged: true,
-        ...(r.possiblyUnsent ? { warning: `The nudge may be sitting unsent in ${label}'s input box.` } : {}),
-      };
-    } catch (error) {
-      return { nudged: false, error: `Could not nudge ${label}: ${(error as Error).message}` };
-    }
+    return { nudged: false, queued: true };
+  }
+
+  /** The tasks `caller` has read: whatever changed for it so far is no longer unread. */
+  markRead(caller: Caller, taskIds: string[]): void {
+    if (caller.label === ORCHESTRATOR_LABEL || taskIds.length === 0) return;
+    this.mail.markRead(caller.project.id, caller.label, taskIds);
   }
 
   private isRemote(project: Project, label: string): boolean {
@@ -204,7 +202,7 @@ export default class TaskService {
     return undefined;
   }
 
-  /** Remote members have no pane: the gateway sends the task and mirrors it as R-<n>. They are never nudged. */
+  /** Remote members have no pane: the gateway sends the task and mirrors it as R-<n>. They get no mail. */
   private async sendToRemote(caller: Caller, to: string, message: string, contextId: string | undefined) {
     try {
       const result = await this.gateway!.send({ projectId: caller.project.id, from: caller.label, to, message, ...(contextId ? { contextId } : {}) });
@@ -214,7 +212,7 @@ export default class TaskService {
     }
   }
 
-  /** A reply on a mirrored R-<n> task goes to the remote agent through the gateway, which writes the store. Remote members have no pane, so nobody is nudged. */
+  /** A reply on a mirrored R-<n> task goes to the remote agent through the gateway, which writes the store. Remote members have no pane, so they get no mail. */
   private async replyToRemote(caller: Caller, task: Task, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
     if (!this.gateway) throw new Error('UnsupportedOperationError: this daemon has no remote gateway');
     await this.gateway.reply({ projectId: caller.project.id, from: caller.label, taskId: task.id, message: contentText(message) });
@@ -272,7 +270,7 @@ export default class TaskService {
     } catch (error) {
       return { nudged: false, error: (error as Error).message };
     }
-    const nudge = await this.nudge(caller, assignee, `${task.id}: ${summarize(contentText(message) || '(no text)')} (task_get ${task.id})`);
+    const nudge = await this.queue(caller, assignee, task.id);
     return { task, ...nudge, ...(assignee === ORCHESTRATOR_LABEL ? ORCHESTRATOR_DELIVERY : {}) };
   }
 
@@ -292,6 +290,7 @@ export default class TaskService {
   get(caller: Caller, args: Args) {
     const taskId = str(args.taskId, 'taskId', { required: true })!;
     const task = this.readTask(caller, taskId);
+    this.markRead(caller, [taskId]);
     return taskView(task, optionalCount(args.historyLength, 'historyLength'));
   }
 
@@ -356,6 +355,7 @@ export default class TaskService {
     }
     const page = matching.slice(start, start + pageSize);
     const end = start + page.length;
+    this.markRead(caller, page.map(t => t.id));
     return {
       tasks: page,
       nextPageToken: end < matching.length ? encodePageToken(end, page[page.length - 1].id) : '',
@@ -366,7 +366,7 @@ export default class TaskService {
     };
   }
 
-  /** task_update: the assignee's state, message and artifacts, with a nudge for the sender when it must act. */
+  /** task_update: the assignee's state, message and artifacts, with mail for the sender when it must act. */
   async update(caller: Caller, args: Args) {
     const taskId = str(args.taskId, 'taskId', { required: true })!;
     const task = this.loadTask(caller, taskId);
@@ -394,16 +394,18 @@ export default class TaskService {
       ...(artifacts?.length ? { artifacts } : {}),
     });
     const short = toTaskStateName(updated.status.state);
+    // A task the assignee just finished has nothing left for it to read.
+    if (isTerminalState(updated.status.state)) this.markRead(caller, [taskId]);
     const result: Record<string, unknown> = { taskId, state: short };
     if (state && MESSAGE_STATES.includes(state)) {
-      Object.assign(result, await this.nudge(caller, meta.from, `${taskId} ${state}: ${summarize(message!)}`));
+      Object.assign(result, await this.queue(caller, meta.from, taskId));
     } else {
       result.nudged = false;
     }
     return result;
   }
 
-  /** Adds `message` to a task as its sender or the orchestrator and nudges the assignee. The core of task_reply, also used by the A2A server. */
+  /** Adds `message` to a task as its sender or the orchestrator and keeps the change for the assignee. The core of task_reply, also used by the A2A server. */
   async replyTo(caller: Caller, taskId: string, message: MessageContent): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
@@ -417,10 +419,10 @@ export default class TaskService {
       message,
       ...(isInterruptedState(task.status.state) ? { state: toTaskState('working') } : {}),
     });
-    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} reply: ${summarize(contentText(message) || '(no text)')} (task_get ${taskId})`) };
+    return { task: updated, nudge: await this.queue(caller, meta.to, taskId) };
   }
 
-  /** Cancels an open task as its sender or the orchestrator and tells the assignee to stop. The core of task_cancel, also used by the A2A server. */
+  /** Cancels an open task as its sender or the orchestrator and keeps the change for the assignee, which must stop. The core of task_cancel, also used by the A2A server. */
   async cancelAs(caller: Caller, taskId: string, reason?: string): Promise<{ task: Task; nudge: NudgeResult }> {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
@@ -433,11 +435,13 @@ export default class TaskService {
       state: toTaskState('canceled'),
       ...(reason ? { message: reason } : {}),
     });
-    return { task: updated, nudge: await this.nudge(caller, meta.to, `${taskId} canceled: ${reason ? summarize(reason) : 'no reason given'}. Stop work on it.`) };
+    return { task: updated, nudge: await this.queue(caller, meta.to, taskId) };
   }
 
   /** task_wait: news on the tasks the caller sent or was assigned (the orchestrator: all), or on `taskIds`. */
-  wait(caller: Caller, args: Args, signal?: AbortSignal) {
-    return this.waiter.wait(caller, args, signal);
+  async wait(caller: Caller, args: Args, signal?: AbortSignal) {
+    const result = await this.waiter.wait(caller, args, signal);
+    this.markRead(caller, result.changed.map(task => task.id));
+    return result;
   }
 }

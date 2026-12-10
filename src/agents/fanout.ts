@@ -17,7 +17,7 @@ export interface FanoutOptions {
   orchestratorSessionId?: string;
 }
 
-export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; error?: string; warning?: string; reason?: string; exited?: true; delivered?: 'events'; note?: string }
+export interface TaskSendOutcome { taskId?: string; to: string; nudged: boolean; queued?: true; error?: string; warning?: string; reason?: string; exited?: true; delivered?: 'events'; note?: string }
 
 export interface FanoutDeps {
   openPanes(count: number, options: FanoutOptions): Promise<{ sessionIds: string[]; description: string }>;

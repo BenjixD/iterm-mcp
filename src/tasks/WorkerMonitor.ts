@@ -4,15 +4,21 @@ import { EventLog, type WorkerEventData } from '../events/index.js';
 import { type Member, type Project, ProjectStore, workersOf } from '../projects/index.js';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared/index.js';
 import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, SessionIO } from '../terminal/index.js';
+import MailBox, { mailText, type UnreadItem } from './MailBox.js';
 import TaskStore from './TaskStore.js';
 import { itermMeta, type Task } from '../protocol/index.js';
 
 /**
  * Watches the agent panes of every project and writes `worker.attention`
  * events: a permission prompt, an unusable model, an exited agent, an agent
- * that stopped with a task open, or a task that stalled. An idle agent with an
- * open task nobody updated gets one nudge after a minute, and the task is
- * flagged stalled two minutes later. The orchestrator is never nudged.
+ * that stopped with a task open, a task that stalled, or tasks the agent
+ * doesn't read (unread).
+ *
+ * It is also what delivers the mail TaskService keeps (MailBox): only to a
+ * pane confirmed idle, never to a working one, as one line that points at all
+ * of the pane's unread tasks (ids only) and, when an open task nobody updated
+ * has waited a minute, at that task too. The task is flagged stalled two
+ * minutes later. The orchestrator is never typed into.
  *
  * Only a reading seen on two polls in a row counts. What was last reported per
  * pane is saved next to the log, so a restart neither repeats nor misses events.
@@ -52,6 +58,8 @@ export interface MonitorDeps {
   tasks?: Pick<TaskStore, 'list' | 'update'>;
   /** Types text into a pane; false if it could not. Default: SessionIO. */
   send?: (sessionId: string, text: string) => Promise<boolean>;
+  /** What each member has not read. Shared with TaskService. Default: the one under the log's home. */
+  mail?: MailBox;
   /** Of these panes, the ones whose agent has quit (a shell runs in them). Default: none. */
   agentsExited?: (sessionIds: string[]) => Promise<Set<string>>;
 }
@@ -63,6 +71,12 @@ export interface MonitorOptions {
   taskIdleMs?: number;
   /** A nudged task still unchanged, with its agent still idle, is flagged stalled after this long. Default 2 minutes. */
   stallMs?: number;
+  /** Unread tasks are reported (worker.attention "unread") after this many pointers without a read. Default 2. */
+  unreadPushes?: number;
+  /** ... or once unread this long, if it has been pointed at at least once. Default 10 minutes. */
+  unreadMs?: number;
+  /** The least time between two pointers about the same unread task. Default 30 seconds. */
+  repushMs?: number;
 }
 
 /**
@@ -75,9 +89,8 @@ export const MONITOR_TAIL_LINES = 400;
 const OPEN_STATES = ['TASK_STATE_SUBMITTED', 'TASK_STATE_WORKING'] as const;
 const APPROVAL_REASON_MAX = 600;
 
-/** Typed into an idle agent's pane; it starts its own marker, so no "[from …]" is added. */
-export const stallNudgeText = (taskId: string) =>
-  `[iterm-mcp] You stopped without updating task ${taskId}. Call task_update for it: working, input-required, completed or failed.`;
+/** Typed into an idle agent's pane when it stopped with a task open; it starts its own marker. */
+export const stallNudgeText = (taskId: string) => mailText([], [taskId]);
 
 /** What an update changes: the monitor's own flag updates don't. */
 const taskSig = (t: Task) => JSON.stringify([t.status.state, t.status.timestamp, t.history?.length ?? 0, t.artifacts?.length ?? 0]);
@@ -89,6 +102,10 @@ export default class WorkerMonitor {
   private stoppedMs: number;
   private taskIdleMs: number;
   private stallMs: number;
+  private unreadPushes: number;
+  private unreadMs: number;
+  private repushMs: number;
+  private mailBox?: MailBox;
   private taskStore?: Pick<TaskStore, 'list' | 'update'>;
   /** The reading seen on the last poll, per pane, for confirmation. */
   private lastKey = new Map<string, string>();
@@ -98,6 +115,22 @@ export default class WorkerMonitor {
     this.stoppedMs = options.stoppedMs ?? 10 * 60_000;
     this.taskIdleMs = options.taskIdleMs ?? 60_000;
     this.stallMs = options.stallMs ?? 2 * 60_000;
+    this.unreadPushes = options.unreadPushes ?? 2;
+    this.unreadMs = options.unreadMs ?? 10 * 60_000;
+    this.repushMs = options.repushMs ?? 30_000;
+  }
+
+  private mail(): MailBox {
+    return this.deps.mail ?? (this.mailBox ??= new MailBox(this.deps.log.home, this.deps.now));
+  }
+
+  /** The agent's unread items, for its pane (items from before it was relaunched elsewhere are not pushed here). */
+  private unreadOf(project: Project, agent: Member): UnreadItem[] {
+    try {
+      return this.mail().unread(project.id, agent.label).filter(item => !item.sessionId || item.sessionId === agent.sessionId);
+    } catch {
+      return [];
+    }
   }
 
   private now(): number {
@@ -257,10 +290,13 @@ export default class WorkerMonitor {
   }
 
   /**
-   * An agent pane confirmed idle (no approval prompt) with an open task
-   * assigned to it that nobody has updated: nudge once after taskIdleMs, flag
-   * stalled and report it after stallMs more. Any task update starts over
-   * (the store clears the flags; a changed task restarts the timer here).
+   * What an agent pane needs, by its confirmed reading. Unread mail past its
+   * limit is reported whatever the pane does (an exited agent at once). Only a
+   * pane confirmed idle (no approval prompt) is pointed at anything: its
+   * unread tasks, and an open task nobody updated, nudged after taskIdleMs
+   * and flagged stalled and reported after stallMs more, in one line. Any task
+   * update starts the stall over (the store clears the flags; a changed task
+   * restarts the timer here).
    */
   private async checkTasks(
     project: Project,
@@ -274,6 +310,8 @@ export default class WorkerMonitor {
     if (agent.label === ORCHESTRATOR_LABEL || agent.sessionId === project.orchestratorSessionId) return;
     const state = reading.state!;
     if (state === 'unsent' || state === 'starting') return;
+    const unread = this.unreadOf(project, agent);
+    this.reportUnread(project.id, agent, unread, state, emit);
     if (approval !== null || state === 'working' || state === 'approval' || state === 'model-unavailable' || state === 'exited') {
       pane.watch = undefined;
       pane.nudge = undefined;
@@ -284,16 +322,53 @@ export default class WorkerMonitor {
     const open = openFor(agent.label).filter(task => !itermMeta(task).toSessionId || itermMeta(task).toSessionId === agent.sessionId);
     const watch = this.watchOpenTasks(pane, open, now);
 
-    // Oldest update first.
+    // Oldest update first. A task that stalled is reported once and then left alone.
+    let stallTask: { id: string; sig: string } | undefined;
     for (const task of [...open].reverse()) {
       const meta = itermMeta(task);
       if (meta.stalled) continue;
       const { sig, since } = watch[task.id];
-      const handled = meta.stallNudged
-        ? this.flagStalledAfterNudge(project.id, task.id, sig, pane, now, state, emit)
-        : await this.nudgeIfIdle(project.id, agent.sessionId, task.id, { sig, since }, pane, now);
-      if (handled) return;
+      if (meta.stallNudged) {
+        if (this.flagStalledAfterNudge(project.id, task.id, sig, pane, now, state, emit)) break;
+        continue;
+      }
+      if (pane.nudge?.taskId === task.id && pane.nudge.sig === sig) {
+        // Nudged earlier, but the flag didn't get saved.
+        this.flagged(pane, task.id, this.tasks().update(project.id, task.id, { by: 'system', stallNudged: true }));
+        break;
+      }
+      if (now - since >= this.taskIdleMs) {
+        stallTask = { id: task.id, sig };
+        break;
+      }
     }
+
+    const due = unread.filter(item => item.lastPushAt === undefined || now - item.lastPushAt >= this.repushMs);
+    const unreadIds = due.map(item => item.taskId);
+    const stallIds = stallTask && !unread.some(item => item.taskId === stallTask!.id) ? [stallTask.id] : [];
+    if (unreadIds.length === 0 && !stallTask) return;
+    if (unreadIds.length === 0 && stallIds.length === 0) {
+      // The stalled task is already named by a pointer sent a moment ago: only flag it.
+      this.flagged(pane, stallTask!.id, this.tasks().update(project.id, stallTask!.id, { by: 'system', stallNudged: true }));
+      pane.nudge = { taskId: stallTask!.id, at: now, sig: stallTask!.sig };
+      return;
+    }
+    if (!(await this.typeInto(agent.sessionId, mailText(unreadIds, stallIds)))) return;
+    if (unreadIds.length) this.mail().pushed(project.id, agent.label, unreadIds);
+    if (stallTask) {
+      pane.nudge = { taskId: stallTask.id, at: now, sig: stallTask.sig };
+      this.flagged(pane, stallTask.id, this.tasks().update(project.id, stallTask.id, { by: 'system', stallNudged: true }));
+    }
+  }
+
+  /** Unread tasks that were pointed at `unreadPushes` times, or for `unreadMs` after a pointer, or whose agent has exited, are reported once. */
+  private reportUnread(projectId: string, agent: Member, unread: UnreadItem[], state: PaneStatus, emit: Emit): void {
+    const now = this.now();
+    const over = unread.filter(item => !item.raised && (state === 'exited' || item.pushes >= this.unreadPushes || (item.pushes > 0 && now - item.changedAt >= this.unreadMs)));
+    if (over.length === 0) return;
+    const ids = over.map(item => item.taskId);
+    this.mail().raised(projectId, agent.label, ids);
+    emit({ kind: 'unread', state, reason: ids.join(', ') });
   }
 
   /** Remembers since when each open task has been unchanged; a changed task starts over. */
@@ -316,19 +391,6 @@ export default class WorkerMonitor {
     this.tasks().update(projectId, taskId, { by: 'system', stalled: true, stallNudged: true });
     pane.nudge = undefined;
     emit({ kind: 'stalled', state, reason: taskId });
-    return true;
-  }
-
-  /** Nudges the agent about a task that has been unchanged for taskIdleMs. True when this task used up the round (nudged, or a nudge was just recorded). */
-  private async nudgeIfIdle(projectId: string, sessionId: string, taskId: string, watched: { sig: string; since: number }, pane: PaneMemory, now: number): Promise<boolean> {
-    const nudgeSent = pane.nudge?.taskId === taskId && pane.nudge.sig === watched.sig;
-    if (!nudgeSent) {
-      if (now - watched.since < this.taskIdleMs) return false;
-      if (!(await this.typeInto(sessionId, stallNudgeText(taskId)))) return true;
-      pane.nudge = { taskId, at: now, sig: watched.sig };
-    }
-    // Else: nudged earlier, but the flag didn't get saved.
-    this.flagged(pane, taskId, this.tasks().update(projectId, taskId, { by: 'system', stallNudged: true }));
     return true;
   }
 

@@ -197,7 +197,7 @@ describe('malformed requests', () => {
 });
 
 describe('SendMessage', () => {
-  test('creates a task from the token holder to the URL label and nudges the pane', async () => {
+  test('creates a task from the token holder to the URL label and keeps it unread for the assignee', async () => {
     const { result } = await send('Add retry to the client', { metadata: { from: 'orchestrator' }, message: { ...userMessage('Add retry to the client'), metadata: { [TEAM_EXTENSION_URI]: { from: 'orchestrator' } } } });
     const task = result.task;
     expect(task).toMatchObject({ id: 'T-1', status: { state: 'TASK_STATE_SUBMITTED' } });
@@ -205,9 +205,7 @@ describe('SendMessage', () => {
     expect(task.metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'guest', to: 'api' });
     const stored = world.store.get('team', 'T-1');
     expect(stored!.metadata![TEAM_EXTENSION_URI]).toMatchObject({ from: 'guest', to: 'api', toSessionId: API, projectId: 'team' });
-    expect(world.sent).toHaveLength(1);
-    expect(world.sent[0].sessionId).toBe(API);
-    expect(world.sent[0].text).toMatch(/^\[from guest\] T-1: Add retry to the client \(task_get T-1\)$/);
+    expect(world.unread('api')).toEqual(['T-1']);
   });
 
   test('uses the project context id unless the message has one; ignores a claimed taskId on a new message', async () => {
@@ -216,10 +214,10 @@ describe('SendMessage', () => {
     expect((await send('two', { message: userMessage('two', { contextId: 'ctx-7' }) })).result.task.contextId).toBe('ctx-7');
   });
 
-  test('to the orchestrator: a task, and no nudge', async () => {
+  test('to the orchestrator: a task, and no mail', async () => {
     const { result } = await send('A question', {}, { label: 'orchestrator' });
     expect(result.task.metadata[TEAM_EXTENSION_URI].to).toBe('orchestrator');
-    expect(world.sent).toHaveLength(0);
+    expect(world.unread('orchestrator')).toEqual([]);
   });
 
   test('to itself is an error', async () => {
@@ -269,14 +267,14 @@ describe('SendMessage', () => {
     expect(none.result.task.history).toEqual([]);
   });
 
-  test('with taskId it is a reply: input-required goes back to working and the assignee is nudged', async () => {
+  test('with taskId it is a reply: input-required goes back to working and the assignee has it unread', async () => {
     await send('Do it');
     worker('T-1', { state: 'TASK_STATE_INPUT_REQUIRED', message: '30s or 60s?' });
     const { result } = await send('30s', { message: userMessage('30s', { taskId: 'T-1' }) });
     expect(result.task.status.state).toBe('TASK_STATE_WORKING');
     expect(result.task.history.map((m: Json) => m.parts[0].text)).toEqual(['Do it', '30s or 60s?', '30s']);
     expect(result.task.history[2].metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'guest' });
-    expect(world.sent.at(-1)!.text).toMatch(/^\[from guest\] T-1 reply: 30s /);
+    expect(world.unread('api')).toEqual(['T-1']);
   });
 
   test('a reply to an unknown task, or one between others, is TaskNotFoundError', async () => {
@@ -394,11 +392,11 @@ describe('ListTasks', () => {
 });
 
 describe('CancelTask', () => {
-  test('cancels an open task and nudges the assignee; a finished one is TaskNotCancelableError', async () => {
+  test('cancels an open task and keeps it unread for the assignee; a finished one is TaskNotCancelableError', async () => {
     await send('Do it');
     const { body } = await c.call('CancelTask', { id: 'T-1' });
     expect(body.result.status.state).toBe('TASK_STATE_CANCELED');
-    expect(world.sent.at(-1)!.text).toMatch(/^\[from guest\] T-1 canceled: no reason given/);
+    expect(world.unread('api')).toEqual(['T-1']);
     const again = await c.call('CancelTask', { id: 'T-1' });
     expect(again.body.error.code).toBe(A2A_ERROR_CODES.TaskNotCancelableError);
   });

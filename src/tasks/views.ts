@@ -107,7 +107,7 @@ export function listView(page: Record<string, any>): Record<string, any> {
   };
 }
 
-/** task_update: `nudged` only when the sender was told. */
+/** task_update: `nudged: false` is left out (`queued` says the sender has mail). */
 export function updateView(result: Record<string, any>): Record<string, any> {
   const { nudged, ...rest } = result;
   return nudged === false ? rest : result;

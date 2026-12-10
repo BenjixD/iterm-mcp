@@ -9,10 +9,10 @@ import { A2A_ERROR_CODES } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import { memberExecutorUrl } from '../../../src/protocol/contracts.js';
 import { startDaemon } from '../../../src/a2a/daemon.js';
+import MailBox from '../../../src/tasks/MailBox.js';
 import { TokenStore, issueRemoteToken } from '../../../src/auth/TokenStore.js';
 import { userMessage } from '../../helpers/a2a.js';
 import type { RemoteGateway } from '../../../src/protocol/contracts.js';
-import type { OutgoingMessage } from '../../../src/terminal/SessionIO.js';
 
 const ORCH = 'ORCH-PANE';
 const API = 'API-PANE';
@@ -25,7 +25,6 @@ let log: EventLog;
 let tokens: TokenStore;
 let daemon: Awaited<ReturnType<typeof startDaemon>>;
 let port: number;
-let nudged: OutgoingMessage[];
 let tok: Record<string, string>;
 let n: number;
 
@@ -52,11 +51,9 @@ beforeEach(async () => {
   projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   tok = Object.fromEntries(['orchestrator', 'api', 'web'].map(label => [label, tokens.issue('team', label)]));
   tok.guest = issueRemoteToken(projects, tokens, 'team', 'guest').token;
-  nudged = [];
   n = 0;
   daemon = await startDaemon({
     home, port: 0, createGateway: gateway, liveMembers: async () => false, monitor: false, idleMs: 60_000,
-    send: async (messages: OutgoingMessage[]) => messages.map(m => { nudged.push(m); return { sessionId: m.sessionId, ok: true }; }),
     pollMs: 10,
   });
   port = daemon.server.port;
@@ -65,6 +62,9 @@ afterEach(async () => {
   await daemon.stop();
   rmSync(home, { recursive: true, force: true });
 });
+
+/** The tasks `label` has not read yet, as the daemon recorded them. */
+const unread = (label: string) => new MailBox(home).unread('team', label).map(item => item.taskId);
 
 /** Calls an executor method as `label` (its own token unless given). */
 async function exec(method: string, params?: unknown, { label = 'api', token = tok[label] as string | null, project = 'team', headers = {}, raw, verb = 'POST' }: { label?: string; token?: string | null; project?: string; headers?: Record<string, string>; raw?: string; verb?: string } = {}) {
@@ -221,17 +221,17 @@ describe('agent/listTasks', () => {
 describe('agent/updateTask', () => {
   beforeEach(seed);
 
-  test('the assignee changes state; the orchestrator sender gets no nudge', async () => {
+  test('the assignee changes state; the orchestrator sender has no mail', async () => {
     expect(await ok('agent/updateTask', { id: 'T-1', state: 'working' })).toEqual({ taskId: 'T-1', state: 'working', nudged: false });
     expect(await ok('agent/updateTask', { id: 'T-1', state: 'completed', message: 'done, 14 tests pass' })).toEqual({ taskId: 'T-1', state: 'completed', nudged: false });
     expect(store.get('team', 'T-1')!.status.state).toBe('TASK_STATE_COMPLETED');
-    expect(nudged).toEqual([]);
+    expect(unread('orchestrator')).toEqual([]);
   });
 
-  test('a worker sender is nudged from the assignee', async () => {
+  test('a worker sender has mail from the assignee', async () => {
     const r = await ok('agent/updateTask', { id: 'T-2', state: 'input-required', message: 'Cap: 30s or 60s?\nmore' });
-    expect(r).toEqual({ taskId: 'T-2', state: 'input-required', nudged: true });
-    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-2 input-required: Cap: 30s or 60s?' }]);
+    expect(r).toEqual({ taskId: 'T-2', state: 'input-required', nudged: false, queued: true });
+    expect(unread('web')).toEqual(['T-2']);
   });
 
   test('artifacts become one-Part A2A Artifacts, written by the daemon', async () => {
@@ -320,12 +320,12 @@ describe('local members on the A2A endpoint', () => {
     expect(status).toBe(200);
     expect(body.result.task.metadata[TEAM_EXTENSION_URI]).toEqual({ from: 'api', to: 'web' });
     expect(store.get('team', 'T-1')!.metadata![TEAM_EXTENSION_URI]).toMatchObject({ from: 'api', to: 'web', toSessionId: WEB });
-    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1: Review the diff (task_get T-1)' }]);
+    expect(unread('web')).toEqual(['T-1']);
   });
 
   test('local callers get the nudge result next to the task; remote callers get the plain shape', async () => {
     const local = await send('web', 'one', 'api');
-    expect(local.body.result.nudge).toEqual({ nudged: true });
+    expect(local.body.result.nudge).toEqual({ nudged: false, queued: true });
     const toOrch = await send('orchestrator', 'two', 'api');
     expect(toOrch.body.result.nudge).toEqual({ nudged: false, delivered: 'events', note: expect.stringContaining('task.updated events') });
     const remote = await send('web', 'three', 'guest');
@@ -333,20 +333,22 @@ describe('local members on the A2A endpoint', () => {
     expect('nudge' in remote.body.result).toBe(false);
   });
 
-  test('a reply and a cancel by a local member nudge the assignee; metadata.reason is the reason', async () => {
+  test('a reply and a cancel by a local member are unread mail for the assignee; metadata.reason is the reason', async () => {
     await send('web', 'one', 'api');
     await ok('agent/updateTask', { id: 'T-1', state: 'input-required', message: 'which?' }, { label: 'web' });
-    nudged.length = 0;
+    await ok('agent/getTask', { id: 'T-1' }, { label: 'web' });
+    expect(unread('web')).toEqual([]);
     const reply = await send('web', '60s', 'api', { taskId: 'T-1' });
     expect(reply.body.result.task.status.state).toBe('TASK_STATE_WORKING');
-    expect(reply.body.result.nudge).toEqual({ nudged: true });
-    expect(nudged[0].text).toMatch(/^\[from api\] T-1 reply: 60s /);
+    expect(reply.body.result.nudge).toEqual({ nudged: false, queued: true });
+    expect(unread('web')).toEqual(['T-1']);
+    await ok('agent/getTask', { id: 'T-1' }, { label: 'web' });
+    expect(unread('web')).toEqual([]);
 
-    nudged.length = 0;
     const cancel = await a2a('web', 'CancelTask', { id: 'T-1', metadata: { reason: 'plans changed' } }, 'api');
     expect(cancel.body.result.status.state).toBe('TASK_STATE_CANCELED');
-    expect(cancel.body.result.nudge).toEqual({ nudged: true });
-    expect(nudged).toEqual([{ sessionId: WEB, text: '[from api] T-1 canceled: plans changed. Stop work on it.' }]);
+    expect(cancel.body.result.nudge).toEqual({ nudged: false, queued: true });
+    expect(unread('web')).toEqual(['T-1']);
     expect((store.get('team', 'T-1')!.status.message!.parts[0] as { text: string }).text).toBe('plans changed');
   });
 
