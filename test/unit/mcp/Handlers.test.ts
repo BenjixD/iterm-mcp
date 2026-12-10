@@ -1,4 +1,8 @@
-import { afterEach, describe, expect, test } from '@jest/globals';
+import { afterAll, afterEach, describe, expect, test } from '@jest/globals';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { taskOf } from '../../../src/mcp/handlers/agents.js';
 import { handlers, runTool } from '../../../src/mcp/handlers/index.js';
 import { listTools } from '../../../src/mcp/toolSchemas.js';
 import { isTaskTool } from '../../../src/mcp/TaskTools.js';
@@ -34,6 +38,24 @@ describe('tool dispatch', () => {
     await expect(runTool('send_keys', {})).rejects.toThrow('sessionId is required');
     await expect(runTool('close_session', {})).rejects.toThrow('sessionId is required');
     await expect(runTool('set_agent_model', {})).rejects.toThrow('sessionId is required');
+  });
+});
+
+describe('launch_agents taskFile', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'iterm-mcp-taskfile-'));
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+  test('the task is the text of the file, and either task or taskFile, not both', () => {
+    const file = join(dir, 'task.md');
+    writeFileSync(file, 'Do the Task section.\nDone: PR open.\n');
+    expect(taskOf({ taskFile: file }, 'agents[0]')).toBe('Do the Task section.\nDone: PR open.');
+    expect(taskOf({ task: 'inline' }, 'agents[0]')).toBe('inline');
+    expect(taskOf({}, 'agents[0]')).toBeUndefined();
+    expect(() => taskOf({ task: 'x', taskFile: file }, 'agents[0]')).toThrow('Pass agents[0].task or agents[0].taskFile, not both');
+  });
+
+  test('a missing file fails the call before any pane is opened', async () => {
+    await expect(runTool('launch_agents', { agents: [{ workingDirectory: dir, taskFile: join(dir, 'nope.md') }] })).rejects.toThrow('agents[0].taskFile does not exist');
   });
 });
 

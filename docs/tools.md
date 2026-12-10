@@ -32,7 +32,7 @@ iTerm halves a pane on every split: grids of 1, 2 or 4 columns come out even, 3 
 | --- | --- |
 | `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project` | A project is a named team. The pane that creates it is the orchestrator. `get_project` lists members (`alive: false` once a pane is closed) and pending model switches; `delete_project` archives its folder under `$ITERM_MCP_HOME/archive/`. |
 | `add_session_to_project`, `remove_session_from_project` | Register an existing pane as a member, or unregister it. |
-| `launch_agents` | Start agents in panes, one entry per agent; see below. |
+| `launch_agents` | Start agents in panes, one entry per agent; see below. Anything longer than a few lines goes in a file (`promptFile`, `taskFile`) so it isn't also in the orchestrator's context. |
 | `relaunch_agent` | Quit the agent in a pane and start it again from the same brief, optionally on another model. For a worker whose model is unavailable, whose brief never went in, or that should start over. |
 | `set_agent_model` | Switch a running worker's model in place, now or `after-task`. |
 
@@ -40,7 +40,7 @@ Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestr
 
 ### Launching agents
 
-`launch_agents` opens a pane for each entry without a `sessionId`, writes the entry's `prompt` (or `promptFile`) to a brief file, starts the agent, and registers it in the project. Placeholders in a brief (`{{label}}`, `{{role}}`, `{{teamFile}}`, ...) are filled in per agent. An entry with a `task` is sent that task once its agent is up; an agent stopped at a permission or trust prompt is not, and comes back with `health.needsApproval`. `health` is the pane's state and reason, never its text.
+`launch_agents` opens a pane for each entry without a `sessionId`, writes the entry's `prompt` (or `promptFile`) to a brief file, starts the agent, and registers it in the project. Placeholders in a brief (`{{label}}`, `{{role}}`, `{{teamFile}}`, ...) are filled in per agent. An entry with a `task` (or `taskFile`, a file holding its text) is sent that task once its agent is up; an agent stopped at a permission or trust prompt is not, and comes back with `health.needsApproval`. `health` is the pane's state and reason, never its text.
 
 * **CLI:** workers run the same CLI as the orchestrator (`claude` or `opencode`), found from the process tree and then the environment. `ITERM_MCP_AGENT_COMMAND`, or `command` on an entry, overrides it.
 * **Model:** Claude Sonnet 5.5 unless `ITERM_MCP_WORKER_MODEL` or the entry's `model` says otherwise; `default` leaves it to the CLI. For opencode (`provider/model`, `anthropic` assumed) the model is checked against `opencode models` in the working directory: the same model through another allowed provider is used with a warning, and an unavailable one fails before anything is typed.

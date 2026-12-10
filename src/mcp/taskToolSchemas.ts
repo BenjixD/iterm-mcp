@@ -18,10 +18,11 @@ export const taskToolSchemas = (): Tools => [
       properties: {
         to: { ...memberProperty, description: "Member label or list of labels (may include \"orchestrator\"); not yourself." },
         message: { type: "string", description: "The brief or question. Say what done looks like." },
+        messageFile: { type: "string", description: "Instead of message: a file with its text. Write long briefs there, not inline." },
         messages: {
           type: "array",
-          description: "Instead of to and message: one { to, message } per recipient.",
-          items: { type: "object", properties: { to: memberProperty, message: { type: "string" } }, required: ["to", "message"] }
+          description: "Instead of to and message: one { to, message or messageFile } per recipient.",
+          items: { type: "object", properties: { to: memberProperty, message: { type: "string" }, messageFile: { type: "string" } }, required: ["to"] }
         },
         contextId: { type: "string", description: "contextId of a related earlier task, to group them." },
         projectId: taskProjectIdProperty

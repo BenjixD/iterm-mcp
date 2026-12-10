@@ -5,8 +5,8 @@ import { RARE_TOOLS, listTools } from '../../../src/mcp/toolSchemas.js';
 // 38,771 bytes; the default list is now about 23,050 and the full list (with
 // ITERM_MCP_ALL_TOOLS) about 27,200. If you add a tool or a parameter, keep its
 // text short; raise a budget only if the addition earns it.
-const BUDGET_BYTES = 23_800;
-const BUDGET_ALL_BYTES = 28_000;
+const BUDGET_BYTES = 24_000;
+const BUDGET_ALL_BYTES = 28_200;
 const MAX_DESCRIPTION_CHARS = 1_000;
 
 const saved = process.env.ITERM_MCP_ALL_TOOLS;

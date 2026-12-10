@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { findMemberBySessionId, type Project, ProjectStore } from '../projects/index.js';
 import { callerSessionId } from '../terminal/index.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, DaemonInfo, type ExecutorMethod, memberExecutorUrl, memberHttpUrl, Task, TaskStateName, toTaskStateName } from '../protocol/index.js';
-import { Args, str } from '../shared/index.js';
+import { Args, readTextFile, str } from '../shared/index.js';
 import { ensureDaemon, errorNameFor } from '../a2a/index.js';
 import { type Caller, listView, type NudgeResult, updateView } from '../tasks/index.js';
 import { ensureMemberToken } from '../auth/index.js';
@@ -197,6 +197,13 @@ export default class TaskTools {
         entries.push({ to: label, message });
       }
     };
+    /** The text of `message`, or of the file `messageFile` names; exactly one of them. */
+    const textOf = (entry: Args, prefix: string): string => {
+      const file = str(entry.messageFile, `${prefix}messageFile`);
+      if (file === undefined) return str(entry.message, `${prefix}message`, { required: true })!;
+      if (str(entry.message, `${prefix}message`) !== undefined) throw new Error(`Pass ${prefix}message or ${prefix}messageFile, not both`);
+      return readTextFile(file, `${prefix}messageFile`);
+    };
 
     if (args.messages !== undefined && args.messages !== null) {
       if (!Array.isArray(args.messages)) throw new Error('messages must be an array of { to, message }');
@@ -205,11 +212,11 @@ export default class TaskTools {
         if (!entry || typeof entry !== 'object') throw new Error(`messages[${i}] must be an object with to and message`);
         const to = assigneeLabels(entry.to);
         if (to.length === 0) throw new Error(`messages[${i}].to is required: a member label, or a list of them`);
-        add(to, str(entry.message, `messages[${i}].message`, { required: true })!);
+        add(to, textOf(entry, `messages[${i}].`));
       });
     }
     const single = assigneeLabels(args.to);
-    if (single.length > 0) add(single, str(args.message, 'message', { required: true })!);
+    if (single.length > 0) add(single, textOf(args, ''));
     if (entries.length === 0) throw new Error('to is required: a member label, or a list of them (or pass messages: [{ to, message }])');
 
     const contextId = str(args.contextId, 'contextId');

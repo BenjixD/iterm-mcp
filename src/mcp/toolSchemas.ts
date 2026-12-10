@@ -36,6 +36,7 @@ const launchAgentProperties = {
   label: { type: "string", description: "Short task name, e.g. 'api-auth'; also names the brief file." },
   role: { type: "string", description: "One line on what it owns; listed in the team file." },
   task: { type: "string", description: "Sent as a task once it is up (needs projectId). Say what done looks like; it can just point at the brief." },
+  taskFile: { type: "string", description: "Instead of task: a file with its text." },
   skills: skillsProperty,
   projectId: { type: "string", description: "Project to register it in." },
   extraArgs: { type: "string", description: "Extra CLI flags, e.g. '--permission-mode plan'." },

@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -282,6 +282,28 @@ describe('task_send', () => {
     expect(await errorOf(call('task_send', { message: 'x' }))).toMatch(/to is required/);
     expect(await errorOf(call('task_send', { to: 'api' }))).toMatch(/message is required/);
     expect(await errorOf(call('task_send', { to: 'api', message: 5 }))).toMatch(/message must be a string/);
+    expect(requests).toEqual([]);
+  });
+});
+
+describe('task_send, messageFile', () => {
+  test('the text of the file is the message, for the single and the batch form', async () => {
+    const file = join(home, 'brief.md');
+    writeFileSync(file, '\n  Implement retries.\nDone: tests pass.\n\n');
+    let n = 0;
+    answer = () => rpcResult({ task: taskOf(`T-${++n}`), nudge: { nudged: true } });
+    await call('task_send', { to: 'api', messageFile: file });
+    await call('task_send', { messages: [{ to: 'web', messageFile: file }, { to: 'api', message: 'inline' }] });
+    expect(requests.map((r: Json) => r.params.message.parts[0].text).sort()).toEqual(['Implement retries.\nDone: tests pass.', 'Implement retries.\nDone: tests pass.', 'inline']);
+  });
+
+  test('message and messageFile together, a missing file and an empty file are errors, and nothing is sent', async () => {
+    const empty = join(home, 'empty.md');
+    writeFileSync(empty, ' \n');
+    expect(await errorOf(call('task_send', { to: 'api', message: 'x', messageFile: empty }))).toMatch(/message or messageFile, not both/);
+    expect(await errorOf(call('task_send', { to: 'api', messageFile: join(home, 'nope.md') }))).toMatch(/messageFile does not exist/);
+    expect(await errorOf(call('task_send', { to: 'api', messageFile: empty }))).toMatch(/messageFile is empty/);
+    expect(await errorOf(call('task_send', { messages: [{ to: 'api', messageFile: join(home, 'nope.md') }] }))).toMatch(/messages\[0\]\.messageFile does not exist/);
     expect(requests).toEqual([]);
   });
 });
