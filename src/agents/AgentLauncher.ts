@@ -13,7 +13,7 @@ import {
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { renderBrief } from './brief.js';
 import { buildCommandLine, type StopHook } from './commandLine.js';
-import { type ApprovalPolicy, askingMode, claudeApproval, listClaudePermissionModes, opencodePermissions } from './approval.js';
+import { type ApprovalPolicy, askingMode, bypassPromptSkipped, matchesItermMcp, claudeApproval, listClaudePermissionModes, opencodePermissions } from './approval.js';
 import { agentSessionExists } from './agentSessions.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, type PermissionRule } from './opencodeApi.js';
 
@@ -136,6 +136,8 @@ interface OpencodeOps {
   sessionExists: typeof agentSessionExists;
   /** The `--permission-mode` values the installed Claude CLI lists. */
   claudeModes: typeof listClaudePermissionModes;
+  /** Is Claude's Bypass Permissions confirmation switched off in the user's settings? */
+  bypassSkipped: typeof bypassPromptSkipped;
 }
 
 /** One launch_agents entry's outcome: started, or why not. `launched` marks an agent that did start but can't work. */
@@ -178,7 +180,7 @@ export default class AgentLauncher {
     this.controlCharacters = new ControlCharacterSender(runner);
     this.timing = timing;
     this.watcher = new BriefWatcher(this.io, timing);
-    this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, sessionExists: agentSessionExists, claudeModes: listClaudePermissionModes, ...opencode };
+    this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, sessionExists: agentSessionExists, claudeModes: listClaudePermissionModes, bypassSkipped: bypassPromptSkipped, ...opencode };
   }
 
   private labelFor(options: LaunchRequest, workingDirectory?: string): string {
@@ -490,6 +492,7 @@ export default class AgentLauncher {
     const mode = options.approval ?? charter?.approval;
     if (!mode || !project) return undefined;
     const communicator = roleKind === 'communicator';
+    const externalTools = (charter?.externalTools ?? []).filter(name => !matchesItermMcp(name));
     const draftsDir = communicator ? join(this.store.projectDir(project.id), 'drafts') : undefined;
     if (draftsDir) mkdirSync(draftsDir, { recursive: true });
     const allowDirs = [this.store.projectDir(project.id)];
@@ -497,7 +500,7 @@ export default class AgentLauncher {
     return {
       mode,
       allowDirs,
-      ...(charter ? { external: { communicator, external: charter.external, tools: charter.externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
+      ...(charter ? { external: { communicator, external: charter.external, tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
     };
   }
 
@@ -532,7 +535,11 @@ export default class AgentLauncher {
       ? { model: options.model && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined }
       : await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels, sessionName, kind === 'opencode' && policy ? opencodePermissions(policy) : undefined);
     const model = chosen.model;
-    const approval = kind === 'claude' && policy ? claudeApproval(policy, askingMode(await this.opencode.claudeModes())) : undefined;
+    const asking = kind === 'claude' && policy ? askingMode(await this.opencode.claudeModes()) : undefined;
+    const approval = kind === 'claude' && policy ? claudeApproval(policy, asking) : undefined;
+    const approvalWarnings: string[] = [];
+    if (approval && policy && !asking && policy.mode === 'everywhere') approvalWarnings.push(`Could not tell which permission mode asks, so this worker runs in your Claude default mode.`);
+    if (approval?.permissionMode === 'bypassPermissions' && !this.opencode.bypassSkipped()) approvalWarnings.push(`Claude shows a one-time Bypass Permissions confirmation in this pane: someone has to accept it (or set skipDangerousModePermissionPrompt in ~/.claude/settings.json).`);
 
     const commandLine = buildCommandLine({
       workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle: sessionName,
@@ -551,7 +558,7 @@ export default class AgentLauncher {
     await this.io.typeLine(options.sessionId, commandLine);
 
     const member = project && this.registerWorker(project, options, label, roleKind, workingDirectory, briefPath, {
-      agentSessionId, claudeSessionId, model, ...(kind ? { command: kind } : {}), ...(policy ? { approval: policy.mode } : {}),
+      agentSessionId, claudeSessionId, model, ...(kind ? { command } : {}), ...(policy ? { approval: policy.mode } : {}),
     });
 
     let delivery: Promise<boolean> | undefined;
@@ -561,7 +568,7 @@ export default class AgentLauncher {
     }
 
     const started = await this.checkBriefWentIn(options.sessionId, kind, briefPath, delivery);
-    const warning = [chosen.warning, started.note].filter(Boolean).join(' ');
+    const warning = [chosen.warning, ...approvalWarnings, started.note].filter(Boolean).join(' ');
 
     return {
       sessionId: options.sessionId,

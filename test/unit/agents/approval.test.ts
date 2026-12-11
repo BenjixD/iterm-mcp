@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import AgentLauncher from '../../../src/agents/AgentLauncher.js';
-import { type ApprovalPolicy, askingMode, claudeApproval, opencodePermissions, parseModes } from '../../../src/agents/approval.js';
+import { type ApprovalPolicy, askingMode, bypassPromptSkipped, claudeApproval, listClaudePermissionModes, matchesItermMcp, opencodePermissions, parseModes } from '../../../src/agents/approval.js';
 import { agentSessionExists } from '../../../src/agents/agentSessions.js';
 import { buildCommandLine } from '../../../src/agents/commandLine.js';
 import { createSessionBody, type PermissionRule, sameRules } from '../../../src/agents/opencodeApi.js';
@@ -30,6 +30,35 @@ describe('parseModes', () => {
     expect(askingMode(['default', 'plan'])).toBe('default');
     expect(askingMode(['plan'])).toBeUndefined();
     expect(askingMode([])).toBeUndefined();
+  });
+});
+
+describe('what the server looks up', () => {
+  test('a failed look at claude --help is tried again, a good one is kept', async () => {
+    const help = '--permission-mode <mode> (choices: "manual", "plan")';
+    const run = jest.fn<() => Promise<string>>().mockRejectedValueOnce(new Error('timeout')).mockResolvedValue(help);
+    expect(await listClaudePermissionModes(run)).toEqual([]);
+    expect(await listClaudePermissionModes(run)).toEqual(['manual', 'plan']);
+    expect(await listClaudePermissionModes(run)).toEqual(['manual', 'plan']);
+    expect(run).toHaveBeenCalledTimes(2);
+  });
+
+  test('the Bypass Permissions confirmation is skipped only if the settings say so', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'iterm-mcp-settings-'));
+    try {
+      expect(bypassPromptSkipped(dir)).toBe(false);
+      writeFileSync(join(dir, 'settings.json'), JSON.stringify({ skipDangerousModePermissionPrompt: true }));
+      expect(bypassPromptSkipped(dir)).toBe(true);
+      writeFileSync(join(dir, 'settings.json'), 'not json');
+      expect(bypassPromptSkipped(dir)).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test('a server name that would also match the iterm-mcp tools is not denied', () => {
+    expect(['slack', 'atlassian', 'github'].some(matchesItermMcp)).toBe(false);
+    expect(['iterm', 'mcp', 'Iterm-MCP'].every(matchesItermMcp)).toBe(true);
   });
 });
 
@@ -184,6 +213,7 @@ describe('AgentLauncher with an approval mode', () => {
   const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
   const runner = () => jest.fn<RunAppleScript>().mockResolvedValue('');
   const modes = async () => ['acceptEdits', 'bypassPermissions', 'manual', 'plan'];
+  const skipped = () => true;
 
   const charter = (over: Partial<Charter> = {}): Charter => ({
     template: 't', approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack'], externalRead: ['*search*'], members: [], ...over,
@@ -196,7 +226,7 @@ describe('AgentLauncher with an approval mode', () => {
   test('a Claude worker gets the mode and the outside rules, and the member records what was applied', async () => {
     store.create({ name: 'Team' });
     withCharter('team', charter());
-    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes });
+    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
     const result = await launcher.launch({ sessionId: 'C1', workingDirectory: home, label: 'coder-1', projectId: 'team', brief: 'go' });
     expect(result.commandLine).toContain(`--permission-mode 'bypassPermissions'`);
     expect(result.commandLine).toContain(`--disallowedTools 'mcp__*slack*,mcp__*Slack*,Bash(gh pr comment:*)`);
@@ -209,17 +239,31 @@ describe('AgentLauncher with an approval mode', () => {
   test('the entry\'s approval beats the charter\'s, and a worker outside any team mode gets none', async () => {
     store.create({ name: 'Team' });
     withCharter('team', charter());
-    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes });
+    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
     const asking = await launcher.launch({ sessionId: 'C2', workingDirectory: home, label: 'a', projectId: 'team', approval: 'everywhere' });
     expect(asking.commandLine).toContain(`--permission-mode 'manual' --allowedTools 'mcp__iterm-mcp__*'`);
     const plain = await launcher.launch({ sessionId: 'C3', workingDirectory: home, label: 'b' });
     expect(plain.commandLine).not.toMatch(/permission-mode|allowedTools|disallowedTools/);
   });
 
+  test('a bypassing worker is warned about the one-time confirmation unless the settings skip it; one that cannot be asked about a mode says so', async () => {
+    store.create({ name: 'Team' });
+    withCharter('team', charter({ externalTools: ['slack', 'iterm'] }));
+    const open = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: () => false });
+    const first = await open.launch({ sessionId: 'W1', workingDirectory: home, label: 'a', projectId: 'team' });
+    expect(first.warning).toMatch(/one-time Bypass Permissions confirmation/);
+    expect(first.commandLine).toContain('mcp__*slack*');
+    expect(first.commandLine).not.toContain('mcp__*iterm*');
+    const quiet = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
+    expect((await quiet.launch({ sessionId: 'W2', workingDirectory: home, label: 'b', projectId: 'team' })).warning).toBeUndefined();
+    const blind = new AgentLauncher(store, runner(), FAST, { claudeModes: async () => [], bypassSkipped: skipped });
+    expect((await blind.launch({ sessionId: 'W3', workingDirectory: home, label: 'c', projectId: 'team', approval: 'everywhere' })).warning).toMatch(/which permission mode asks/);
+  });
+
   test('the communicator asks and gets a drafts folder', async () => {
     store.create({ name: 'Team' });
     withCharter('team', charter());
-    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes });
+    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
     const result = await launcher.launch({ sessionId: 'C4', workingDirectory: home, label: 'communicator', projectId: 'team' });
     const drafts = join(home, 'projects', 'team', 'drafts');
     expect(existsSync(drafts)).toBe(true);

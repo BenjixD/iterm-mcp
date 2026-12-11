@@ -1,6 +1,9 @@
 // What a worker is allowed to do without asking: the team's approval mode and its rules for posting outside the team,
 // as Claude Code flags and as opencode session rules (design: docs/plans/team-templates.md section 6).
 import { execFile } from 'node:child_process';
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import type { ApprovalMode } from '../projects/index.js';
 import type { PermissionRule } from './opencodeApi.js';
@@ -34,9 +37,27 @@ const ITERM_SERVER = 'iterm-mcp';
 /** `claude --permission-mode` values the installed CLI lists, by looking at `claude --help` once. */
 let claudeModes: Promise<string[]> | undefined;
 
+/** A failed look is not remembered: the next worker tries again. */
 export function listClaudePermissionModes(run: () => Promise<string> = claudeHelp): Promise<string[]> {
-  claudeModes ??= run().then(parseModes, () => []);
-  return claudeModes;
+  const found = (claudeModes ??= run().then(parseModes, () => []));
+  return found.then(modes => {
+    if (!modes.length && claudeModes === found) claudeModes = undefined;
+    return modes;
+  });
+}
+
+/** Is Claude's one-time "Bypass Permissions" confirmation switched off, so a bypassing worker starts without waiting at it? */
+export function bypassPromptSkipped(configDir: string = process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude')): boolean {
+  try {
+    return JSON.parse(readFileSync(join(configDir, 'settings.json'), 'utf8'))?.skipDangerousModePermissionPrompt === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Would `mcp__*<name>*` also match the iterm-mcp tools? Then denying it would stop the workers reporting. */
+export function matchesItermMcp(name: string): boolean {
+  return ITERM_SERVER.includes(name.toLowerCase());
 }
 
 async function claudeHelp(): Promise<string> {
