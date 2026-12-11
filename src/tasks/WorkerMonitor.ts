@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { EventLog, type WorkerEventData } from '../events/index.js';
-import { type Member, type Project, ProjectStore, workersOf } from '../projects/index.js';
+import { isOnCallKind, type Member, type Project, ProjectStore, workersOf } from '../projects/index.js';
 import { ORCHESTRATOR_LABEL, writeFileAtomic } from '../shared/index.js';
 import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, SessionIO } from '../terminal/index.js';
 import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
@@ -130,8 +130,7 @@ const COMPLETED = toTaskState('completed');
 /** A task whose message starts "FYI" and says no reply is needed asks for nothing. */
 const isInformational = (task: Task): boolean => /^\s*fyi\b[^\n]*\bno (reply|response|action)\b/i.test(messageText(task.history?.[0]));
 
-/** Reviewers and watchers wait for work by design. */
-const isOnCall = (agent: Member): boolean => agent.roleKind === 'reviewer' || agent.roleKind === 'watcher';
+const isOnCall = (agent: Member): boolean => isOnCallKind(agent.roleKind);
 
 const stateFile = (home: string, projectId: string) => join(home, 'projects', projectId, 'monitor.json');
 

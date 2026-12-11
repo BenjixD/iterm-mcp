@@ -36,7 +36,7 @@ afterEach(() => {
 
 const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({ id, role: 'r', agent: 'claude', worktree: true, checks: [], start: 'now', state: 'active', ...extra });
 
-function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string; claudeSessionId?: string | false; command?: string } = {}): { project: Project; member: Member } {
+function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string; claudeSessionId?: string | false; command?: string; roleKind?: Member['roleKind'] } = {}): { project: Project; member: Member } {
   const created = store.create({ name: 'Demo' });
   const file = join(home, 'projects.json');
   const data = JSON.parse(readFileSync(file, 'utf8'));
@@ -47,7 +47,7 @@ function setup(options: { retire?: Charter['retire']; members?: CharterMember[];
   writeFileSync(file, JSON.stringify(data));
   const worktree = options.worktree === false ? undefined : repo.addWorktree('coder-1');
   store.addMember(created.id, {
-    sessionId: 'PANE-1', label: 'coder-1', kind: 'agent', roleKind: 'developer', workingDirectory: worktree?.path ?? repo.repo,
+    sessionId: 'PANE-1', label: 'coder-1', kind: 'agent', roleKind: options.roleKind ?? 'developer', workingDirectory: worktree?.path ?? repo.repo,
     ...(worktree ? { worktree } : {}), ...(options.agentSessionId ? { agentSessionId: options.agentSessionId } : {}),
     ...(options.claudeSessionId === false ? {} : { claudeSessionId: options.claudeSessionId ?? 'claude-conv-1' }), ...(options.command ? { command: options.command } : {}),
   });
@@ -77,6 +77,9 @@ describe('noteCompleted', () => {
   test.each([
     ['a team that keeps its workers', { retire: 'keep' as const }],
     ['the watcher, whose job goes on', { members: [member('coder-1', { kind: 'watcher' })] }],
+    ['a reviewer, who is on call for the next review', { members: [member('coder-1', { kind: 'reviewer' })] }],
+    ['a member registered as a reviewer', { roleKind: 'reviewer' as const }],
+    ['a member registered as a watcher', { roleKind: 'watcher' as const }],
     ['a label the charter does not list', { members: [member('other')] }],
   ])('notes nothing for %s', (_name, options) => {
     const { project } = setup(options);
@@ -122,6 +125,8 @@ describe('rearmRetires', () => {
   test.each([
     ['a team that keeps its workers', { retire: 'keep' as const }],
     ['the watcher', { members: [member('coder-1', { kind: 'watcher' })] }],
+    ['a reviewer', { members: [member('coder-1', { kind: 'reviewer' })] }],
+    ['a member registered as a reviewer', { roleKind: 'reviewer' as const }],
     ['a label the charter does not list', { members: [member('other')] }],
   ])('notes nothing for %s', (_name, options) => {
     const { project, member: m } = setup(options);
@@ -315,6 +320,14 @@ describe('retireIfDue', () => {
     noteCompleted(project, 'coder-1', store, () => clock);
     const keep = { ...project, charter: { ...project.charter!, retire: 'keep' as const } };
     expect(await retireIfDue(keep, m, idle(), deps())).toBe('none');
+    expect(pending(project.id)).toEqual({});
+  });
+
+  test('a reviewer noted by an older daemon is not retired: its pane stays open and the note is dropped', async () => {
+    const { project, member: m } = setup({ members: [member('coder-1', { kind: 'reviewer' })] });
+    writeFileSync(join(store.projectDir(project.id), 'retire.json'), JSON.stringify({ 'coder-1': { completedAt: clock - RETIRE_IDLE_MS * 2 } }));
+    expect(await retireIfDue(project, m, idle(), deps())).toBe('none');
+    expect(closed).toEqual([]);
     expect(pending(project.id)).toEqual({});
   });
 });

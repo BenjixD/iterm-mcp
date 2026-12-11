@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { dropMemberToken } from '../auth/index.js';
 import { EventLog, type WorkerEventData } from '../events/index.js';
-import { type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
+import { isOnCallKind, type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
 import { withProjectLock, writeFileAtomic } from '../shared/index.js';
 import { SessionManager } from '../terminal/index.js';
 import { type CleanupOptions, removeWorktree, worktreeBlocker } from './cleanup.js';
@@ -74,11 +74,13 @@ function updatePending(store: ProjectStore, projectId: string, change: (pending:
   });
 }
 
-/** The charter member of `label`, if its team retires finished workers: not the watcher, whose job goes on after a task. */
+/** The charter member of `label`, if its team retires finished workers: not an on-call kind (reviewer, watcher), whose job goes on after a task. */
 function retiring(project: Project, label: string) {
   if (project.charter?.retire !== 'close') return undefined;
   const member = project.charter.members.find(m => m.id === label);
-  return member && member.kind !== 'watcher' ? member : undefined;
+  if (!member || isOnCallKind(member.kind)) return undefined;
+  const registered = project.sessions.find(m => m.label === label);
+  return isOnCallKind(registered?.roleKind) ? undefined : member;
 }
 
 /**
