@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { installTemplates, loadTemplate, templateNames, templatesDir, writeIndex } from '../../../src/teams/templates.js';
 
-const sample = (name: string, extra = '') => `---\nformat: 1\nname: ${name}\ndescription: the ${name} team\n---\n## a\nrole: does a${extra}\n`;
+const sample = (name: string, extra = '') => `---\nformat: 1\nname: ${name}\ndescription: the ${name} team\napproval: approve-all\n---\n## a\nrole: does a${extra}\n`;
 
 let root: string;
 let shipped: string;
@@ -96,12 +96,12 @@ describe('INDEX.md', () => {
   test('lists valid templates by name and flags the broken ones; ignores files without a name', () => {
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, 'good.md'), sample('good'));
-    writeFileSync(join(dir, 'broken.md'), `---\nformat: 1\nname: broken\n---\n## a\n`);
+    writeFileSync(join(dir, 'broken.md'), `---\nformat: 1\nname: broken\napproval: approve-all\n---\n## a\n`);
     writeFileSync(join(dir, 'notes.md'), '# my notes\n');
     writeIndex(dir);
     const index = readFileSync(join(dir, 'INDEX.md'), 'utf8');
     expect(index).toContain('- good: the good team');
-    expect(index).toContain('- broken.md: line 5: member "a" has no role');
+    expect(index).toContain('- broken.md: line 6: member "a" has no role');
     expect(index).not.toContain('notes');
     expect(templateNames(dir)).toEqual(['good']);
   });
@@ -133,8 +133,8 @@ describe('loadTemplate', () => {
 
   test('an invalid draft fails with its errors, a missing path with its path', () => {
     const draft = join(root, 'bad.md');
-    writeFileSync(draft, `---\nformat: 1\nname: bad\n---\n## a\n`);
-    expect(() => loadTemplate(draft, dir)).toThrow(/bad\.md is not a valid team template:\nline 5: member "a" has no role/);
+    writeFileSync(draft, `---\nformat: 1\nname: bad\napproval: approve-all\n---\n## a\n`);
+    expect(() => loadTemplate(draft, dir)).toThrow(/bad\.md is not a valid team template:\nline 6: member "a" has no role/);
     expect(() => loadTemplate(join(root, 'none.md'), dir)).toThrow(/no such file/);
   });
 

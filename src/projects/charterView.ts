@@ -60,7 +60,7 @@ export function renderCharter(charter: Charter): string[] {
   return [
     '## Charter',
     '',
-    `Template: ${charter.template}${changes} · Approval: ${charter.approval}${charter.approvedAt ? ` · Approved by the user: ${stamp(charter.approvedAt)}` : ''}`,
+    `Template: ${charter.template}${changes} · Approval: ${charter.approval}${charter.approvedAt ? ` · Approved: ${stamp(charter.approvedAt)} (recorded when the orchestrator created the project)` : ''}`,
     '',
     ...(charter.rules ? [`Rules: ${charter.rules.replace(/^Rules:\s*/i, '')}`, ''] : []),
     'Hierarchy:',
@@ -72,8 +72,8 @@ export function renderCharter(charter: Charter): string[] {
     'Authority: the orchestrator changes the team and tells the user. The watcher only proposes (to the orchestrator).',
     '',
     charter.retire === 'close'
-      ? 'Finished work: push your branch and open a PR. When your task is completed and your worktree is clean and pushed, your pane closes and the worktree is removed; the orchestrator is told and can resume you.'
-      : 'Finished work: push your branch and open a PR. Your pane stays open until the orchestrator closes it.',
+      ? 'Finished work: if you changed code, push your branch and open a PR. When your task is completed and your worktree is clean and pushed, your pane closes and the worktree is removed; the orchestrator is told and can resume you.'
+      : 'Finished work: if you changed code, push your branch and open a PR. Your pane stays open until the orchestrator closes it.',
     '',
     externalLine(charter),
     '',

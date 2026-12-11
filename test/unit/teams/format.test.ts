@@ -6,7 +6,7 @@ import { parseTemplate } from '../../../src/teams/format.js';
 
 const SHIPPED = fileURLToPath(new URL('../../../templates', import.meta.url));
 
-const head = (extra = '') => `---\nformat: 1\nname: t\ndescription: d\n${extra}---\n`;
+const head = (extra = '') => `---\nformat: 1\nname: t\ndescription: d\n${extra.includes('approval:') ? '' : 'approval: orchestrator-only\n'}${extra}---\n`;
 
 describe('shipped templates', () => {
   test.each(readdirSync(SHIPPED).filter(f => f.endsWith('.md')))('%s parses with no errors and no warnings', file => {
@@ -38,7 +38,7 @@ describe('shipped templates', () => {
 });
 
 describe('parseTemplate', () => {
-  test('defaults: approval orchestrator-only, retire close, external ask, slack and atlassian, claude, no worktree', () => {
+  test('defaults: retire close, external ask, slack and atlassian, claude, no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
@@ -66,7 +66,7 @@ describe('parseTemplate', () => {
   test('unknown keys warn with their line and are ignored', () => {
     const { template, warnings, errors } = parseTemplate(`${head('color: red\n')}## a\nrole: x\nmood: calm\n`);
     expect(errors).toEqual([]);
-    expect(warnings).toEqual(['line 5: unknown key "color" ignored', 'line 9: unknown key "mood" ignored']);
+    expect(warnings).toEqual(['line 6: unknown key "color" ignored', 'line 10: unknown key "mood" ignored']);
     expect(template!.name).toBe('t');
   });
 
@@ -84,15 +84,15 @@ describe('parseTemplate', () => {
     const errorsOf = (text: string) => parseTemplate(text).errors;
 
     test('a member without a role', () => {
-      expect(errorsOf(`${head()}## a\nworktree: yes\n`)).toEqual(['line 6: member "a" has no role']);
+      expect(errorsOf(`${head()}## a\nworktree: yes\n`)).toEqual(['line 7: member "a" has no role']);
     });
 
     test('an unknown id in checks', () => {
-      expect(errorsOf(`${head()}## a\nrole: x\nchecks: ghost\n`)).toEqual(['line 8: a checks "ghost", which is not a member']);
+      expect(errorsOf(`${head()}## a\nrole: x\nchecks: ghost\n`)).toEqual(['line 9: a checks "ghost", which is not a member']);
     });
 
     test('agent claude with a non-Anthropic model', () => {
-      expect(errorsOf(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 8: agent claude can\'t run "openai/gpt-5.6-sol": use agent: opencode for a non-Anthropic model']);
+      expect(errorsOf(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 9: agent claude can\'t run "openai/gpt-5.6-sol": use agent: opencode for a non-Anthropic model']);
       expect(errorsOf(`${head()}## a\nrole: x\nagent: opencode\nmodel: openai/gpt-5.6-sol\n`)).toEqual([]);
       expect(errorsOf(`${head('model: gpt-5.2\n')}## a\nrole: x\n`)).toHaveLength(1);
     });
@@ -103,10 +103,10 @@ describe('parseTemplate', () => {
     });
 
     test('a missing name, a wrong format, no members, duplicate ids', () => {
-      expect(errorsOf(`---\nformat: 1\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
-      expect(errorsOf(`---\nformat: 2\nname: t\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
+      expect(errorsOf(`---\nformat: 1\napproval: approve-all\n---\n## a\nrole: x\n`)).toEqual(['line 1: name is required']);
+      expect(errorsOf(`---\nformat: 2\nname: t\napproval: approve-all\n---\n## a\nrole: x\n`)).toEqual(['line 2: format must be 1 (not "2")']);
       expect(errorsOf(head())[0]).toMatch(/no member/);
-      expect(errorsOf(`${head()}## a\nrole: x\n\n## a\nrole: y\n`)).toEqual(['line 9: duplicate member id "a"']);
+      expect(errorsOf(`${head()}## a\nrole: x\n\n## a\nrole: y\n`)).toEqual(['line 10: duplicate member id "a"']);
     });
 
     test('no front matter', () => {
@@ -123,12 +123,19 @@ describe('parseTemplate', () => {
   });
 
   test('a missing format line only warns', () => {
-    const { template, warnings } = parseTemplate('---\nname: t\n---\n## a\nrole: x\n');
+    const { template, warnings } = parseTemplate('---\nname: t\napproval: approve-all\n---\n## a\nrole: x\n');
     expect(template).toBeDefined();
     expect(warnings).toEqual(['format: 1 is missing; assuming 1']);
   });
 
   test('CRLF files parse', () => {
     expect(parseTemplate(`${head()}## a\nrole: x\n`.replace(/\n/g, '\r\n')).errors).toEqual([]);
+  });
+});
+
+describe('approval is required', () => {
+  test('a template without approval is an error, so a typo cannot loosen permissions', () => {
+    const errors = parseTemplate('---\nformat: 1\nname: t\naproval: approve-all\n---\n## a\nrole: x\n').errors;
+    expect(errors).toEqual(['line 5: approval is required: approve-all, orchestrator-only, everywhere']);
   });
 });

@@ -45,7 +45,7 @@ describe('TEAM.md of a project with a charter', () => {
     const order = ['## Context', '## Charter', '## Team', '## A2A'].map(h => text.indexOf(h));
     expect(order.every(i => i >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
-    expect(text).toContain('Template: full-team · Approval: orchestrator-only · Approved by the user: 2026-12-11 14:02 UTC');
+    expect(text).toContain('Template: full-team · Approval: orchestrator-only · Approved: 2026-12-11 14:02 UTC');
     expect(text).toContain('Rules: coders own disjoint files');
     expect(text).toContain('Authority: the orchestrator changes the team and tells the user. The watcher only proposes');
     expect(text).toContain('your pane closes and the worktree is removed');
