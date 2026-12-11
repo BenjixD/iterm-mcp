@@ -16,8 +16,7 @@ its own iTerm pane, grouped into one project. Workers run the same agent CLI
 you do; `launch_agents` picks it, so leave `command` out. The user watches and
 steers the workers directly, so aim for a clean start: the right split, a good
 brief each, a clear map of who is where. Use batch calls. After launch, all
-work is A2A tasks (`task_send`, `task_wait`, `task_reply`; see
-`iterm-project-status`).
+work is A2A tasks (`task_send`, `task_wait`, `task_reply`).
 
 You plan, assign, answer and report. You don't investigate, build, run git/gh
 or read code yourself: hand that to a worker (or a read-only subagent, if you
@@ -56,7 +55,7 @@ Fewer workers than items, each able to run without waiting:
   follow-ups, don't launch an idle worker.
 - **Cap** at 6 workers unless the user gave a number (second `$ARGUMENTS`
   argument); hard limit 12 per window.
-- If the whole plan is one small edit, say so and offer to do it yourself.
+- If the whole plan is one small edit, say so and use one worker (`iterm-spawn`).
 
 The server lays out the panes (`launch_agents` entries without `sessionId`, or
 `create_session` with `workers: W`): it splits in your tab by default and joins
@@ -164,17 +163,32 @@ Give the user: the project id and where the workers are (this window around
 your pane, or which new window); a table of pane position (row, column), label,
 repo, task (`T-n`) and session id; deferred items and which worker they wait on.
 
-Then, unless the user said they'll drive alone, watch as "Watching a project" in
-`iterm-project-status` says. In opencode, set up its `task.updated` and
-`worker.attention` automations and end your turn: workers' tasks to you are
-never typed into your pane, they arrive as events. In Claude Code, `task_wait`
-in rounds, never more than ~60 s in a call. Don't stop after the hand-over to
-ask whether to keep going.
+Then, unless the user said they'll drive alone, watch. Workers' tasks to you are
+never typed into your pane.
+- **Claude Code:** `task_wait` in rounds, never more than ~60 s in a call.
+- **opencode:** set up these automations once, then end your turn (the server
+  filters and words the message: don't write your own filter, and don't pass
+  `states`). On a `[iterm-mcp …]` message, handle it by `iterm-project-status`
+  ("Handling news"). If `list_mcp_events` fails, poll as in Claude Code. Delete
+  the automations when the work is over.
+
+```js
+const args = { projectId: "<id>", forOrchestrator: true }; // omit projectId to cover all
+for (const event of ["task.updated", "worker.attention"])
+  await tools.automation.create({ name: "<project>: " + event, trigger: { type: "event", server: "iterm-mcp", event, args }, action: { type: "code", code: "return { send: { prompt: input.event.data.prompt } };" } });
+// Once per machine, skip if listed (opencode doesn't restart an exited local MCP server): warns once per outage.
+await tools.automation.create({ name: "iterm-mcp health", trigger: { type: "every", every: "10 minutes" }, action: { type: "code", code: `try { await tools.opencode.list_mcp_events({ server: "iterm-mcp" }); return { state: {} }; } catch (e) {
+  if (input.state && input.state.down) return { state: input.state };
+  return { state: { down: true }, send: { prompt: "[iterm-mcp health] iterm-mcp is down, so no events arrive. Reconnect it (/mcps in opencode), then check task_list." } };
+}` } });
+```
+
+Don't stop after the hand-over to ask whether to keep going.
 
 Answer a worker in `input-required` with `task_reply`; follow up on finished
 work with a new `task_send`. Judge progress from task state, not by reading
 panes (`iterm-project-status`). Close finished workers only after the user says
-yes.
+yes (`iterm-project-status`, `reference.md`).
 
 Optional team-log pane (count it in `W`): in a spare pane `write_to_terminal`
 `touch <log> && tail -f <log>`, `<log>` = `~/.iterm-mcp/projects/<id>/a2a-log.md`
