@@ -103,3 +103,39 @@ describe('expandMember', () => {
     expect(expand(plain, projectOf())).toEqual({ ...plain, approval: 'everywhere' });
   });
 });
+
+describe('the communicator\'s destinations', () => {
+  const withComm = (front = '') => {
+    const parsed = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\n${front}---\n## communicator\nrole: Posts to Slack\nDraft first.\n\n## coder\nrole: Codes\nOwn files.\n`);
+    expect(parsed.errors).toEqual([]);
+    return { id: 'p', name: 'P', createdAt: 'now', sessions: [], charter: buildCharter(parsed.template!) } as Project;
+  };
+
+  test('without destinations the brief says to draft and post nothing', () => {
+    const out = expand({ member: 'communicator' }, withComm());
+    expect(out.brief).toContain('Draft first.');
+    expect(out.brief).toMatch(/Destinations: none are approved\. Draft .* post nothing/);
+  });
+
+  test('with destinations the brief lists them and forbids the rest, after the entry\'s own task', () => {
+    const out = expand({ member: 'communicator', brief: 'Tell #eng we shipped.' }, withComm('slack-channels: #eng, #ops\njira-epic: ABC-12\njira-may: comment\n'));
+    expect(out.brief).toMatch(/^Draft first\.\n\nTell #eng we shipped\.\n\nDestinations the user approved/);
+    expect(out.brief).toContain('- Slack: channels #eng, #ops');
+    expect(out.brief).toContain('- Jira: epic ABC-12; may comment');
+    expect(out.brief).toContain('forbidden by the charter');
+  });
+
+  test('other members and a resumed communicator get no destinations text', () => {
+    expect(expand({ member: 'coder' }, withComm()).brief).not.toContain('Destinations');
+    const project = withComm();
+    project.charter!.members[0].state = 'retired';
+    project.charter!.members[0].resume = { agent: 'claude', sessionId: 'u', retiredAt: 'then' };
+    expect(expand({ member: 'communicator' }, project).brief).toBeUndefined();
+  });
+
+  test('what a draft changed is listed with the charter\'s changes', () => {
+    const base = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\n---\n## communicator\nrole: Posts\n`).template!;
+    const draft = parseTemplate(`---\nformat: 1\nname: t\ndescription: d\napproval: everywhere\nslack-channels: #eng\n---\n## communicator\nrole: Posts\n`).template!;
+    expect(buildCharter(draft, base).changes).toEqual(['destinations Slack: channels #eng']);
+  });
+});

@@ -6,9 +6,16 @@ approval: orchestrator-only
 retire: close
 external: ask
 external-tools: slack, atlassian
+slack-channels: <channels the user approves>
+slack-dm: <yes or no: may it DM the user>
+jira-project: <project key>
+jira-epic: <epic key new work goes under>
+jira-may: <create, comment, transition, link>
 ---
 Rules: coders own disjoint files (the orchestrator writes the split into the context). Nothing merges
-without a reviewer's approval. Only the communicator posts to Slack or Atlassian.
+without a reviewer's approval. Only the communicator posts to Slack or Atlassian, and only to the destinations
+above. The values in <angle brackets> are placeholders: the orchestrator settles them with the user and
+replaces them in its copy, and until then the communicator only drafts.
 
 ## coder x3
 role: Implements one work package in its own worktree, tests it, pushes its branch, opens a PR

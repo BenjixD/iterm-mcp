@@ -74,6 +74,11 @@ export interface CharterMember {
   resume?: ResumeInfo;
 }
 
+export type DestinationService = 'slack' | 'jira' | 'confluence' | 'github';
+
+/** Where the communicator may post, per service (`slack`: `channels`, `dm`, `threads-only`; `jira`: `site`, `project`, `epic`, `backlog`, `issue-types`, `may`; ...). A service with nothing is draft only. */
+export type Destinations = Partial<Record<DestinationService, Record<string, string | string[] | boolean>>>;
+
 /** The team the user approved: a copy of a template's settings and members, kept in projects.json and rendered into TEAM.md. */
 export interface Charter {
   /** The template's name. */
@@ -86,6 +91,8 @@ export interface Charter {
   externalTools: string[];
   /** Tool globs of those servers that may run without asking. */
   externalRead: string[];
+  /** Where the communicator may post; absent or empty: it only drafts. */
+  destinations?: Destinations;
   /** The template's text before its first member, copied as the team rules. */
   rules?: string;
   /** What the orchestrator changed from the template, one line each. */
@@ -110,6 +117,8 @@ export interface Member {
   notes?: string;
   /** The agent's own session id, for opencode workers (passed as --session). */
   agentSessionId?: string;
+  /** Claude workers: the conversation id given at launch (`--session-id`), so `claude --resume <id>` can bring it back. */
+  claudeSessionId?: string;
   /** What the member can do, set at launch; shown in its Agent Card and the roster. */
   skills?: ProjectSkill[];
   /** What was applied at launch, so a relaunch starts the same way: the model, the agent CLI, the approval mode and the worktree. */

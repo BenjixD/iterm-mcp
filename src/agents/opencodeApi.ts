@@ -42,25 +42,51 @@ export function opencodeExecutable(ancestors: () => ProcessEntry[] = processAnce
   return executable;
 }
 
+/** One opencode permission rule: an action (`shell`, `edit`, `external_directory`, `<server>_<tool>`, `*`), a resource glob and what to do. The last matching rule wins. */
+export interface PermissionRule {
+  action: string;
+  resource: string;
+  effect: 'allow' | 'deny' | 'ask';
+}
+
 /** The POST /api/session body: with a title, opencode keeps it instead of naming the session after its first message. */
-export function createSessionBody(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string) {
-  return { id: agentSessionId, ...(model ? { model } : {}), location: { directory }, ...(title ? { title } : {}) };
+export function createSessionBody(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string, permissions?: PermissionRule[]) {
+  return {
+    id: agentSessionId,
+    ...(model ? { model } : {}),
+    location: { directory },
+    ...(title ? { title } : {}),
+    ...(permissions?.length ? { permissions } : {}),
+  };
 }
 
 /**
  * Creates the opencode session an agent will be started on, so it can be given
- * a model and a title: the TUI has no --model flag, but `opencode --session <id>`
- * opens a session that already exists with the model and title it was created
- * with. Without a model the session gets opencode's default.
+ * a model, a title and permission rules: the TUI has no --model flag, but
+ * `opencode --session <id>` opens a session that already exists with what it
+ * was created with. Without a model the session gets opencode's default.
+ * Throws if opencode does not report back the model or rules asked for, so a
+ * caller that needs them can refuse to start the agent.
  */
-export async function createOpencodeSession(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string): Promise<void> {
-  const body = JSON.stringify(createSessionBody(agentSessionId, directory, model, title));
+export async function createOpencodeSession(
+  agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string, permissions?: PermissionRule[],
+): Promise<void> {
+  const body = JSON.stringify(createSessionBody(agentSessionId, directory, model, title, permissions));
   const { stdout } = await opencodeCli(['api', 'post', '/api/session', '--data', body], { timeout: 15_000 });
   const created = JSON.parse(stdout)?.data;
   if (created?.id !== agentSessionId) throw new Error(`unexpected reply: ${stdout.slice(0, 200)}`);
   if (model && (created.model?.id !== model.id || created.model?.providerID !== model.providerID)) {
     throw new Error(`the session got ${created.model?.providerID}/${created.model?.id} instead`);
   }
+  if (permissions?.length && !sameRules(created.permissions, permissions)) {
+    throw new Error('the session did not keep the permission rules');
+  }
+}
+
+/** Are `actual` (as the session reports them) exactly the rules asked for, in order? */
+export function sameRules(actual: unknown, wanted: PermissionRule[]): boolean {
+  return Array.isArray(actual) && actual.length === wanted.length
+    && wanted.every((rule, i) => actual[i]?.action === rule.action && actual[i]?.resource === rule.resource && actual[i]?.effect === rule.effect);
 }
 
 /**

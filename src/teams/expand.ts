@@ -1,6 +1,6 @@
 // Fills a launch_agents entry from the charter member it names.
 import { readTextFile } from '../shared/index.js';
-import type { ApprovalMode, Project, ResumeInfo, RoleKind } from '../projects/index.js';
+import { type ApprovalMode, destinationsBrief, type Project, type ResumeInfo, type RoleKind } from '../projects/index.js';
 
 /** The fields of a launch_agents entry that the team decides. */
 interface MemberSpec {
@@ -23,7 +23,7 @@ interface MemberSpec {
 /**
  * The entry with the charter member's values filled in (what the entry says wins): label, role, kind, model,
  * agent, worktree, and the member's base context put at the top of its brief. A retired member comes back with
- * its `resume` (its brief is not typed again). Any entry of a project with a charter gets the charter's approval
+ * its `resume` (its brief is not typed again). The communicator's brief ends with the destinations it may post to, or says it only drafts. Any entry of a project with a charter gets the charter's approval
  * mode. Throws for a member the charter does not list.
  */
 export function expandMember<T extends MemberSpec>(entry: T, project?: Project): T {
@@ -47,11 +47,14 @@ export function expandMember<T extends MemberSpec>(entry: T, project?: Project):
     approval: entry.approval ?? charter.approval,
     ...(resume ? { resume } : {}),
   };
-  if (member.context && !resume) {
+  // The communicator's brief always says where it may post, or that it may not.
+  const destinations = member.kind === 'communicator' ? destinationsBrief(charter.destinations) : undefined;
+  if ((member.context || destinations) && !resume) {
     const given = entry.briefFile ? readTextFile(entry.briefFile, 'promptFile') : entry.brief?.trim();
-    expanded.brief = given
-      ? `${member.context}\n\n${given}`
-      : `You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first.\n\n${member.context}`;
+    const parts = given
+      ? [member.context, given]
+      : ['You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first.', member.context];
+    expanded.brief = [...parts, destinations].filter(Boolean).join('\n\n');
     expanded.briefFile = undefined;
   }
   return expanded;

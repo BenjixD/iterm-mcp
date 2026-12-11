@@ -111,6 +111,21 @@ export default class ModelSwitcher {
   }
 
   private async apply(sessionId: string, prepared: Prepared): Promise<void> {
+    await this.switchTo(sessionId, prepared);
+    this.remember(sessionId, prepared.model);
+  }
+
+  /** Keeps the member's model, so a relaunch starts on the one it was switched to. */
+  private remember(sessionId: string, model: string): void {
+    try {
+      const found = this.store.findMembership(sessionId);
+      if (found) this.store.addMember(found.project.id, { sessionId, label: found.member.label, model });
+    } catch {
+      // Bookkeeping only: the switch itself worked.
+    }
+  }
+
+  private async switchTo(sessionId: string, prepared: Prepared): Promise<void> {
     if (prepared.ui === 'opencode') {
       const ref = opencodeModelRef(prepared.model);
       await this.deps.switchModel(prepared.agentSessionId!, ref);

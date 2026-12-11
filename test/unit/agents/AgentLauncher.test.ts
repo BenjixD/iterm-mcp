@@ -34,6 +34,9 @@ type Outcome = Awaited<ReturnType<AgentLauncher['launchMany']>>[number];
 const okOf = (o: Outcome) => { if (!o.ok) throw new Error(`launch failed: ${o.error}`); return o.result; };
 const errOf = (o: Outcome) => { if (o.ok) throw new Error('expected the launch to fail'); return o.error; };
 
+/** Claude is started with a conversation id of its own choosing, so a retired worker can be resumed; it differs per launch. */
+const withoutSessionId = (commandLine: string) => commandLine.replace(/ --session-id '[0-9a-f-]{36}'/, '');
+
 const FAST = { timeoutMs: 30, pollMs: 5, stableMs: 0 };
 
 // The AppleScript that reads a pane's contents (the launcher polls it after starting Claude).
@@ -72,7 +75,7 @@ describe('AgentLauncher', () => {
 
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath!, 'utf8')).toBe(prompt + '\n');
-    expect(result.commandLine).toBe(
+    expect(withoutSessionId(result.commandLine)).toBe(
       `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Worker: API Auth · Big Thing' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
@@ -103,7 +106,7 @@ describe('AgentLauncher', () => {
       const settings = JSON.parse(/--settings '(.*?)'( |$)/.exec(commandLine)![1]);
       const [hook] = settings.hooks.Stop[0].hooks;
       expect(hook).toMatchObject({ type: 'command', command: '/bin/node', args: ['/x/a2a/stopHook.js', home, 'team', 'api'] });
-      expect(commandLine).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Worker: api · Team' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
+      expect(withoutSessionId(commandLine)).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Worker: api · Team' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
     });
 
     test('not for a worker outside a project, for opencode, or when the caller supplies none', async () => {
@@ -196,9 +199,9 @@ describe('AgentLauncher', () => {
   test('an opencode worker still starts if its model cannot be set', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async () => { throw new Error('unknown model'); }, listModels: async () => [] });
-    const o = await launcher.launch({ sessionId: 'O2', workingDirectory: home, command: 'opencode', model: 'nope/x' });
+    const o = await launcher.launch({ sessionId: 'O2', workingDirectory: home, command: 'opencode', model: 'claude-sonnet-5-5' });
     expect(o.model).toBeUndefined();
-    expect(o.warning).toMatch(/Could not set the model to nope\/x \(unknown model\)/);
+    expect(o.warning).toMatch(/Could not set the model to claude-sonnet-5-5 \(unknown model\)/);
     expect(runner).toHaveBeenCalled();
   });
 

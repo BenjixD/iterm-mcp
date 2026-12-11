@@ -1,10 +1,11 @@
 // Starts agent CLIs in existing panes and restarts them: command line, brief, model, project registration.
 // BriefWatcher watches the start.
+import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { type ApprovalMode, findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
+import { type ApprovalMode, findMemberBySessionId, grantedServices, serverServices, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -12,7 +13,9 @@ import {
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { renderBrief } from './brief.js';
 import { buildCommandLine, type StopHook } from './commandLine.js';
-import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId } from './opencodeApi.js';
+import { type ApprovalPolicy, askingMode, bypassPromptSkipped, matchesItermMcp, claudeApproval, listClaudePermissionModes, opencodePermissions } from './approval.js';
+import { agentSessionExists } from './agentSessions.js';
+import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, type PermissionRule } from './opencodeApi.js';
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
 export type LaunchTiming = BriefWatchOptions & {
@@ -74,6 +77,8 @@ export interface LaunchResult {
   briefPath?: string;
   /** The opencode session id the agent was started with (--session). */
   agentSessionId?: string;
+  /** The Claude conversation id the agent was started with (`--session-id`, or the one resumed), for `claude --resume`. */
+  claudeSessionId?: string;
   /** The model the agent was started with, if this launcher chose one. */
   model?: string;
   /** Something that didn't go as asked but didn't stop the launch. */
@@ -127,6 +132,12 @@ interface OpencodeOps {
   deleteSession: typeof deleteOpencodeSession;
   /** Is an agent process running in the pane? Undefined if it can't tell. */
   agentRunning: typeof paneRunsAgent;
+  /** Can the earlier conversation of a retired agent still be resumed? */
+  sessionExists: typeof agentSessionExists;
+  /** The `--permission-mode` values the installed Claude CLI lists. */
+  claudeModes: typeof listClaudePermissionModes;
+  /** Is Claude's Bypass Permissions confirmation switched off in the user's settings? */
+  bypassSkipped: typeof bypassPromptSkipped;
 }
 
 /** One launch_agents entry's outcome: started, or why not. `launched` marks an agent that did start but can't work. */
@@ -169,7 +180,7 @@ export default class AgentLauncher {
     this.controlCharacters = new ControlCharacterSender(runner);
     this.timing = timing;
     this.watcher = new BriefWatcher(this.io, timing);
-    this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, ...opencode };
+    this.opencode = { createSession: createOpencodeSession, listModels: listOpencodeModels, deleteSession: deleteOpencodeSession, agentRunning: paneRunsAgent, sessionExists: agentSessionExists, claudeModes: listClaudePermissionModes, bypassSkipped: bypassPromptSkipped, ...opencode };
   }
 
   private labelFor(options: LaunchRequest, workingDirectory?: string): string {
@@ -293,8 +304,10 @@ export default class AgentLauncher {
       skills: options.skills ?? entry?.skills,
       projectId: project?.id,
       extraArgs: options.extraArgs,
-      model: options.model,
-      command: options.command,
+      model: options.model ?? entry?.model,
+      command: options.command ?? entry?.command,
+      ...(entry?.approval ? { approval: entry.approval } : {}),
+      ...(entry?.worktree ? { worktree: entry.worktree } : {}),
     });
     if (project && entry && entry.label !== result.label) dropMemberToken(project.id, entry.label, this.store.home);
     return { ...result, quitPrevious: Boolean(running ?? ui), ...(removedOldSession ? { removedAgentSessionId: oldAgentSessionId } : {}) };
@@ -361,6 +374,14 @@ export default class AgentLauncher {
     return workingDirectory;
   }
 
+  /** A retired agent comes back only on the CLI it ran on, and only if its conversation still exists. */
+  private async checkResumable(resume: ResumeInfo, kind: AgentKind | undefined): Promise<void> {
+    if (kind !== resume.agent) throw new Error(`The member was last run on ${resume.agent}, so it cannot be resumed with ${kind ?? 'another command'}. Launch it fresh with the summary as context.`);
+    if (!(await this.opencode.sessionExists(kind, resume.sessionId))) {
+      throw new Error(`The ${kind} conversation ${resume.sessionId} is gone, so the member cannot be resumed. Launch a fresh one with the retire summary${resume.summary ? ` ("${resume.summary}")` : ''} as context.`);
+    }
+  }
+
   /** Briefs are named after the label, so labels must be unique in a project. */
   private checkLabelIsFree(project: Project, label: string, sessionId: string): void {
     const clash = membersOf(project).find(m => slugify(m.label) === slugify(label) && m.sessionId !== sessionId);
@@ -368,7 +389,10 @@ export default class AgentLauncher {
   }
 
   /** Adds the launched agent to its project as a worker and gives it a fresh token. */
-  private registerWorker(project: Project, options: LaunchRequest, label: string, roleKind: RoleKind | undefined, workingDirectory: string, briefPath: string | undefined, agentSessionId: string | undefined): Member {
+  private registerWorker(
+    project: Project, options: LaunchRequest, label: string, roleKind: RoleKind | undefined, workingDirectory: string, briefPath: string | undefined,
+    applied: { agentSessionId?: string; claudeSessionId?: string; model?: string; command?: string; approval?: ApprovalMode },
+  ): Member {
     const member = this.store.addMember(project.id, {
       sessionId: options.sessionId,
       label,
@@ -378,7 +402,8 @@ export default class AgentLauncher {
       role: options.role?.trim() || undefined,
       roleKind,
       skills: options.skills,
-      agentSessionId,
+      ...applied,
+      ...(options.worktree ? { worktree: options.worktree } : {}),
     });
     rotateMemberToken(project.id, label, this.store.home);
     return member;
@@ -386,18 +411,23 @@ export default class AgentLauncher {
 
   /**
    * The model a new agent starts on, with a warning if it was replaced or
-   * could not be set. For opencode the model is created into the agent's
-   * session first, and a model its directory does not allow fails the launch
-   * before anything is started. The session is created with its name as title.
+   * could not be set. For opencode the model (and the approval rules) are
+   * created into the agent's session first, and a model its directory does
+   * not allow fails the launch before anything is started. The session is
+   * created with its name as title. A session that has to carry approval rules
+   * or a model other than the default is never started without them: if it
+   * cannot be created, the launch fails instead of running on opencode's own
+   * default model with no rules.
    */
   private async chooseModel(
     options: LaunchRequest, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'], sessionName: string,
+    permissions?: PermissionRule[],
   ): Promise<{ model?: string; warning?: string }> {
     // Only known agent CLIs get a model, and not if extraArgs already sets one.
     let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
     if (kind !== 'opencode') return { model };
     if (!model) {
-      await this.createNamedSession(agentSessionId!, workingDirectory, undefined, sessionName);
+      await this.createNamedSession(agentSessionId!, workingDirectory, undefined, sessionName, permissions);
       return {};
     }
 
@@ -409,10 +439,13 @@ export default class AgentLauncher {
     }
     let warning: string | undefined;
     if (available.length) ({ model, warning } = allowedOpencodeModel(model, available, workingDirectory));
+    const strict = Boolean(permissions?.length) || model !== resolveWorkerModel(undefined);
     try {
-      await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model), sessionName);
+      await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model), sessionName, permissions);
     } catch (error) {
-      warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
+      const reason = (error as Error).message.split('\n')[0];
+      if (strict) throw new Error(`Could not start the opencode session on ${model}${permissions?.length ? ' with the approval rules' : ''} (${reason}); not starting the agent, which would run on opencode's default model${permissions?.length ? ' and ask nothing' : ''}.`);
+      warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${reason}), so the agent uses opencode's default model.`;
       await this.createNamedSession(agentSessionId!, workingDirectory, undefined, sessionName);
       return { warning };
     }
@@ -420,10 +453,11 @@ export default class AgentLauncher {
   }
 
   /** Creates the agent's opencode session on opencode's default model, only to give it its name; opencode then makes the session itself, with an automatic title. */
-  private async createNamedSession(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title: string): Promise<void> {
+  private async createNamedSession(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title: string, permissions?: PermissionRule[]): Promise<void> {
     try {
-      await this.opencode.createSession(agentSessionId, directory, model, title);
-    } catch {
+      await this.opencode.createSession(agentSessionId, directory, model, title, permissions);
+    } catch (error) {
+      if (permissions?.length) throw new Error(`Could not create the opencode session with the approval rules (${(error as Error).message.split('\n')[0]}); not starting the agent.`);
       // Cosmetic: the agent still starts.
     }
   }
@@ -450,8 +484,33 @@ export default class AgentLauncher {
   }
 
   /**
+   * What the worker may do without asking: the team's approval mode (the entry's, else the charter's) and, in a project
+   * with a charter, its rules for posting outside the team. Undefined for a worker outside any team mode.
+   */
+  private policyFor(options: LaunchRequest, project: Project | undefined, roleKind: RoleKind | undefined): ApprovalPolicy | undefined {
+    const charter = project?.charter;
+    const mode = options.approval ?? charter?.approval;
+    if (!mode || !project) return undefined;
+    const communicator = roleKind === 'communicator';
+    const externalTools = (charter?.externalTools ?? []).filter(name => !matchesItermMcp(name));
+    // `auto` holds only for services the user granted a destination for; the rest ask each time.
+    const granted = charter?.external === 'auto' ? grantedServices(charter.destinations) : [];
+    const autoTools = externalTools.filter(tool => serverServices(tool).some(service => granted.includes(service)));
+    const draftsDir = communicator ? join(this.store.projectDir(project.id), 'drafts') : undefined;
+    if (draftsDir) mkdirSync(draftsDir, { recursive: true });
+    const allowDirs = [this.store.projectDir(project.id)];
+    if (options.worktree) allowDirs.push(options.worktree.path, join(options.worktree.repo, '.git'));
+    return {
+      mode,
+      allowDirs,
+      ...(charter ? { external: { communicator, autoTools, autoGithub: granted.includes('github'), tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
+    };
+  }
+
+  /**
    * Starts an agent (Claude Code by default) in an existing iTerm session, with
    * an optional starting brief, and optionally registers it in a project.
+   * `resume` brings back a retired agent with its conversation: no brief is typed.
    */
   async launch(options: LaunchRequest, listModels: OpencodeOps['listModels'] = this.opencode.listModels): Promise<LaunchResult> {
     const workingDirectory = this.checkTarget(options);
@@ -459,24 +518,36 @@ export default class AgentLauncher {
     const project = options.projectId ? this.store.requireProject(options.projectId) : undefined;
     const label = this.labelFor(options, workingDirectory);
     if (project) this.checkLabelIsFree(project, label, options.sessionId);
-    const command = resolveAgentCommand(options.command);
+    const command = resolveAgentCommand(options.command ?? options.resume?.agent);
+    const kind = agentKindOf(command);
 
-    const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
+    const resume = options.resume;
+    if (resume) await this.checkResumable(resume, kind);
+    const { briefPath, templated } = resume ? { briefPath: undefined, templated: false } : this.prepareBrief(options, label, project, workingDirectory);
 
     const roleKind = resolveRoleKind(options.roleKind, label, options.role);
     const sessionName = workerSessionName({ kind: roleKind, label, projectName: project?.name });
     // For claude the brief is typed once the session is ready (see BriefWatcher.deliverBrief);
     // other commands, opencode included, get it on the command line.
-    const kind = agentKindOf(command);
     const deferBrief = Boolean(briefPath) && kind === 'claude';
-    const agentSessionId = kind === 'opencode' ? newOpencodeSessionId() : undefined;
+    const policy = kind ? this.policyFor(options, project, roleKind) : undefined;
+    const agentSessionId = kind === 'opencode' ? resume?.sessionId ?? newOpencodeSessionId() : undefined;
+    const claudeSessionId = kind === 'claude' ? resume?.sessionId ?? randomUUID() : undefined;
 
-    const chosen = await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels, sessionName);
+    const chosen = resume
+      ? { model: options.model && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined }
+      : await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels, sessionName, kind === 'opencode' && policy ? opencodePermissions(policy) : undefined);
     const model = chosen.model;
+    const asking = kind === 'claude' && policy ? askingMode(await this.opencode.claudeModes()) : undefined;
+    const approval = kind === 'claude' && policy ? claudeApproval(policy, asking) : undefined;
+    const approvalWarnings: string[] = [];
+    if (approval && policy && !asking && policy.mode === 'everywhere') approvalWarnings.push(`Could not tell which permission mode asks, so this worker runs in your Claude default mode.`);
+    if (approval?.permissionMode === 'bypassPermissions' && !this.opencode.bypassSkipped()) approvalWarnings.push(`Claude shows a one-time Bypass Permissions confirmation in this pane: someone has to accept it (or set skipDangerousModePermissionPrompt in ~/.claude/settings.json).`);
 
     const commandLine = buildCommandLine({
       workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle: sessionName,
-      addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model,
+      addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model, approval,
+      ...(resume ? { resumeId: resume.sessionId } : { claudeSessionId }),
       stopHook: project && kind === 'claude' ? this.stopHookFor?.(this.store.home, project.id, label) : undefined,
     });
 
@@ -489,7 +560,9 @@ export default class AgentLauncher {
     await this.panes.renamePane(options.sessionId, sessionName);
     await this.io.typeLine(options.sessionId, commandLine);
 
-    const member = project && this.registerWorker(project, options, label, roleKind, workingDirectory, briefPath, agentSessionId);
+    const member = project && this.registerWorker(project, options, label, roleKind, workingDirectory, briefPath, {
+      agentSessionId, claudeSessionId, model, ...(kind ? { command } : {}), ...(policy ? { approval: policy.mode } : {}),
+    });
 
     let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
@@ -498,7 +571,7 @@ export default class AgentLauncher {
     }
 
     const started = await this.checkBriefWentIn(options.sessionId, kind, briefPath, delivery);
-    const warning = [chosen.warning, started.note].filter(Boolean).join(' ');
+    const warning = [chosen.warning, ...approvalWarnings, started.note].filter(Boolean).join(' ');
 
     return {
       sessionId: options.sessionId,
@@ -507,6 +580,7 @@ export default class AgentLauncher {
       workingDirectory,
       briefPath,
       ...(agentSessionId ? { agentSessionId } : {}),
+      ...(claudeSessionId ? { claudeSessionId } : {}),
       ...(model ? { model } : {}),
       ...(warning ? { warning } : {}),
       ...(deferBrief ? { briefDelivery: 'when-ready' as const } : {}),

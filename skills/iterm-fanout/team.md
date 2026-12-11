@@ -51,6 +51,22 @@ nothing. Show a table, then four lines:
   resumed.
 - **Outside posting** (`external`): only the communicator posts to Slack,
   Atlassian or GitHub comments; `ask` means the user says yes each time.
+- **Destinations**, when the team has a communicator (or anyone with `external-tools`):
+  where it may post. Settle them with the user before launching it, in one
+  question round, asking only for what the template and project leave open.
+  Offer real choices when you can find them (the user's recent Slack channels;
+  the Jira project's epics and boards); otherwise ask plainly. Write the answers
+  into your copy's front matter, replacing the `<placeholders>`. With none, the
+  communicator only drafts and posts nothing. The rules can't check a channel
+  name, so the communicator's brief states the destinations and the charter
+  forbids anything else; under `external: ask` the user also sees every post, and
+  `auto` is per service: it covers only a service you granted a place for
+  (`atlassian` is one server, so a Jira grant opens Confluence too, and the
+  reverse), and under `auto` the brief is the only limit on channel or epic (the
+  user can read the communicator's pane). Destinations are fixed when you create
+  the project: to widen them later, tell the user and ask. `create_project` says
+  when the communicator has none. Launch the communicator with `member:` so its
+  brief carries them.
 - The work split with file ownership, and how many sessions run at once (members
   that start `now`, plus you) so the user can trim.
 
@@ -112,4 +128,9 @@ Member keys: `role` (required), `kind` (`developer`, `research`, `reviewer`,
 `communicator`, `watcher`; guessed from the id), `model`, `agent` (`claude` or
 `opencode`; leave it out to follow your own CLI; a non-Anthropic model means `opencode`), `worktree` (`yes`/`no`),
 `checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`).
+Destinations (all optional, front matter): `slack-channels` (list), `slack-dm`
+(`yes`/`no`), `slack-threads-only`, `jira-site`, `jira-project`, `jira-epic`,
+`jira-backlog`, `jira-issue-types` (list), `jira-may` (some of `create, comment,
+transition, link`), `confluence-space`, `confluence-parent`, `confluence-may`
+(`create, update, comment`), `github-repo`, `github-comments` (`yes`/`no`).
 `## id x3` makes `id-1`..`id-3`. Fields go first, then the context.
