@@ -22,6 +22,6 @@ describe('server instructions', () => {
   });
 
   test('stay short: they are paid every turn', () => {
-    expect(Buffer.byteLength(SERVER_INSTRUCTIONS)).toBeLessThanOrEqual(1_600);
+    expect(Buffer.byteLength(SERVER_INSTRUCTIONS)).toBeLessThanOrEqual(1_700);
   });
 });

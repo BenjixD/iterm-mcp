@@ -14,4 +14,4 @@ Use subagents to search, read, analyse or summarise, or when the user names one.
 
 One worker: skill iterm-spawn. Several: iterm-fanout. Status or messaging: iterm-project-status.
 
-Agents work through tasks: task_send, task_wait, task_reply. Your pane is never typed into: workers' tasks to you arrive as events. In opencode, subscribe once with automations on this server's task.updated and worker.attention events (recipe: iterm-project-status) and end your turn; elsewhere task_wait in rounds of at most 60 s. Long briefs go in a file (promptFile, taskFile, messageFile). Prefer task state to reading panes.`;
+Agents work through tasks: task_send, task_wait, task_reply. Your pane is never typed into: workers' tasks to you arrive as events. In opencode, subscribe once per project with event automations on task.updated and worker.attention (args { projectId, forOrchestrator: true }; code: return { send: { prompt: input.event.data.prompt } }) and end your turn; setup: iterm-spawn / iterm-fanout. Elsewhere use task_wait in rounds of at most 60 s. Long briefs go in a file (promptFile, taskFile, messageFile). Prefer task state to reading panes.`;
