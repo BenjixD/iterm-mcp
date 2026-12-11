@@ -62,7 +62,8 @@ async function running(home: string): Promise<DaemonInfo | undefined> {
   return info && pidAlive(info.pid) && await pingDaemon(info) ? info : undefined;
 }
 
-function spawnDaemon(home: string, env: NodeJS.ProcessEnv): void {
+/** Starts the daemon process, detached, with `env` plus the home (so ITERM_MCP_A2A_IDLE_MS and the other settings reach it). */
+export function spawnDaemon(home: string, env: NodeJS.ProcessEnv): void {
   const script = fileURLToPath(new URL('./daemon.js', import.meta.url));
   const child = spawn(process.execPath, [script], { detached: true, stdio: 'ignore', env: { ...env, ITERM_MCP_HOME: home } });
   child.on('error', () => { /* reported by the wait below */ });
