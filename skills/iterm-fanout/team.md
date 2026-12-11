@@ -43,6 +43,9 @@ nothing. Show a table, then four lines:
   pane with `claude --permission-mode bypassPermissions` or `opencode --auto` to
   stop your prompts; `orchestrator-only` leaves your pane as it is. `everywhere`:
   workers ask the user, in their own pane; your pane is unchanged.
+  For the two that skip prompts, a Claude worker only starts without a stop at
+  a one-time "Bypass Permissions" dialog if `~/.claude/settings.json` has
+  `skipDangerousModePermissionPrompt: true`; if you can't see it, tell the user.
 - **When a worker finishes:** it pushes its branch and opens a PR; once clean and
   pushed its pane closes and its worktree is removed, you are told, and it can be
   resumed.
