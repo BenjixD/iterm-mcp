@@ -19,6 +19,7 @@ Paths are under `src/`.
 | Task | Work one member gives another: an A2A task with state, messages and artifacts. | `taskId` (`T-n`; `R-n` for a remote agent's) | `protocol/types.ts: Task` |
 | Caller | The member making a tool call, found from the calling pane or token, never from arguments. | `caller` | `tasks/types.ts: Caller` |
 | Team file | `TEAM.md`: the project's context, roster and task rules. | `teamFile` | `projects/teamFile.ts` |
+| Charter | The team the user approved: a copy of a template's settings and members, with each member's state (`planned`, `active`, `retired`). Stored in `projects.json`, shown in `TEAM.md`. | `charter` | `projects/types.ts: Charter` |
 | Agent Card | The A2A description of one member. Holds no pane ids or paths. | `agentCard` | `protocol/types.ts: AgentCard` |
 | Daemon | The one `iterm-mcp-a2a` process per home. Serves A2A on loopback, is the only writer of tasks, runs the pane monitor. | `daemon` | `a2a/daemon.ts: Daemon` |
 | Event | An entry in a project's append-only log: `task.updated` or `worker.attention`. Pushed to MCP clients. | `event` | `events/EventLog.ts: LoggedEvent` |
@@ -56,7 +57,7 @@ Project ─► Task         from, to, state, messages, artifacts
 Project ─► Event log    task.updated | worker.attention
 ```
 
-On disk under home: `projects.json`, and per project `TEAM.md`, `context.json`, `agents/<label>/agent-card.json`, `tasks/`, `mail.json`, `events.jsonl`, `briefs/`, `a2a/{tokens,members}.json`; plus `a2a/daemon.json`.
+On disk under home: `projects.json`, and per project `TEAM.md`, `context.json`, `template.md` (with a team), `agents/<label>/agent-card.json`, `tasks/`, `mail.json`, `events.jsonl`, `briefs/`, `a2a/{tokens,members}.json`; plus `a2a/daemon.json`.
 
 The registered members are `Project.sessions` (persisted key); the orchestrator is not in that list, so use `membersOf()`, `findMemberByLabel()` and `findMemberBySessionId()` instead of searching it.
 
@@ -66,7 +67,7 @@ Opencode sessions are mapped to panes twice on purpose: `AgentRecord` covers eve
 
 Layers, lowest first; a folder imports only from itself and earlier folders:
 
-`shared` → `protocol` → `terminal` → `projects` → `events` → `auth` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
+`shared` → `protocol` → `terminal` → `projects` → `teams` → `events` → `auth` → `worktrees` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
 
 A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts`, `a2a/daemon.ts` and `a2a/stopHook.ts` (run as scripts, so not in the `a2a` barrel; the second is the Stop hook of Claude workers, see [a2a](a2a.md)), `eval/cli.ts`.
 
@@ -76,6 +77,8 @@ A folder's public interface is its `index.ts`. Other folders import only that, a
 | `protocol/` | The vocabulary of A2A and of the daemon: wire types, iterm metadata, daemon and executor contracts. No behavior to speak of. | `Task`, `AgentCard`, `itermMeta`, `DaemonInfo`, `ExecutorMethod` |
 | `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, caller and pane-state functions |
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `Project`, `Member`, member and card helpers |
+| `teams/` | Team templates and the charter: the template file format, installing the shipped samples into `~/.config/iterm-mcp/templates/`, the `INDEX.md`, building a project's charter, filling a `launch_agents` entry from the charter member it names. | `parseTemplate` (in `format.ts`), `loadTemplate`, `setUpTemplates`, `buildCharter`, `markCharterMember`, `expandMember` |
+| `worktrees/` | A member's git worktree: prepare at launch, clean up and retire at close. | `prepareWorktree`, `cleanupWorktree`, `maybeRetire` |
 | `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, member token functions |
 | `worktrees/` | A member's git worktree: made at launch, removed when it ends cleanly (clean, pushed, not in use; never forced), and the retiring of finished workers with `HISTORY.md`. | `prepareWorktree`, `cleanupWorktree`, `maybeRetire`, `retireIfDue` |

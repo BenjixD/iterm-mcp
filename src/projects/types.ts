@@ -54,7 +54,7 @@ export interface WorktreeInfo {
 }
 
 /** One member of the approved team, from its template. */
-interface CharterMember {
+export interface CharterMember {
   /** The label the member launches under (`coder-1`). */
   id: string;
   role: string;
@@ -66,6 +66,8 @@ interface CharterMember {
   /** Ids this member reviews or challenges. */
   checks: string[];
   start: 'now' | 'on-demand';
+  /** The template's text for this member: placed at the top of its brief. */
+  context?: string;
   state: CharterMemberState;
   /** Set once retired. */
   resume?: ResumeInfo;

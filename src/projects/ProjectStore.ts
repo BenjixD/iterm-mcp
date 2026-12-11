@@ -59,7 +59,7 @@ export default class ProjectStore {
     return project;
   }
 
-  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string; orchestratorAgentSessionId?: string }): Project {
+  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string; orchestratorAgentSessionId?: string; charter?: Charter }): Project {
     const name = input.name?.trim();
     if (!name) throw new Error('Project name is required');
 
@@ -78,6 +78,7 @@ export default class ProjectStore {
         context: input.context || undefined,
         orchestratorSessionId: input.orchestratorSessionId || undefined,
         orchestratorAgentSessionId: input.orchestratorAgentSessionId || undefined,
+        charter: input.charter,
         contextId: randomUUID(),
         createdAt: new Date().toISOString(),
         sessions: [],
