@@ -1,5 +1,6 @@
 // The tool list (names, descriptions, input schemas) that clients see; the handlers are in handlers/.
 import type { ListToolsResult } from "@modelcontextprotocol/server";
+import { ROLE_KINDS } from '../projects/index.js';
 import { MAX_COLUMNS, MAX_ROWS, MAX_WORKERS_PER_WINDOW } from '../terminal/index.js';
 import { projectIdProperty, sessionIdProperty } from "./schemaProperties.js";
 import { remoteToolSchemas, taskToolSchemas, tokenToolSchemas } from "./taskToolSchemas.js";
@@ -12,6 +13,8 @@ import { remoteToolSchemas, taskToolSchemas, tokenToolSchemas } from "./taskTool
  */
 type Tools = ListToolsResult["tools"];
 
+const roleKindProperty = { type: "string", enum: [...ROLE_KINDS], description: "Names its pane. Default: guessed." };
+
 const launchAgentProperties = {
   sessionId: { type: "string", description: "Pane at a shell prompt. Omit for a new one." },
   workingDirectory: { type: "string", description: "Usually the repo root." },
@@ -19,6 +22,7 @@ const launchAgentProperties = {
   promptFile: { type: "string", description: "Instead of prompt: a file." },
   label: { type: "string", description: "Short name." },
   role: { type: "string", description: "One line on what it owns." },
+  roleKind: roleKindProperty,
   task: { type: "string", description: "Sent as a task once it is up (needs projectId)." },
   taskFile: { type: "string", description: "Instead of task: a file." },
   projectId: { type: "string", description: "Project to register it in." },
@@ -224,6 +228,7 @@ const allToolSchemas = (): Tools => [
         label: { type: "string", description: "Short name." },
         kind: { type: "string", enum: ["agent", "shell"], description: "Default 'shell'." },
         role: { type: "string", description: "One line; listed in the team file." },
+        roleKind: { type: "string", description: "As launch_agents." },
       },
       required: ["projectId", "sessionId", "label"]
     }

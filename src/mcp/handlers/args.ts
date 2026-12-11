@@ -1,6 +1,6 @@
 // Turns the raw arguments of the pane and agent tools into typed options.
 import { normalizeSessionId } from '../../terminal/index.js';
-import { parseSkills } from '../../projects/index.js';
+import { parseRoleKind, parseSkills } from '../../projects/index.js';
 import { optionalString } from '../../shared/index.js';
 import type { Args } from "./shared.js";
 
@@ -36,6 +36,7 @@ export const toLaunchOptions = (args: any) => ({
   briefFile: optionalString(args?.promptFile),
   label: optionalString(args?.label),
   role: optionalString(args?.role),
+  roleKind: parseRoleKind(optionalString(args?.roleKind)),
   skills: parseSkills(args?.skills),
   projectId: optionalString(args?.projectId),
   extraArgs: optionalString(args?.extraArgs),

@@ -4,10 +4,10 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore } from '../projects/index.js';
+import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type RoleKind, workerSessionName } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
-  AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
+  AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
 } from './agentKind.js';
 import BriefWatcher, { type BriefWatchOptions, type LaunchProblem, type StartCheck } from './BriefWatcher.js';
 import { renderBrief } from './brief.js';
@@ -39,6 +39,8 @@ export interface LaunchRequest {
   label?: string;
   /** What this agent is responsible for; listed in the project's team file. */
   role?: string;
+  /** Its kind of role, which starts its name ("Developer: ..."). Default: guessed from label and role. */
+  roleKind?: RoleKind;
   /** What this agent can do, for its Agent Card; saved on the project member. */
   skills?: ProjectSkill[];
   projectId?: string;
@@ -60,6 +62,8 @@ export interface LaunchRequest {
 export interface LaunchResult {
   sessionId: string;
   label: string;
+  /** What the pane, the opencode session title and Claude's session name are called: also what `claude --resume` takes. */
+  sessionName: string;
   workingDirectory: string;
   briefPath?: string;
   /** The opencode session id the agent was started with (--session). */
@@ -97,6 +101,7 @@ interface RelaunchRequest {
   briefFile?: string;
   label?: string;
   role?: string;
+  roleKind?: RoleKind;
   /** Only to change the skills. */
   skills?: ProjectSkill[];
 }
@@ -278,6 +283,7 @@ export default class AgentLauncher {
       ...(briefFile ? { briefFile } : {}),
       label: options.label ?? entry?.label,
       role: options.role ?? entry?.role,
+      roleKind: options.roleKind ?? entry?.roleKind,
       skills: options.skills ?? entry?.skills,
       projectId: project?.id,
       extraArgs: options.extraArgs,
@@ -356,7 +362,7 @@ export default class AgentLauncher {
   }
 
   /** Adds the launched agent to its project as a worker and gives it a fresh token. */
-  private registerWorker(project: Project, options: LaunchRequest, label: string, workingDirectory: string, briefPath: string | undefined, agentSessionId: string | undefined): Member {
+  private registerWorker(project: Project, options: LaunchRequest, label: string, roleKind: RoleKind | undefined, workingDirectory: string, briefPath: string | undefined, agentSessionId: string | undefined): Member {
     const member = this.store.addMember(project.id, {
       sessionId: options.sessionId,
       label,
@@ -364,6 +370,7 @@ export default class AgentLauncher {
       workingDirectory,
       briefPath,
       role: options.role?.trim() || undefined,
+      roleKind,
       skills: options.skills,
       agentSessionId,
     });
@@ -375,14 +382,18 @@ export default class AgentLauncher {
    * The model a new agent starts on, with a warning if it was replaced or
    * could not be set. For opencode the model is created into the agent's
    * session first, and a model its directory does not allow fails the launch
-   * before anything is started.
+   * before anything is started. The session is created with its name as title.
    */
   private async chooseModel(
-    options: LaunchRequest, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'],
+    options: LaunchRequest, kind: AgentKind | undefined, agentSessionId: string | undefined, workingDirectory: string, listModels: OpencodeOps['listModels'], sessionName: string,
   ): Promise<{ model?: string; warning?: string }> {
     // Only known agent CLIs get a model, and not if extraArgs already sets one.
     let model = kind && !choosesModel(options.extraArgs) ? resolveWorkerModel(options.model) : undefined;
-    if (!model || kind !== 'opencode') return { model };
+    if (kind !== 'opencode') return { model };
+    if (!model) {
+      await this.createNamedSession(agentSessionId!, workingDirectory, undefined, sessionName);
+      return {};
+    }
 
     let available: string[] = [];
     try {
@@ -393,12 +404,22 @@ export default class AgentLauncher {
     let warning: string | undefined;
     if (available.length) ({ model, warning } = allowedOpencodeModel(model, available, workingDirectory));
     try {
-      await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model));
+      await this.opencode.createSession(agentSessionId!, workingDirectory, opencodeModelRef(model), sessionName);
     } catch (error) {
       warning = `${warning ? warning + ' ' : ''}Could not set the model to ${model} (${(error as Error).message.split('\n')[0]}), so the agent uses opencode's default model.`;
+      await this.createNamedSession(agentSessionId!, workingDirectory, undefined, sessionName);
       return { warning };
     }
     return { model, warning };
+  }
+
+  /** Creates the agent's opencode session on opencode's default model, only to give it its name; opencode then makes the session itself, with an automatic title. */
+  private async createNamedSession(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title: string): Promise<void> {
+    try {
+      await this.opencode.createSession(agentSessionId, directory, model, title);
+    } catch {
+      // Cosmetic: the agent still starts.
+    }
   }
 
   /**
@@ -436,18 +457,19 @@ export default class AgentLauncher {
 
     const { briefPath, templated } = this.prepareBrief(options, label, project, workingDirectory);
 
-    const paneTitle = project ? `${project.name} · ${label}` : label;
+    const roleKind = resolveRoleKind(options.roleKind, label, options.role);
+    const sessionName = workerSessionName({ kind: roleKind, label, projectName: project?.name });
     // For claude the brief is typed once the session is ready (see BriefWatcher.deliverBrief);
     // other commands, opencode included, get it on the command line.
     const kind = agentKindOf(command);
     const deferBrief = Boolean(briefPath) && kind === 'claude';
     const agentSessionId = kind === 'opencode' ? newOpencodeSessionId() : undefined;
 
-    const chosen = await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels);
+    const chosen = await this.chooseModel(options, kind, agentSessionId, workingDirectory, listModels, sessionName);
     const model = chosen.model;
 
     const commandLine = buildCommandLine({
-      workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle,
+      workingDirectory, command, extraArgs: options.extraArgs, briefPath: deferBrief ? undefined : briefPath, paneTitle: sessionName,
       addDir: project ? this.store.projectDir(project.id) : undefined, agentSessionId, model,
       stopHook: project && kind === 'claude' ? this.stopHookFor?.(this.store.home, project.id, label) : undefined,
     });
@@ -458,10 +480,10 @@ export default class AgentLauncher {
     }
 
     // No waiting after typing: the agent is interactive.
-    await this.panes.renamePane(options.sessionId, paneTitle);
+    await this.panes.renamePane(options.sessionId, sessionName);
     await this.io.typeLine(options.sessionId, commandLine);
 
-    const member = project && this.registerWorker(project, options, label, workingDirectory, briefPath, agentSessionId);
+    const member = project && this.registerWorker(project, options, label, roleKind, workingDirectory, briefPath, agentSessionId);
 
     let delivery: Promise<boolean> | undefined;
     if (deferBrief) {
@@ -475,6 +497,7 @@ export default class AgentLauncher {
     return {
       sessionId: options.sessionId,
       label,
+      sessionName,
       workingDirectory,
       briefPath,
       ...(agentSessionId ? { agentSessionId } : {}),

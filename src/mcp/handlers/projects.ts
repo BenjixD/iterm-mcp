@@ -1,7 +1,7 @@
 // Handlers for creating, describing and deleting projects and for their members.
 import { callerAgentSessionId, callerSessionId, callerSource, paneFromItermSessionId, SessionManager, TerminalReader } from '../../terminal/index.js';
-import { checkClaimedPane, scheduledSwitches } from '../../agents/index.js';
-import { type Project, ProjectStore } from '../../projects/index.js';
+import { checkClaimedPane, nameOrchestrator, scheduledSwitches } from '../../agents/index.js';
+import { parseRoleKind, type Project, ProjectStore, resolveRoleKind, workerSessionName } from '../../projects/index.js';
 import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from '../../auth/index.js';
 import { requireSessionId } from "./args.js";
@@ -89,7 +89,9 @@ export const createProject: Handler = async (args) => {
     orchestratorAgentSessionId: orchestrator.agentSessionId,
   });
   ensureMemberToken(project.id, ORCHESTRATOR_LABEL, projects.home);
-  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}`);
+  const named = await nameOrchestrator(project, projects);
+  const claudeNote = named?.pane && !named.session && !orchestrator.agentSessionId ? `\nYour pane is named "${named.name}". Claude Code's session name can't be set from outside: the user can /rename it to match.` : "";
+  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}${claudeNote}`);
 };
 
 export const setProjectContext: Handler = async (args) => {
@@ -128,18 +130,24 @@ export const addMemberToProject: Handler = async (args) => {
     throw new Error('kind must be "agent" or "shell"');
   }
   const before = project.sessions.find(s => s.sessionId === sessionId);
+  const label = String(args.label ?? "");
+  const role = optionalString(args.role);
+  const explicitKind = parseRoleKind(optionalString(args.roleKind));
+  const becomesAgent = (kind ?? before?.kind) === "agent";
   const entry = store.addMember(project.id, {
     sessionId,
-    label: String(args.label ?? ""),
+    label,
     kind: kind as "agent" | "shell" | undefined,
     workingDirectory: optionalString(args.workingDirectory),
-    role: optionalString(args.role),
+    role,
+    ...(becomesAgent ? { roleKind: resolveRoleKind(explicitKind ?? before?.roleKind, label, role ?? before?.role) } : {}),
     notes: optionalString(args.notes),
   });
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
   if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
   try {
-    await new SessionManager().renamePane(sessionId, `${project.name} · ${entry.label}`);
+    const name = entry.kind === "agent" ? workerSessionName({ kind: entry.roleKind, label: entry.label, projectName: project.name }) : `${project.name} · ${entry.label}`;
+    await new SessionManager().renamePane(sessionId, name);
   } catch {
     // Naming the pane is cosmetic; keep the registration even if it fails.
   }

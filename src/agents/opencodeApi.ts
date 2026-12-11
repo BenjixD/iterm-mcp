@@ -42,17 +42,23 @@ export function opencodeExecutable(ancestors: () => ProcessEntry[] = processAnce
   return executable;
 }
 
+/** The POST /api/session body: with a title, opencode keeps it instead of naming the session after its first message. */
+export function createSessionBody(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string) {
+  return { id: agentSessionId, ...(model ? { model } : {}), location: { directory }, ...(title ? { title } : {}) };
+}
+
 /**
  * Creates the opencode session an agent will be started on, so it can be given
- * a model: the TUI has no --model flag, but `opencode --session <id>` opens a
- * session that already exists with the model it was created with.
+ * a model and a title: the TUI has no --model flag, but `opencode --session <id>`
+ * opens a session that already exists with the model and title it was created
+ * with. Without a model the session gets opencode's default.
  */
-export async function createOpencodeSession(agentSessionId: string, directory: string, model: OpencodeModelRef): Promise<void> {
-  const body = JSON.stringify({ id: agentSessionId, model, location: { directory } });
+export async function createOpencodeSession(agentSessionId: string, directory: string, model: OpencodeModelRef | undefined, title?: string): Promise<void> {
+  const body = JSON.stringify(createSessionBody(agentSessionId, directory, model, title));
   const { stdout } = await opencodeCli(['api', 'post', '/api/session', '--data', body], { timeout: 15_000 });
   const created = JSON.parse(stdout)?.data;
   if (created?.id !== agentSessionId) throw new Error(`unexpected reply: ${stdout.slice(0, 200)}`);
-  if (created.model?.id !== model.id || created.model?.providerID !== model.providerID) {
+  if (model && (created.model?.id !== model.id || created.model?.providerID !== model.providerID)) {
     throw new Error(`the session got ${created.model?.providerID}/${created.model?.id} instead`);
   }
 }
@@ -98,6 +104,15 @@ export async function activeOpencodeSessions(): Promise<Set<string>> {
 export async function postOpencodeSynthetic(agentSessionId: string, text: string, label: string): Promise<void> {
   const body = JSON.stringify({ text, description: label, delivery: 'queue', resume: true });
   await opencodeCli(['api', 'post', `/api/session/${agentSessionId}/synthetic`, '--data', body], { timeout: 15_000 });
+}
+
+/**
+ * Sets an opencode session's title; a running TUI shows it in its tab and
+ * terminal title ("OC | <title>"). Throws if opencode refuses (no such session).
+ */
+export async function renameOpencodeSession(agentSessionId: string, title: string): Promise<void> {
+  await opencodeCli(['api', 'patch', `/api/session/${agentSessionId}`, '--data', JSON.stringify({ title })], { timeout: 15_000 });
+  titles.set(agentSessionId, { title, at: Date.now() });
 }
 
 /** Deletes an opencode session, e.g. one a worker was started on that never got going. */

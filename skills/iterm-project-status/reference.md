@@ -32,7 +32,7 @@ conversation** (closing ends its session).
 
    > `<label>` (row r, column c) completed its task: <the task's one-sentence message>.
    > Repo: <clean / N uncommitted files / N unpushed commits>.
-   > Close its pane? It can be reopened later with `claude --resume "<project> · <label>"` in that repo.
+   > Close its pane? It can be reopened later with `claude --resume "<Kind>: <label> · <project>"` in that repo.
 
    For opencode, say it can be reopened by running `opencode` in that repo and
    picking it from the session list. Anything but a clear yes for a worker is
