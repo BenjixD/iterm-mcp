@@ -148,6 +148,12 @@ describe('buildFingerprint', () => {
 });
 
 describe('restart on a new build', () => {
+  /** Records only the home it is called with: the daemon also hands over its environment, which a failing assertion would print. */
+  const respawner = () => {
+    const homes: string[] = [];
+    return { homes, respawn: (h: string) => void homes.push(h) };
+  };
+
   /** A fingerprint the test moves on. */
   const build = () => {
     const state = { value: 'v1' as string | undefined };
@@ -156,14 +162,14 @@ describe('restart on a new build', () => {
 
   test('stops cleanly once the new build is stable, and removes daemon.json and the lock', async () => {
     const b = build();
-    const respawn = jest.fn();
+    const { homes, respawn } = respawner();
     const d = await start({ buildFingerprint: b.fingerprint, respawn });
     expect(await exited(d, 100)).toBe(false);
     b.state.value = 'v2';
     expect(await exited(d, 1500)).toBe(true);
     expect(existsSync(daemonInfoPath(home))).toBe(false);
     expect(existsSync(join(home, 'a2a', 'daemon.lock'))).toBe(false);
-    expect(respawn).not.toHaveBeenCalled();
+    expect(homes).toEqual([]);
   });
 
   test('waits while the build keeps changing', async () => {
@@ -174,32 +180,31 @@ describe('restart on a new build', () => {
 
   test('applies with idle 0 too, and starts the new build right away', async () => {
     const b = build();
-    const respawn = jest.fn();
+    const { homes, respawn } = respawner();
     const d = await start({ buildFingerprint: b.fingerprint, respawn, idleMs: 0 });
     b.state.value = 'v2';
     expect(await exited(d, 1500)).toBe(true);
-    expect(respawn).toHaveBeenCalledTimes(1);
-    expect(respawn.mock.calls[0]![0]).toBe(home);
+    expect(homes).toEqual([home]);
     expect(existsSync(daemonInfoPath(home))).toBe(false);
   });
 
   test.each(['members', 'following'] as const)('starts the new build right away while panes are live or remote tasks followed (%s)', async reason => {
     const b = build();
-    const respawn = jest.fn();
+    const { homes, respawn } = respawner();
     if (reason === 'following') following = 1;
     const d = await start({ buildFingerprint: b.fingerprint, respawn, liveMembers: async () => reason === 'members' });
     b.state.value = 'v2';
     expect(await exited(d, 1500)).toBe(true);
-    expect(respawn).toHaveBeenCalledTimes(1);
+    expect(homes).toEqual([home]);
   });
 
   test('with nothing to run for, it leaves the start to the next call', async () => {
     const b = build();
-    const respawn = jest.fn();
+    const { homes, respawn } = respawner();
     const d = await start({ buildFingerprint: b.fingerprint, respawn });
     b.state.value = 'v2';
     expect(await exited(d, 1500)).toBe(true);
-    expect(respawn).not.toHaveBeenCalled();
+    expect(homes).toEqual([]);
   });
 
   test('does not stop while a request is open, then does', async () => {
@@ -215,11 +220,11 @@ describe('restart on a new build', () => {
 
   test('a daemon stopped by hand is not started again', async () => {
     const b = build();
-    const respawn = jest.fn();
+    const { homes, respawn } = respawner();
     const d = await start({ buildFingerprint: b.fingerprint, respawn, idleMs: 0 });
     await d.stop();
     b.state.value = 'v2';
     await new Promise(resolve => setTimeout(resolve, 100));
-    expect(respawn).not.toHaveBeenCalled();
+    expect(homes).toEqual([]);
   });
 });
