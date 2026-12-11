@@ -1,7 +1,7 @@
 // The task_* MCP tools: thin clients of the A2A daemon, acting as the member whose pane makes the call.
 import { randomUUID } from 'node:crypto';
-import { findMemberBySessionId, type Project, ProjectStore } from '../projects/index.js';
-import { callerSessionId } from '../terminal/index.js';
+import { findMemberBySessionId, type Member, membersOf, type Project, ProjectStore } from '../projects/index.js';
+import { callerAgentSessionId, callerSessionId, processAncestors, type ProcessEntry } from '../terminal/index.js';
 import { A2A_ERROR_CODES, A2A_PROTOCOL_VERSION, DaemonInfo, type ExecutorMethod, memberExecutorUrl, memberHttpUrl, Task, TaskStateName, toTaskStateName } from '../protocol/index.js';
 import { Args, str, textOrFile } from '../shared/index.js';
 import { ensureDaemon, errorNameFor } from '../a2a/index.js';
@@ -32,12 +32,19 @@ interface TaskToolsDeps {
   projects?: ProjectStore;
   /** The caller's pane. Default: callerSessionId(). */
   self?: () => string | undefined;
+  /** The caller's opencode session id. Default: callerAgentSessionId(). */
+  agentSession?: () => string | undefined;
+  /** This process's ancestors, nearest first. Default: processAncestors. */
+  ancestors?: () => ProcessEntry[];
   /** Finds the daemon, starting it if needed. Default: ensureDaemon. */
   ensure?: () => Promise<DaemonInfo>;
   fetch?: typeof fetch;
 }
 
 type Json = Record<string, any>;
+
+/** The conversation id Claude Code was launched with (`--session-id` at launch, `--resume` on relaunch). */
+const CLAUDE_SESSION_FLAG = /--(?:session-id|resume)[ =]'?([0-9a-f-]{36})/;
 
 /** Without the arguments that are not the daemon's: projectId, and unset values. */
 function params(args: Args, rename: Record<string, string> = {}): Json {
@@ -71,15 +78,34 @@ function rpcFailure(error: { code?: number; message?: string }): Error {
   return new Error(name && name in A2A_ERROR_CODES ? `${name}: ${message}` : message);
 }
 
+interface SessionIds {
+  agent?: string;
+  claude?: string;
+}
+
+/**
+ * The member of `project` a session id names. The pane is only a way to find
+ * a member; the registry has the session ids already, and the pane lookup can
+ * fail (opencode's title and focus guesses, an ITERM_SESSION_ID that did not
+ * reach this server) where these cannot.
+ */
+function memberBySession(project: Project, { agent, claude }: SessionIds): Member | undefined {
+  return membersOf(project).find(m => (agent && m.agentSessionId === agent) || (claude && m.claudeSessionId === claude));
+}
+
 export default class TaskTools {
   readonly projects: ProjectStore;
   private self: () => string | undefined;
+  private agentSession: () => string | undefined;
+  private ancestors: () => ProcessEntry[];
   private ensure: () => Promise<DaemonInfo>;
   private fetchFn: typeof fetch;
 
   constructor(deps: TaskToolsDeps = {}) {
     this.projects = deps.projects ?? new ProjectStore();
     this.self = deps.self ?? (() => callerSessionId());
+    this.agentSession = deps.agentSession ?? (() => callerAgentSessionId());
+    this.ancestors = deps.ancestors ?? processAncestors;
     this.ensure = deps.ensure ?? (() => ensureDaemon({ home: this.projects.home }));
     this.fetchFn = deps.fetch ?? fetch;
   }
@@ -101,26 +127,41 @@ export default class TaskTools {
    * Who is calling, from the pane the call comes from. With no projectId, the
    * project the caller belongs to (an error if none or several). A pane that
    * is a project's orchestrator and also one of its sessions counts once, as
-   * the orchestrator.
+   * the orchestrator. Without a pane, the caller's own session id says who it
+   * is (see memberBySession).
    */
   caller(projectId?: string): Caller {
     const pane = this.self();
-    if (!pane) throw new Error("Can't tell which pane this call comes from, so the task tools can't tell who you are. Use them from a pane that is registered in a project.");
+    const ids = pane ? {} : this.sessionIds();
+    if (!pane && !ids.agent && !ids.claude) throw new Error("Can't tell which pane this call comes from, so the task tools can't tell who you are. Use them from a pane that is registered in a project.");
     const memberships: Caller[] = [];
     for (const project of this.projects.list()) {
       if (projectId !== undefined && project.id !== projectId) continue;
-      const member = findMemberBySessionId(project, pane);
+      const member = pane ? findMemberBySessionId(project, pane) : memberBySession(project, ids);
       if (member) memberships.push({ project, label: member.label });
     }
+    const where = pane ? `Your pane (${pane})` : 'Your session';
     if (projectId !== undefined) {
       this.projects.requireProject(projectId);
-      if (memberships.length === 0) throw new Error(`Your pane (${pane}) is not a member of project ${projectId}.`);
+      if (memberships.length === 0) throw new Error(`${where} is not a member of project ${projectId}.`);
     } else if (memberships.length === 0) {
-      throw new Error(`Your pane (${pane}) is not a member of any project, so you can't use the task tools.`);
+      throw new Error(`${where} is not a member of any project, so you can't use the task tools.`);
     } else if (memberships.length > 1) {
       throw new Error(`You are a member of several projects (${memberships.map(m => m.project.id).join(', ')}); pass projectId.`);
     }
     return memberships[0];
+  }
+
+  /** The session id that names the caller without its pane: opencode's, sent with every call, or Claude's, from the process above this server. */
+  private sessionIds(): SessionIds {
+    const agent = this.agentSession();
+    if (agent) return { agent };
+    try {
+      const claude = this.ancestors().map(p => CLAUDE_SESSION_FLAG.exec(p.args)?.[1]).find(Boolean);
+      return claude ? { claude } : {};
+    } catch {
+      return {};
+    }
   }
 
   /** The caller and what it needs to reach the daemon: its member token, and the daemon's port (the daemon is started if it is down). */

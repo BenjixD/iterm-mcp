@@ -396,10 +396,10 @@ describe('events/stream', () => {
     const ev = s.got.filter(n => n.method === 'notifications/events/event');
     expect(ev.map(n => n.params.data.taskId)).toEqual(['T-3', 'T-5', 'T-6', 'T-7']);
     expect(ev.map(n => n.params.data.prompt)).toEqual([
-      '[iterm-mcp task] T-3 orchestrator → api: completed\ndone\nHandle it as iterm-project-status says (Handling news).',
-      '[iterm-mcp task] T-5 api → orchestrator: submitted\nblocked on the schema\nHandle it as iterm-project-status says (Handling news).',
-      '[iterm-mcp task] T-6 orchestrator → api: working (stalled)\nHandle it as iterm-project-status says (Handling news).',
-      '[iterm-mcp task] T-7 orchestrator → api: rejected\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp task] T-3 orchestrator → api: completed\ndone\ntask_get for the result, then task_send the next task or offer to close the worker.',
+      '[iterm-mcp task] T-5 api → orchestrator: submitted\nblocked on the schema\ntask_get, answer it, then close it with task_update (state: completed, message: the answer).',
+      '[iterm-mcp task] T-6 orchestrator → api: working (stalled)\nwait_for_sessions for a prompt or crash, then task_reply to ask where it is; report it if still stalled.',
+      '[iterm-mcp task] T-7 orchestrator → api: rejected\ntask_get for the reason, then task_send again or report to the user.',
     ]);
     expect(log.entries('team')[2].data).not.toHaveProperty('prompt');
   });
@@ -416,8 +416,8 @@ describe('events/stream', () => {
       return s.got.filter(n => n.method === 'notifications/events/event').map(n => n.params.data.prompt);
     };
     const expected = [
-      '[iterm-mcp attention] api (team, pane W1): approval\nPermission required\nHandle it as iterm-project-status says (Handling news).',
-      '[iterm-mcp attention] web (team, pane W2): exited\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp attention] api (team, pane W1): approval\nPermission required\nTell the user which pane and what it asks; never answer it yourself.',
+      '[iterm-mcp attention] web (team, pane W2): exited\nrelaunch_agent, then task_send the work again.',
     ];
     expect(await attention({})).toEqual(expected);
     expect(await attention({ forOrchestrator: true })).toEqual(expected);

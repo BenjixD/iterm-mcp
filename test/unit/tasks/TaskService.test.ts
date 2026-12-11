@@ -527,8 +527,11 @@ describe('task_reply', () => {
     as('api');
     const [r] = await call('task_send', { to: 'orchestrator', message: 'q' });
     as('orchestrator');
-    expect(await errorOf(call('task_reply', { taskId: r.taskId, message: 'x' }))).toMatch(/assignee/);
+    expect(await errorOf(call('task_reply', { taskId: r.taskId, message: 'x' }))).toMatch(/assignee.*task_update \(state: completed, message/);
     expect(unread('orchestrator')).toEqual([]);
+    await call('task_update', { taskId: r.taskId, state: 'completed', message: 'answer' });
+    as('api');
+    expect((await call('task_get', { taskId: r.taskId })).state).toBe('completed');
   });
 });
 

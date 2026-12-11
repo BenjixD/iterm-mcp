@@ -123,7 +123,8 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
 - **Next phase for a finished worker:** if the rules change for everyone,
   `set_project_context` first, then `task_send`.
 - **A task from a worker to you** (`to: "orchestrator"`, usually `submitted`;
-  `task_get` has the message): `task_reply` or `task_send` if the plan or user
+  `task_get` has the message): answer with `task_update` (`state: completed`,
+  `message`; `task_reply` is for tasks you sent) if the plan or user
   instructions settle it; don't leave it `submitted`. A project-wide change:
   check with the user, then `set_project_context` and tell workers to re-read
   the team file.
@@ -156,7 +157,7 @@ give the status table and offer to close the finished workers
 All work is a task: `task_send` with `to` (label or array) and `message`;
 different messages need separate calls (or `messages`). A message longer than a
 few lines: write it to a file with your write tool and pass `messageFile`, so
-the text isn't also in your context. Answer questions with `task_reply`;
+the text isn't also in your context. Answer questions on tasks you sent with `task_reply`;
 follow up on finished work with a new `task_send`. Never use `send_to_sessions`
 or `write_to_terminal` for work, and never answer a permission or trust prompt
 in a worker's pane.
