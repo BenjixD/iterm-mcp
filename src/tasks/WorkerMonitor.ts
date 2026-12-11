@@ -7,7 +7,7 @@ import { detectApprovalPrompt, PaneRead, PaneReading, PaneStatus, readPane, Sess
 import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
 import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import TaskStore from './TaskStore.js';
-import { itermMeta, type Task } from '../protocol/index.js';
+import { itermMeta, messageText, type Task, toTaskState } from '../protocol/index.js';
 import { type RetireContext, retireIfDue } from '../worktrees/index.js';
 import { retireContext } from './retireContext.js';
 
@@ -23,6 +23,10 @@ import { retireContext } from './retireContext.js';
  * has waited a minute, at that task too. The task is flagged stalled two
  * minutes later. The orchestrator is never typed into.
  *
+ * It also keeps task states honest without the agent: an "FYI" task closes
+ * once read, and a working pane's one read task shows as working. A single
+ * sighting of work restarts every idle clock; only alarms need two polls.
+ *
  * An idle worker that finished its task and whose team retires finished
  * workers is closed after 60 s (retireIfDue).
  *
@@ -37,6 +41,10 @@ interface PaneMemory {
   lastWorkAt?: number;
   /** When it was first seen idle after working. */
   idleSince?: number;
+  /** While it works: when its tasks were last looked at for one it started. */
+  tidyAt?: number;
+  /** When it was last seen idle with a task open; a long gap (the monitor was off, the pane unreadable) restarts idleSince. */
+  idleSeenAt?: number;
   /** Open tasks of this pane while it is idle: when each was first seen unchanged. Cleared when the pane works. */
   watch?: Record<string, { sig: string; since: number }>;
   /** The nudge sent for a task, and what the task looked like then. */
@@ -106,8 +114,24 @@ export const MONITOR_TAIL_LINES = 400;
 
 const APPROVAL_REASON_MAX = 600;
 
+/** How often the open tasks of a working pane are looked at, to mark the one it started as working. */
+const TIDY_MS = 30_000;
+
+/** Idle readings further apart than this don't make one idle stretch: nobody watched the pane in between. */
+const IDLE_GAP_MS = 60_000;
+
 /** What an update changes: the monitor's own flag updates don't. */
 const taskSig = (t: Task) => JSON.stringify([t.status.state, t.status.timestamp, t.history?.length ?? 0, t.artifacts?.length ?? 0]);
+
+const SUBMITTED = toTaskState('submitted');
+const WORKING = toTaskState('working');
+const COMPLETED = toTaskState('completed');
+
+/** A task whose message starts with "FYI" asks for no reply. */
+const isInformational = (task: Task): boolean => /^\s*fyi\b/i.test(messageText(task.history?.[0]));
+
+/** Reviewers and watchers wait for work by design. */
+const isOnCall = (agent: Member): boolean => agent.roleKind === 'reviewer' || agent.roleKind === 'watcher';
 
 const stateFile = (home: string, projectId: string) => join(home, 'projects', projectId, 'monitor.json');
 
@@ -201,15 +225,24 @@ export default class WorkerMonitor {
     let written = 0;
     let changed = false;
     for (const agent of agents) {
-      const observed = this.confirmedReading(agent.sessionId, reads, exitedPanes);
+      const observed = this.observe(agent.sessionId, reads, exitedPanes);
       if (!observed) {
         this.latest.delete(agent.sessionId);
         continue;
       }
-      const { reading, approval } = observed;
+      const { reading, approval, confirmed } = observed;
 
       const pane = memory.panes[agent.sessionId] ?? {};
       const before = JSON.stringify(pane);
+      if (!confirmed) {
+        // Only an alarm needs two sightings. A single sighting of work is already proof that the agent has not stopped.
+        this.latest.delete(agent.sessionId);
+        if (reading.state !== 'working') continue;
+        this.noteWorking(pane);
+        memory.panes[agent.sessionId] = pane;
+        if (JSON.stringify(pane) !== before) changed = true;
+        continue;
+      }
       const emit: Emit = data => {
         this.deps.log.append(project.id, 'worker.attention', { projectId: project.id, label: agent.label, sessionId: agent.sessionId, confidence: 'confirmed', ...stripUndefined(data) });
         written++;
@@ -251,8 +284,8 @@ export default class WorkerMonitor {
     else await retireIfDue(project, agent, context, { store: this.deps.store, log: this.deps.log, ...(this.deps.now ? { now: this.deps.now } : {}) });
   }
 
-  /** What a pane shows, once the same reading was seen on two polls in a row; undefined before that, or if it can't be read. */
-  private confirmedReading(sessionId: string, reads: Map<string, PaneRead>, exitedPanes: Set<string>): { reading: PaneReading; approval: string | null } | undefined {
+  /** What a pane shows, and whether the same reading was seen on two polls in a row; undefined if it can't be read. */
+  private observe(sessionId: string, reads: Map<string, PaneRead>, exitedPanes: Set<string>): { reading: PaneReading; approval: string | null; confirmed: boolean } | undefined {
     const read = reads.get(sessionId);
     if (!read || 'error' in read) return undefined;
     const approval = detectApprovalPrompt(read.contents);
@@ -261,7 +294,16 @@ export default class WorkerMonitor {
     const key = `${reading.state}\u0000${approval?.split('\n')[0] ?? ''}`;
     const confirmed = this.lastKey.get(sessionId) === key;
     this.lastKey.set(sessionId, key);
-    return confirmed ? { reading, approval } : undefined;
+    return { reading, approval, confirmed };
+  }
+
+  /** The agent was seen working: whatever idle clock or stall timer was running starts over. */
+  private noteWorking(pane: PaneMemory): void {
+    pane.lastWorkAt = this.now();
+    pane.idleSince = undefined;
+    pane.idleSeenAt = undefined;
+    pane.watch = undefined;
+    pane.nudge = undefined;
   }
 
   /** The project's open tasks by assignee label, listed once per poll and only when an idle agent needs them. */
@@ -291,11 +333,15 @@ export default class WorkerMonitor {
     };
 
     if (state !== 'exited' && pane.attentionKey === 'exited') pane.attentionKey = undefined;
+    if (state !== 'idle') {
+      // Working, at a prompt, starting or unsent: not an idle stretch, so no idle clock runs through it.
+      pane.idleSince = undefined;
+      pane.idleSeenAt = undefined;
+    }
 
     switch (state) {
       case 'working':
-        pane.lastWorkAt = now;
-        pane.idleSince = undefined;
+        this.noteWorking(pane);
         pane.attentionKey = undefined;
         return;
       case 'exited':
@@ -315,8 +361,11 @@ export default class WorkerMonitor {
   private checkStopped(pane: PaneMemory, now: number, hasOpenTask: () => boolean, raise: (key: string, data: Parameters<Emit>[0]) => void): void {
     if (pane.lastWorkAt === undefined || !hasOpenTask()) {
       pane.idleSince = undefined;
+      pane.idleSeenAt = undefined;
       return;
     }
+    if (pane.idleSeenAt !== undefined && now - pane.idleSeenAt > IDLE_GAP_MS) pane.idleSince = now;
+    pane.idleSeenAt = now;
     pane.idleSince ??= now;
     if (now - pane.idleSince < this.stoppedMs) return;
     const minutes = Math.round((now - pane.idleSince) / 60_000);
@@ -352,7 +401,7 @@ export default class WorkerMonitor {
    * unread tasks, and an open task nobody updated, nudged after taskIdleMs
    * and flagged stalled and reported after stallMs more, in one line. Any task
    * update starts the stall over (the store clears the flags; a changed task
-   * restarts the timer here).
+   * restarts the timer here). Before that, tidyTasks keeps the task list honest.
    */
   private async checkTasks(
     project: Project,
@@ -367,18 +416,59 @@ export default class WorkerMonitor {
     const state = reading.state!;
     if (state === 'unsent' || state === 'starting') return;
     const unread = this.unreadOf(project, agent);
-    this.reportUnread(project.id, agent, unread, state, emit);
+    const now = this.now();
+    const mine = () => forPane(openFor(agent.label), agent.sessionId);
+    // A reviewer or watcher waiting with nothing open is on call: unread mail is pointed at, but never an alarm.
+    this.reportUnread(project.id, agent, unread, state, emit, () => isOnCall(agent) && mine().length === 0);
     if (approval !== null || state === 'working' || state === 'approval' || state === 'model-unavailable' || state === 'exited') {
       pane.watch = undefined;
       pane.nudge = undefined;
+      // Listing tasks is not free: a working pane is looked at for a task it started only now and then.
+      if (state === 'working' && approval === null && this.tidyDue(pane, now)) this.tidyTasks(project, agent, state, mine());
+      else if (state !== 'working') pane.tidyAt = undefined;
       return;
     }
 
-    const now = this.now();
-    const open = forPane(openFor(agent.label), agent.sessionId);
+    pane.tidyAt = undefined;
+    const open = this.tidyTasks(project, agent, state, mine());
     const watch = this.watchOpenTasks(pane, open, now);
     const stallTask = this.pickStallTask(project.id, open, watch, pane, now, state, emit);
     await this.deliverPointer(project, agent, unread, stallTask, pane, now);
+  }
+
+  /** True once per TIDY_MS of a working stretch (the first look comes TIDY_MS after the work began). */
+  private tidyDue(pane: PaneMemory, now: number): boolean {
+    pane.tidyAt ??= now;
+    if (now - pane.tidyAt < TIDY_MS) return false;
+    pane.tidyAt = now;
+    return true;
+  }
+
+  /**
+   * Keeps the pane's open tasks honest without asking the agent, and returns
+   * the ones still open:
+   * - an informational task (its message starts with "FYI") the agent has read
+   *   needs no reply: it is completed, quietly;
+   * - a working pane whose only open task was read but still says submitted
+   *   has started it: the task becomes working.
+   */
+  private tidyTasks(project: Project, agent: Member, state: PaneStatus, open: Task[]): Task[] {
+    if (open.length === 0 || (state !== 'working' && state !== 'idle')) return open;
+    try {
+      const wasRead = (task: Task) => this.mail().hasRead(project.id, agent.label, task.id);
+      let rest = open.filter(task => {
+        if (task.status.state !== SUBMITTED || !isInformational(task) || !wasRead(task)) return true;
+        this.tasks().update(project.id, task.id, { by: 'system', state: COMPLETED, message: 'Informational: closed once read.' });
+        return false;
+      });
+      if (state === 'working' && rest.length === 1 && rest[0].status.state === SUBMITTED && wasRead(rest[0])) {
+        const started = this.tasks().update(project.id, rest[0].id, { by: 'system', state: WORKING });
+        rest = [started ?? rest[0]];
+      }
+      return rest;
+    } catch {
+      return open;
+    }
   }
 
   /**
@@ -396,9 +486,12 @@ export default class WorkerMonitor {
     state: PaneStatus,
     emit: Emit,
   ): { id: string; sig: string } | undefined {
+    // The task being worked on carries the alarm; the ones queued behind it are not stalled, they wait their turn.
+    const busy = open.some(task => task.status.state === WORKING);
     for (const task of [...open].reverse()) {
       const meta = itermMeta(task);
       if (meta.stalled) continue;
+      if (busy && task.status.state === SUBMITTED) continue;
       const { sig, since } = watch[task.id];
       if (meta.stallNudged) {
         if (this.flagStalledAfterNudge(projectId, task.id, sig, pane, now, state, emit)) return undefined;
@@ -434,10 +527,10 @@ export default class WorkerMonitor {
   }
 
   /** Unread tasks that were pointed at `unreadPushes` times, or for `unreadMs` after a pointer, or whose agent has exited, are reported once. */
-  private reportUnread(projectId: string, agent: Member, unread: UnreadItem[], state: PaneStatus, emit: Emit): void {
+  private reportUnread(projectId: string, agent: Member, unread: UnreadItem[], state: PaneStatus, emit: Emit, quiet: () => boolean): void {
     const now = this.now();
     const over = unread.filter(item => !item.raised && (state === 'exited' || item.pushes >= this.unreadPushes || (item.pushes > 0 && now - item.changedAt >= this.unreadMs)));
-    if (over.length === 0) return;
+    if (over.length === 0 || quiet()) return;
     const ids = over.map(item => item.taskId);
     this.mail().raised(projectId, agent.label, ids);
     emit({ kind: 'unread', state, reason: ids.join(', '), taskIds: ids });

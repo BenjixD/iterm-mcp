@@ -17,6 +17,8 @@ const HANDLE = 'Handle it as iterm-project-status says (Handling news).';
 /** Whether the orchestrator should hear about this `task.updated`: it is addressed to it, needs a decision, or is stalled; never its own changes. */
 export function taskWakesOrchestrator(data: Record<string, unknown>): boolean {
   if (data.by === ORCHESTRATOR) return false;
+  // The monitor's own bookkeeping (a task started, an FYI closed) is no news, unless it flags a stall.
+  if (data.by === 'system' && data.stalled !== true) return false;
   if (data.to === ORCHESTRATOR || data.stalled === true) return true;
   const state = stateName(data);
   return state !== undefined && ACTION_STATES.includes(state);

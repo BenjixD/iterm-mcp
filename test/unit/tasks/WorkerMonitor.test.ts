@@ -6,6 +6,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
+import { taskWakesOrchestrator } from '../../../src/events/prompt.js';
 import MailBox, { mailText } from '../../../src/tasks/MailBox.js';
 import { type Task, type TaskState } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
@@ -22,9 +23,9 @@ const metaOf = (task: Task | undefined) => task!.metadata![TEAM_EXTENSION_URI] a
 class FakeTasks {
   tasks: Task[] = [];
   listCalls = 0;
-  add(id: string, to: string, state: TaskState = 'TASK_STATE_WORKING', toSessionId?: string) {
+  add(id: string, to: string, state: TaskState = 'TASK_STATE_WORKING', toSessionId?: string, text?: string) {
     this.tasks.push({
-      id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm', role: 'ROLE_USER', parts: [] }],
+      id, contextId: 'c', status: { state, timestamp: new Date(0).toISOString() }, history: [{ messageId: 'm', role: 'ROLE_USER', parts: text ? [{ text }] : [] }],
       metadata: { [TEAM_EXTENSION_URI]: { projectId: 'team', from: 'orchestrator', to, toSessionId, createdAt: new Date(0).toISOString() } },
     });
   }
@@ -38,7 +39,7 @@ class FakeTasks {
     delete meta.stalled; delete meta.stallNudged;
     if (input.stalled) meta.stalled = true;
     if (input.stallNudged) meta.stallNudged = true;
-    if (input.by !== 'system') {
+    if (input.by !== 'system' || input.state) {
       t.history!.push({ messageId: `m${t.history!.length}`, role: 'ROLE_USER', parts: [] });
       if (input.state) t.status = { state: input.state, timestamp: new Date(this.now).toISOString() };
     }
@@ -306,6 +307,206 @@ describe('stalled tasks', () => {
     await poll(monitor(), 215_000);
     expect(attention()).toHaveLength(1);
     expect(sent).toHaveLength(1);
+  });
+});
+
+describe('false alarms', () => {
+  const stopped = () => attention().filter(a => a.kind === 'stopped');
+  /** Polls every 20 s from `from` to `to`, twice each as `poll` does. */
+  const through = async (m: WorkerMonitor, from: number, to: number) => { for (let at = from; at <= to; at += 20_000) await poll(m, at); };
+
+  test('a pane seen working on a single poll is not stopped, even when the polls in between read idle', async () => {
+    tasks.add('T-1', 'api');
+    const m = monitor({ stoppedMs: 1_000 });
+    await poll(m, 0); // idle, confirmed
+    t = 500;
+    screens.W1 = box(['Reading'], { busy: true });
+    await m.poll(); // working, seen once
+    screens.W1 = box(['Done reading.']);
+    t = 600;
+    await m.poll(); // idle again, not confirmed
+    t = 2_000;
+    await m.poll(); // idle, confirmed
+    expect(stopped()).toEqual([]);
+    t = 3_100;
+    await m.poll();
+    expect(stopped()).toHaveLength(1);
+  });
+
+  test('the idle time does not run while nobody looked (monitor off, pane unreadable)', async () => {
+    tasks.add('T-1', 'api');
+    const m = monitor();
+    screens.W1 = box(['Working'], { busy: true });
+    await poll(m, 0);
+    screens.W1 = box(['Done.']);
+    await poll(m, 10_000);
+    await poll(m, 100_000);
+    await through(m, 120_000, 640_000);
+    expect(stopped()).toEqual([]); // 540 s since it was last seen after the gap
+    await through(m, 660_000, 720_000);
+    expect(stopped()).toHaveLength(1);
+    expect(stopped()[0].reason).toMatch(/10 minutes ago/);
+  });
+
+  test('a prompt or an unsent brief in between restarts the idle time', async () => {
+    tasks.add('T-1', 'api');
+    const m = monitor();
+    screens.W1 = box(['Working'], { busy: true });
+    await poll(m, 0);
+    screens.W1 = box(['Done.']);
+    await through(m, 20_000, 400_000);
+    screens.W1 = approvalScreen;
+    await poll(m, 420_000);
+    screens.W1 = box(['Pushed.']);
+    await through(m, 440_000, 1_000_000);
+    expect(stopped()).toEqual([]);
+    await through(m, 1_020_000, 1_060_000);
+    expect(stopped()).toHaveLength(1);
+  });
+
+  test('a task queued behind one the worker is busy with is not flagged; the one being worked on carries the alarm', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_WORKING');
+    tasks.add('T-2', 'api', 'TASK_STATE_SUBMITTED');
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 60_000);
+    await poll(m, 180_000);
+    await poll(m, 900_000);
+    expect(sent.map(s => s.text)).toEqual([mailText([], ['T-1'])]);
+    expect(tasks.log).toEqual([{ id: 'T-1', by: 'system', stallNudged: true }, { id: 'T-1', by: 'system', stalled: true, stallNudged: true }]);
+    expect(attention().filter(a => a.kind === 'stalled').map(a => a.reason)).toEqual(['T-1']);
+  });
+
+  test('a lone submitted task of an idle worker is still nudged', async () => {
+    tasks.add('T-2', 'api', 'TASK_STATE_SUBMITTED');
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 60_000);
+    expect(sent.map(s => s.text)).toEqual([mailText([], ['T-2'])]);
+  });
+
+  describe('on-call roles and idle workers with nothing open', () => {
+    beforeEach(() => {
+      store.addMember('team', { sessionId: 'R1', label: 'reviewer', kind: 'agent', roleKind: 'reviewer' });
+      store.addMember('team', { sessionId: 'WA1', label: 'watcher', kind: 'agent', roleKind: 'watcher' });
+      screens.R1 = box(['Waiting for a PR to review.']);
+      screens.WA1 = box(['Watching.']);
+    });
+
+    test('never alarm and are never pointed at anything, however long they wait', async () => {
+      tasks.add('T-1', 'api', 'TASK_STATE_COMPLETED');
+      tasks.add('T-2', 'reviewer', 'TASK_STATE_COMPLETED');
+      tasks.add('T-3', 'watcher', 'TASK_STATE_CANCELED');
+      const m = monitor();
+      for (const [at, working] of [[0, true], [10_000, false]] as const) {
+        screens.R1 = box(['Reviewing'], { busy: working });
+        screens.WA1 = box(['Watching'], { busy: working });
+        await poll(m, at);
+      }
+      await through(m, 20_000, 3_600_000 / 6);
+      expect(attention()).toEqual([]);
+      expect(sent).toEqual([]);
+      expect(tasks.log).toEqual([]);
+    });
+
+    test('an idle developer with nothing open is not flagged either', async () => {
+      screens.W1 = box(['Working'], { busy: true });
+      const m = monitor();
+      await poll(m, 0);
+      screens.W1 = box(['Finished.']);
+      await through(m, 20_000, 1_800_000 / 3);
+      expect(attention()).toEqual([]);
+      expect(sent).toEqual([]);
+    });
+
+    test('unread mail is pointed at but not reported as unread while they wait with nothing open', async () => {
+      mail.notify('team', 'reviewer', 'T-9', 'R1');
+      mail.notify('team', 'api', 'T-8', 'W1');
+      const m = monitor();
+      await poll(m, 0);
+      await poll(m, 40_000);
+      await m.poll();
+      expect(sent.filter(s => s.sessionId === 'R1')).toHaveLength(2);
+      expect(attention().map(a => [a.label, a.kind])).toEqual([['api', 'unread']]);
+    });
+
+    test('with a task open they are watched like anyone else', async () => {
+      tasks.add('T-5', 'reviewer', 'TASK_STATE_SUBMITTED');
+      const m = monitor();
+      await poll(m, 0);
+      await poll(m, 60_000);
+      expect(sent).toEqual([{ sessionId: 'R1', text: mailText([], ['T-5']) }]);
+    });
+  });
+});
+
+describe('open tasks that go stale', () => {
+  const read = (label: string, ...ids: string[]) => { for (const id of ids) mail.notify('team', label, id, label === 'api' ? 'W1' : 'W2'); mail.markRead('team', label, ids); };
+  const state = (id: string) => tasks.tasks.find(x => x.id === id)!.status.state;
+
+  test('an FYI task is completed once the worker has read it, without a word to anyone', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'FYI, no reply needed: main moved.');
+    read('api', 'T-1');
+    const m = monitor();
+    await poll(m, 0);
+    expect(state('T-1')).toBe('TASK_STATE_COMPLETED');
+    expect(tasks.log).toEqual([{ id: 'T-1', by: 'system', state: 'TASK_STATE_COMPLETED', message: expect.any(String) }]);
+    await poll(m, 600_000);
+    expect(sent).toEqual([]);
+    expect(attention()).toEqual([]);
+  });
+
+  test('an FYI task still unread is left alone and pointed at', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'fyi: main moved.');
+    mail.notify('team', 'api', 'T-1', 'W1');
+    await poll(monitor(), 0);
+    expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
+    expect(sent.map(s => s.text)).toEqual([mailText(['T-1'])]);
+  });
+
+  test('a read task that does not start with FYI stays open', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'Please fix the FYI banner.');
+    read('api', 'T-1');
+    await poll(monitor(), 0);
+    expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
+  });
+
+  test('a working pane with one read task still submitted shows it as working, after a while', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'Build the thing.');
+    read('api', 'T-1');
+    screens.W1 = box(['Building'], { busy: true });
+    screens.W2 = box(['Building'], { busy: true });
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 29_000);
+    expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
+    expect(tasks.listCalls).toBe(0);
+    await poll(m, 30_000);
+    expect(state('T-1')).toBe('TASK_STATE_WORKING');
+    expect(tasks.log).toEqual([{ id: 'T-1', by: 'system', state: 'TASK_STATE_WORKING' }]);
+    await poll(m, 90_000);
+    expect(tasks.log).toHaveLength(1);
+  });
+
+  test('a task not read yet, or several to choose from, is not guessed at', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED');
+    mail.notify('team', 'api', 'T-1', 'W1');
+    tasks.add('T-2', 'web', 'TASK_STATE_SUBMITTED');
+    tasks.add('T-3', 'web', 'TASK_STATE_SUBMITTED');
+    read('web', 'T-2', 'T-3');
+    screens.W1 = box(['Building'], { busy: true });
+    screens.W2 = box(['Building'], { busy: true });
+    const m = monitor();
+    await poll(m, 0);
+    await poll(m, 60_000);
+    expect(tasks.log).toEqual([]);
+  });
+
+  test('the orchestrator is not woken by these changes', () => {
+    const change = { projectId: 'team', taskId: 'T-1', status: { state: 'TASK_STATE_COMPLETED' }, from: 'orchestrator', to: 'api' };
+    expect(taskWakesOrchestrator({ ...change, by: 'system' })).toBe(false);
+    expect(taskWakesOrchestrator({ ...change, by: 'api' })).toBe(true);
+    expect(taskWakesOrchestrator({ ...change, by: 'system', stalled: true })).toBe(true);
   });
 });
 
