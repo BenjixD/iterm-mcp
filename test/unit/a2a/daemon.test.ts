@@ -23,7 +23,7 @@ const fakeGateway = (): RemoteGateway => ({
 });
 
 const start = async (options: Partial<Parameters<typeof startDaemon>[0]> = {}) => {
-  const d = await startDaemon({ home, port: 0, createGateway: fakeGateway, liveMembers: async () => false, monitor: false, agentPanes: false, idleCheckMs: 5, idleMs: 60_000, ...options });
+  const d = await startDaemon({ home, port: 0, createGateway: fakeGateway, liveMembers: async () => false, monitor: false, agentPanes: false, idleCheckMs: 5, idleMs: 60_000, buildFingerprint: false, ...options });
   daemons.push(d);
   return d;
 };

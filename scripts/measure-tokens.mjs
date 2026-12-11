@@ -3,17 +3,20 @@
 //   yarn measure              build, then measure
 //   yarn measure --no-build   measure the current build/
 //   yarn measure --json       machine-readable output
+//   yarn measure --no-build --target <checkout>   measure another checkout or worktree (build it first)
 // Runs offline, without iTerm: the server gets a throwaway $ITERM_MCP_HOME, the
 // task replies come from TaskService with a fake pane, and pane-reading replies
 // come from the pure formatter functions.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const targetAt = argv.indexOf('--target');
+const root = targetAt >= 0 ? resolve(argv[targetAt + 1]) : join(dirname(fileURLToPath(import.meta.url)), '..');
+const args = new Set(argv);
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const rows = [];
 const add = (group, name, text, note = '') => rows.push({ group, name, bytes: text == null ? null : bytes(text), note });
@@ -103,7 +106,7 @@ for (const dir of readdirSync(skillsDir).sort()) {
 
 // The team file rules, read by every worker; and the task tools, through TaskService with a fake pane.
 await attempt('when used', 'team file rules (with orchestrator)', async () => {
-  const { renderTeamFile } = await importBuild('projects/ProjectStore.js');
+  const { renderTeamFile } = await importBuild('projects/teamFile.js');
   const project = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'O' };
   const text = renderTeamFile(project, '/t/TEAM.md');
   return text.slice(text.indexOf('## Who is talking to you'));
@@ -117,17 +120,16 @@ try {
   const { default: TaskService } = await importBuild('tasks/TaskService.js');
   const projects = new ProjectStore(taskHome);
   projects.create({ name: 'Demo', orchestratorSessionId: 'ORCH' });
-  projects.addSession('demo', { sessionId: 'W1', label: 'api', kind: 'agent' });
-  const sent = [];
-  const service = new TaskService({
-    store: new TaskStore(taskHome), projects, events: new EventLog(taskHome),
-    send: async (messages) => messages.map((m) => { sent.push(m.text); return { sessionId: m.sessionId, ok: true }; }),
-  });
+  projects.addMember('demo', { sessionId: 'W1', label: 'api', kind: 'agent' });
+  const service = new TaskService({ store: new TaskStore(taskHome), projects, events: new EventLog(taskHome) });
   const orch = service.caller('demo', 'orchestrator');
   const worker = service.caller('demo', 'api');
   const reply = async (name, fn, note) => attempt('replies', name, async () => JSON.stringify(await fn()), note);
   await reply('task_send', () => service.sendMany(orch, { to: 'api', message: 'Add retry to the billing client' }));
-  await attempt('replies', 'task nudge typed into the pane', async () => sent[0], 'what the worker sees');
+  await attempt('replies', 'task pointer typed into the pane', async () => {
+    const { mailText } = await importBuild('tasks/MailBox.js');
+    return mailText(['T-1']);
+  }, 'what the worker sees');
   await reply('task_get', () => service.get(worker, { taskId: 'T-1' }), '1 message');
   await reply('task_update (working)', () => service.update(worker, { taskId: 'T-1', state: 'working' }));
   await reply('task_update (completed)', () => service.update(worker, { taskId: 'T-1', state: 'completed', message: 'Added retry with backoff', artifacts: [{ name: 'summary', text: 'branch api-retry; tests pass' }] }));

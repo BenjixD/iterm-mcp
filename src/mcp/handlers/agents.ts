@@ -1,6 +1,6 @@
 // Handlers for launching and relaunching agents, switching their model and adding remote agents.
 import { AgentPanes, normalizeSessionId, SessionIO, SessionManager } from '../../terminal/index.js';
-import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, type TaskSendOutcome } from '../../agents/index.js';
+import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, nameOrchestrator, type TaskSendOutcome } from '../../agents/index.js';
 import { parseSkills, ProjectStore } from '../../projects/index.js';
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent, stopHookCommand } from '../../a2a/index.js';
@@ -33,11 +33,22 @@ async function panesWithAgentUp(ids: string[]): Promise<Set<string>> {
   return new Set(ids.filter(id => !down.has(id)));
 }
 
+/** Names the orchestrators of these projects "Orchestrator: <project>" (once each); cosmetic, so never fails. */
+async function nameOrchestrators(projectIds: Array<string | undefined>): Promise<void> {
+  const store = new ProjectStore();
+  const ids = [...new Set(projectIds.filter((id): id is string => Boolean(id)))];
+  await Promise.all(ids.map(async id => {
+    const project = store.get(id);
+    if (project) await nameOrchestrator(project, store).catch(() => undefined);
+  }));
+}
+
 export const launchAgents: Handler = async (args) => {
   const entries: FanoutEntry[] = Array.isArray(args.agents)
     ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }) }))
     : [];
   const launcher = newLauncher();
+  const naming = nameOrchestrators(entries.map(entry => entry.projectId));
   const flow = await launchFanout(entries, {
     layout: parseLayout(args.layout),
     addTo: normalizeSessionId(args.addTo),
@@ -64,6 +75,7 @@ export const launchAgents: Handler = async (args) => {
     },
     sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
   });
+  await naming;
   return text(fanoutReply(flow, entries.some(entry => entry.projectId)));
 };
 
@@ -74,7 +86,7 @@ function fanoutReply(flow: FanoutResult, registered: boolean): string {
   const perAgent = flow.entries.map(e => {
     const r = e.launch;
     const base = r.ok
-      ? { ok: true, label: r.result.label, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
+      ? { ok: true, label: r.result.label, name: r.result.sessionName, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
       : r;
     return { ...base, ...(e.paneClosed ? { paneClosed: true } : {}), ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
   });
@@ -94,7 +106,9 @@ function fanoutReply(flow: FanoutResult, registered: boolean): string {
 
 export const launchAgent: Handler = async (args) => {
   const sessionId = requireSessionId(args);
+  const naming = nameOrchestrators([optionalString(args.projectId)]);
   const result = await newLauncher().launch(toLaunchOptions(args));
+  await naming;
   if (result.problem) {
     return text(`Agent "${result.label}" started in session ${sessionId} but can't work (${result.problem.state}): ${result.problem.reason}${result.briefPath ? `\nBrief: ${result.briefPath}` : ""}${result.member ? `\nRegistered in project ${args.projectId}.` : ""}`);
   }

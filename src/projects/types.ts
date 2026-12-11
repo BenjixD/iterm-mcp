@@ -1,4 +1,5 @@
 // The shapes of what projects.json stores.
+import type { RoleKind } from './roleKind.js';
 
 /**
  * 'remote': an A2A agent outside iTerm. It has no pane:
@@ -35,6 +36,8 @@ export interface Member {
   briefPath?: string;
   /** What this member is responsible for; shown in the team file. */
   role?: string;
+  /** Developer, research, ...: starts its pane and session name. Absent: "Worker". */
+  roleKind?: RoleKind;
   notes?: string;
   /** The agent's own session id, for opencode workers (passed as --session). */
   agentSessionId?: string;
@@ -54,6 +57,8 @@ export interface Project {
   orchestratorSessionId?: string;
   /** The orchestrator's opencode session id, when it runs in opencode. */
   orchestratorAgentSessionId?: string;
+  /** The orchestrator's pane and session were renamed "Orchestrator: <name>" (done once, so a later name the user chose stays). */
+  orchestratorNamed?: true;
   /** A2A contextId shared by the project's context message and, by default, its tasks. A UUID; projects saved before it existed get one on load. */
   contextId?: string;
   createdAt: string;

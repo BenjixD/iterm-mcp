@@ -8,7 +8,7 @@ Every tool the server offers. Parameters and exact behavior are in the schemas i
 | --- | --- |
 | `write_to_terminal` | Type a command into a pane and wait until it goes quiet. Refuses an agent pane whose agent has exited: `relaunch_agent` it. |
 | `read_terminal_output` | Read the last N lines of a pane. |
-| `send_control_character`, `send_keys` | Send Ctrl-C and the like, or named keys (`Enter`, `Escape`, arrows...) without Return. |
+| `send_control_character`, `send_keys` | Send Ctrl-C and the like, or named keys (`Enter`, `Escape`, arrows...) without Return. `send_control_character` is listed only with `ITERM_MCP_ALL_TOOLS=1`. |
 | `send_to_sessions` | Type into several panes at once, for shell panes and free-form chat. Work for an agent is a task (`task_send`). Flags agent panes where the text may still be sitting unsent. |
 | `wait_for_sessions` | Health check of several panes: returns when they settle, with a `state` for agents (`working`, `idle`, `approval`, `exited`, `starting`, `unsent`, `model-unavailable`). Returns early at a permission or trust prompt (`needsApproval`) so you can tell the user. Pane text comes only with `outputLines` > 0, or for a pane a person must act on (approval prompt, `model-unavailable`, `unsent`, `exited`). It says nothing about what a worker achieved: that comes from `task_wait`. |
 | `watch_project` | The same for every live agent of a project; returns on the first news. Listed only with `ITERM_MCP_ALL_TOOLS=1`. |
@@ -20,7 +20,7 @@ Text and Return are typed 300 ms apart (`ITERM_MCP_SUBMIT_DELAY_MS`), because Cl
 | Tool | Use |
 | --- | --- |
 | `create_session` | With `workers: N`, open N grouped worker panes in your tab: beside or below your pane, or, when the tab already holds worker panes, added to that group (`addTo` picks a group pane). Splitting is the default; a new window opens only if the tab would get too cluttered (more than 6 workers, a worker under 60x10, or your pane under 80x20; see below) or with `layout: "window"`, and the reply says why. Without it, split a pane into a `rows` x `columns` grid, or open a window or tab. |
-| `create_sessions` | Several of those in one call. |
+| `create_sessions` | Several of those in one call. Listed only with `ITERM_MCP_ALL_TOOLS=1`. |
 | `list_sessions` | All panes with window, tab, tty, project and label; your own pane is marked `isSelf` when the server knows it (`selfGuessed` when it only guessed from focus; under opencode an unknown pane is never marked). |
 | `close_sessions` | Close panes. |
 
@@ -47,8 +47,23 @@ Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestr
 * **CLI:** workers run the same CLI as the orchestrator (`claude` or `opencode`), found from the process tree and then the environment. `ITERM_MCP_AGENT_COMMAND`, or `command` on an entry, overrides it.
 * **Model:** Claude Sonnet 5.5 unless `ITERM_MCP_WORKER_MODEL` or the entry's `model` says otherwise; `default` leaves it to the CLI. For opencode (`provider/model`, `anthropic` assumed) the model is checked against `opencode models` in the working directory: the same model through another allowed provider is used with a warning, and an unavailable one fails before anything is typed.
 * **Brief delivery:** Claude Code is told to read the brief file once its input box is ready (passing it on the command line fired before trust prompts and was lost); opencode gets it with `--prompt`.
+* **Names:** a worker is called `<Kind>: <label> · <project>` (`Developer: coder-api · Self-improve iterm-mcp`) in its iTerm pane, its opencode session title and Claude Code's `--name` (what `claude --resume` takes). The kind is the entry's `roleKind` (`orchestrator`, `developer`, `research`, `reviewer`, `communicator`, `watcher`), else guessed from the first word of the label or role that names one (`coder-*`, `dev*` developer; `research*` research, so `research-adversary` too; `*review*`, `qa` reviewer; `slack`, `jira` communicator; `watch*`, `monitor*` watcher), else `Worker`. It is stored on the member, so `relaunch_agent` keeps the name. The project part is cut to 28 characters. `create_project` and `launch_agents` rename the orchestrator's pane, and its opencode session, to `Orchestrator: <project>` once; Claude Code can't have its session renamed from outside, so only its pane is renamed (`/rename` sets the session name).
 * **Problems:** an agent that starts but can't work (opencode shows its model as unavailable, or leaves the brief unsent) comes back `ok: false, launched: true` with a `state` and reason. It is running and registered: fix it with `relaunch_agent`.
 
 ## Tasks, tokens and remote agents
 
 The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work; see [a2a.md](a2a.md). `task_get` returns the last 2 messages unless `historyLength` asks for more; `task_list` the last one. `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.
+
+## What the tool list leaves out
+
+The tool list and the server instructions are sent on every turn, so the descriptions hold only what a model needs to choose and call a tool (`yarn measure` shows the cost). The rest is here. Every tool accepts all the parameters below although its schema does not list them.
+
+* **Hidden tools** (`RARE_TOOLS`): `watch_project`, `send_control_character`, `create_sessions` and the remote and token tools. Set `ITERM_MCP_ALL_TOOLS=1` to list them. `task_update` is a worker tool, but it stays listed: opencode runs one server for orchestrator and workers, so the list cannot depend on who asks.
+* **`wait_for_sessions`:** `settleSeconds` (default 3; quiet time that counts as settled for non-agent panes), `returnOnApproval` (default true), `maxApprovalWaitSeconds` (default 180, with `waitThroughApprovals`), `newOnly` (default true: only text added since the pane was last read). `returnWhen: "any"` returns on the first news and marks the panes that had no news `interrupted`.
+* **`launch_agents`:** `command` (default `$ITERM_MCP_AGENT_COMMAND`, else your own CLI), `skills` (Agent Card skills `{ id?, name, description, tags?, examples? }`; default one made from label and role), `addTo` and `layout` as in `create_session`. `model` defaults to `$ITERM_MCP_WORKER_MODEL`, else `claude-sonnet-5-5`; for opencode it is checked against the models allowed in `workingDirectory`. With a `task`, `launch_agents` waits up to 60 s for the agents to come up; without one, opencode returns once it took its brief (up to about 45 s), Claude at once. A duplicate `sessionId` or `label` is rejected.
+* **`create_session`:** `profile` (iTerm profile name). With `workers: N` the panes join your tab's group; a new window opens only when the tab would get too cluttered.
+* **`relaunch_agent`:** `command`, `label`, `role`, `skills`, to change them.
+* **`create_project`:** `description`, `designDoc` (path to the plan the tasks come from).
+* **`add_session_to_project`:** `workingDirectory` (recorded only, no `cd`), `notes`.
+* **`task_send`:** `contextId` groups related tasks. **`task_list`:** `contextId`, `statusTimestampAfter` (ISO 8601), `pageSize` (default 50, max 100), `historyLength` (default 1), `includeArtifacts`. **`task_update`:** artifacts also take `description` and `data` (any JSON). **`task_wait`:** also returns `pending`.
+* **`send_to_sessions`:** messages to project agents get the sender marker, e.g. `[from orchestrator]`.
