@@ -171,15 +171,17 @@ describe('team file wording', () => {
   const withOrch = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'ORCH-1' } as any;
   const rules = (text: string) => text.slice(text.indexOf('## Who is talking to you'));
 
-  test('tells a worker to do its task and take anything else to the orchestrator', () => {
+  test('without a charter, tells a worker to take what it needs to the orchestrator unless the context says who talks to whom', () => {
     const text = rules(renderTeamFile(withOrch, '/t/TEAM.md'));
-    expect(text).toContain("You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator.");
+    expect(text).toContain('If you need something from another member, tell the orchestrator, unless the project context says who talks to whom.');
+    expect(text).not.toContain("You don't hand work to other agents");
     expect(text).not.toContain('At a shared interface');
     expect(text).not.toContain('Talks to');
   });
 
-  test('with a charter, points at the Talks to column', () => {
+  test('with a charter, tells a worker to do its task and points at the Talks to column', () => {
     const project = { ...withOrch, charter: { template: 't', approval: 'everywhere', retire: 'close', external: 'ask', externalTools: [], externalRead: [], members: [] } };
+    expect(rules(renderTeamFile(project, '/t/TEAM.md'))).toContain("You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator.");
     expect(rules(renderTeamFile(project, '/t/TEAM.md'))).toContain('The roster\'s "Talks to" column is who you may `task_send` directly');
   });
 });

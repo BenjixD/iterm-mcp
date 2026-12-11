@@ -36,7 +36,8 @@ export const WORKERS_DONT_ORCHESTRATE = 'You do your task. You don\'t hand work 
 
 function peerRules(hasOrchestrator: boolean, charter?: Charter): string {
   if (!hasOrchestrator) return 'This project has no orchestrator session: if you need something from another member, `task_send` it to them.';
-  return `${WORKERS_DONT_ORCHESTRATE}${charter ? ' The roster\'s "Talks to" column is who you may `task_send` directly (a reviewer and what it checks, pairs the team declared); anyone else, send the orchestrator a task.' : ' Unless the project context says who talks to whom.'}`;
+  if (!charter) return 'If you need something from another member, tell the orchestrator, unless the project context says who talks to whom.';
+  return `${WORKERS_DONT_ORCHESTRATE} The roster\'s "Talks to" column is who you may \`task_send\` directly (a reviewer and what it checks, pairs the team declared); anyone else, send the orchestrator a task.`;
 }
 
 function taskRules(hasOrchestrator: boolean): string[] {
