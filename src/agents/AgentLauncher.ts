@@ -17,6 +17,10 @@ import { type ApprovalPolicy, askingMode, bypassPromptSkipped, matchesItermMcp, 
 import { agentSessionExists } from './agentSessions.js';
 import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOpencodeSessionId, type PermissionRule } from './opencodeApi.js';
 
+/** The brief of an agent in a project that was given none. */
+const defaultBrief = (role: string | undefined) =>
+  `You are {{label}} on {{projectName}}${role?.trim() ? ': {{role}}' : ''}. Read {{teamFile}} first, then your tasks (task_list).`;
+
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
 export type LaunchTiming = BriefWatchOptions & {
   /** relaunch: how long each Ctrl-C gets to quit the old agent (default 2.5 s). */
@@ -315,10 +319,15 @@ export default class AgentLauncher {
 
   /**
    * The brief file for an agent: `briefFile` as is, unless it has
-   * {{placeholders}}, or `brief` written to a file; none if neither was given.
+   * {{placeholders}}, or `brief` written to a file. Without either, an agent
+   * of a project (a known agent CLI) gets `defaultBrief`: left without one it
+   * sits at an empty input box, and a task is only a pointer the monitor
+   * types once the pane is idle, which a pane that never replied is not. None
+   * for anything else.
    */
-  private prepareBrief(options: LaunchRequest, label: string, project: Project | undefined, workingDirectory: string): { briefPath?: string; templated: boolean } {
-    const hasBrief = Boolean(options.brief?.trim());
+  private prepareBrief(options: LaunchRequest, label: string, project: Project | undefined, workingDirectory: string, kind: AgentKind | undefined): { briefPath?: string; templated: boolean } {
+    const brief = options.brief?.trim() || options.briefFile || !project || !kind ? options.brief : defaultBrief(options.role);
+    const hasBrief = Boolean(brief?.trim());
     if (hasBrief && options.briefFile) throw new Error('Pass prompt or promptFile, not both');
 
     let briefPath: string | undefined;
@@ -328,7 +337,7 @@ export default class AgentLauncher {
       template = readTextFile(options.briefFile, 'promptFile');
       briefPath = sharedPath; // used as is, unless it has placeholders
     } else if (hasBrief) {
-      template = options.brief!;
+      template = brief!;
     }
 
     let templated = false;
@@ -523,7 +532,7 @@ export default class AgentLauncher {
 
     const resume = options.resume;
     if (resume) await this.checkResumable(resume, kind);
-    const { briefPath, templated } = resume ? { briefPath: undefined, templated: false } : this.prepareBrief(options, label, project, workingDirectory);
+    const { briefPath, templated } = resume ? { briefPath: undefined, templated: false } : this.prepareBrief(options, label, project, workingDirectory, kind);
 
     const roleKind = resolveRoleKind(options.roleKind, label, options.role);
     const sessionName = workerSessionName({ kind: roleKind, label, projectName: project?.name });

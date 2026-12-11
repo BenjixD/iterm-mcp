@@ -1,6 +1,6 @@
 // Handlers for launching and relaunching agents, switching their model and adding remote agents.
 import { AgentPanes, normalizeSessionId, SessionIO, SessionManager } from '../../terminal/index.js';
-import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, nameOrchestrator, type TaskSendOutcome } from '../../agents/index.js';
+import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, launchFanout, ModelSwitcher, nameOrchestrator, type TaskSendOutcome } from '../../agents/index.js';
 import { parseSkills, ProjectStore } from '../../projects/index.js';
 import { expandMember, markCharterMember } from '../../teams/index.js';
 import { prepareWorktree } from '../../worktrees/index.js';
@@ -10,6 +10,7 @@ import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
 import { hiddenRemindersEnabled, optionalString, ORCHESTRATOR_LABEL, textOrFile } from '../../shared/index.js';
 import { orchestratorPane } from "./orchestratorPane.js";
 import { sessionIdsOfAgents, markOtherTabs, planningNote, workerPaneSettings } from "./panes.js";
+import { fanoutReply } from "../replies.js";
 import { Handler, text } from "./shared.js";
 
 /** A launcher whose Claude workers get the Stop hook, unless hidden reminders are off. */
@@ -104,31 +105,6 @@ export const launchAgents: Handler = async (args) => {
   });
   return text(fanoutReply(flow, entries.some(entry => entry.projectId)));
 };
-
-/** launch_agents' reply: what started, what each agent needs next, and per-agent results as JSON. */
-function fanoutReply(flow: FanoutResult, registered: boolean): string {
-  const results = flow.entries.map(e => e.launch);
-  const ok = results.filter(r => r.ok).length;
-  const perAgent = flow.entries.map(e => {
-    const r = e.launch;
-    const base = r.ok
-      ? { ok: true, label: r.result.label, name: r.result.sessionName, sessionId: r.result.sessionId, ...(r.result.model ? { model: r.result.model } : {}), ...(r.result.warning ? { warning: r.result.warning } : {}) }
-      : r;
-    return { ...base, ...(e.paneClosed ? { paneClosed: true } : {}), ...(e.health ? { health: e.health } : {}), ...(e.task ? { task: e.task } : {}) };
-  });
-  const stuck = results.filter(r => !r.ok && r.launched).length;
-  const stuckNote = stuck
-    ? ` ${stuck} started but can't work (see state and error): their pane runs the agent and they are registered, so fix them in place with relaunch_agent (e.g. a model from the error) rather than launch_agents.`
-    : "";
-  const tasked = flow.entries.some(e => e.task);
-  const waiting = flow.entries.filter(e => e.health?.needsApproval).length;
-  const approvalNote = waiting
-    ? ` ${waiting} wait(s) on a permission or trust prompt (health.approvalPrompt): tell the user which pane and what it asks, never answer it yourself; once they have, send those agents their task with task_send.`
-    : "";
-  const followUp = tasked ? "" : " wait_for_sessions to check they came up (they may stop at a trust or permission prompt).";
-  const taskNote = tasked ? ` ${flow.entries.filter(e => e.task && "taskId" in e.task && e.task.taskId).length} task(s) sent.` : "";
-  return `${flow.opened ? `${flow.opened.description} ` : ""}Started ${ok} of ${results.length} agent(s)${registered ? ", registered in the project" : ""}.${taskNote}${stuckNote}${approvalNote}${followUp}\n${JSON.stringify(perAgent)}`;
-}
 
 export const launchAgent: Handler = async (args) => {
   const sessionId = requireSessionId(args);
