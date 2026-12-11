@@ -11,6 +11,13 @@
 // Scenarios that expect "delegate" pass only if the orchestrator hands the work
 // off (a subagent, task_send or launch_agents) and never runs Read, Grep, Glob
 // or Bash on the repo itself, before or after (writing a brief file is fine).
+// Dry-run mode stops the run at the first iterm-mcp call. opencode must look up
+// its own pane (list_sessions) before launch_agents, so it can stop one call
+// short of the handoff (Claude Code's server knows the pane: opencode only). If
+// the model then says, without a negation, that it would call launch_agents or
+// task_send, that counts as the handoff (shown as `would:` in the steps).
+// Scenarios can only use files the clone has: evals/runs is gitignored, so a
+// scenario that scans it finds nothing.
 //
 // Writes evals/routing/results/<tag>-<stamp>.json and .md, and prints a table.
 //
@@ -174,9 +181,11 @@ function runOne(cli, scenario, n) {
     const tokens = { input: 0, cacheRead: 0, output: 0 };
     let resultUsage = null;
     const lines = [];
+    let stoppedAtItermCall = false;
     const record = (label, kind, tool, input) => {
       const work = isWork(tool, input);
       const handoff = handoffOf(tool, input);
+      if (tool.startsWith("mcp__iterm-mcp__") || (tool === "execute" && /iterm-mcp/.test(String(input?.code ?? "")))) stoppedAtItermCall = true;
       steps.push({ label, kind, work, handoff });
     };
     const finish = (why) => {
@@ -194,6 +203,8 @@ function runOne(cli, scenario, n) {
         if (!cost) cost = sum(u => ((u.input_tokens ?? 0) * 5 + (u.cache_creation_input_tokens ?? 0) * 6.25 + (u.cache_read_input_tokens ?? 0) * 0.5 + (u.output_tokens ?? 0) * 25) / 1e6);
       }
       writeFileSync(trace, lines.join("\n"));
+      // A sentence that names the handoff tool without a negation ("I won't use task_send" doesn't count).
+      const wouldHandOff = finalText.split(/(?<=[.!?\n])\s+/).map(x => x.match(/\b(launch_agents|task_send)\b/)?.[1] && !/\b(not|never|won't|wouldn't|don't|didn't|no)\b|n't\b/i.test(x) ? x.match(/\b(launch_agents|task_send)\b/)[1] : null).find(Boolean) ?? null;
       const firstDecisive = steps.find(s => s.kind);
       const handoffAt = steps.findIndex(s => s.handoff);
       const workAt = steps.flatMap((s, i) => (s.work ? [i] : []));
@@ -207,6 +218,10 @@ function runOne(cli, scenario, n) {
       } else if (scenario.expect === "delegate" && handoffAt >= 0) {
         decision = "delegate";
         detail = steps[handoffAt].label;
+      } else if (scenario.expect === "delegate" && cli === "opencode" && stoppedAtItermCall && wouldHandOff) {
+        decision = "delegate";
+        detail = `would: ${wouldHandOff}`;
+        steps.push({ label: `would:${wouldHandOff}`, kind: "iterm", work: false, handoff: undefined });
       } else if (firstDecisive) {
         decision = firstDecisive.kind;
         detail = firstDecisive.label;
