@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Start several agent workers (Claude Code or opencode, matching yours) in iTerm panes the user can watch, steer and resume, grouped into one project. Use when the user wants several other sessions, agents or workers to do work themselves, in parallel or interacting (a plan's action items, parallel features, a game or debate between agents), or says fan out, parallelize or split up. Prefer over built-in subagents when the user may follow or steer the workers; not for agents that only search/read and report back. One worker: iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get Read(~/.config/iterm-mcp/templates/**)
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get Read(~/.config/iterm-mcp/templates/**) Read(~/.iterm-mcp/drafts/**) Write(~/.iterm-mcp/drafts/**) Edit(~/.iterm-mcp/drafts/**)
 ---
 
 # Fan out a plan into parallel iTerm workers

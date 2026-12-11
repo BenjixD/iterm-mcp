@@ -21,7 +21,9 @@ changed next to the template name.
 Machine check, once, if a member has `agent: opencode` or a non-Anthropic model:
 hand it to a read-only subagent or a worker. Is `opencode` installed, and does
 `opencode models` list the model? If not, set that member to `agent: claude`
-and drop its `model:` (it falls back to Sonnet) and tell the user. The watcher
+and drop its `model:` (it falls back to Sonnet) and tell the user. A member with
+no `agent:` line follows your own CLI (or `$ITERM_MCP_AGENT_COMMAND`), so an
+opencode orchestrator gets opencode workers. The watcher
 is the exception: on Claude it would loop on `task_wait`, so offer to drop it.
 
 Split the work now: coders own disjoint files. Write the split into the
@@ -41,6 +43,9 @@ nothing. Show a table, then four lines:
   pane with `claude --permission-mode bypassPermissions` or `opencode --auto` to
   stop your prompts; `orchestrator-only` leaves your pane as it is. `everywhere`:
   workers ask the user, in their own pane; your pane is unchanged.
+  For the two that skip prompts, a Claude worker only starts without a stop at
+  a one-time "Bypass Permissions" dialog if `~/.claude/settings.json` has
+  `skipDangerousModePermissionPrompt: true`; if you can't see it, tell the user.
 - **When a worker finishes:** it pushes its branch and opens a PR; once clean and
   pushed its pane closes and its worktree is removed, you are told, and it can be
   resumed.
@@ -105,6 +110,6 @@ start: on-demand
 
 Member keys: `role` (required), `kind` (`developer`, `research`, `reviewer`,
 `communicator`, `watcher`; guessed from the id), `model`, `agent` (`claude` or
-`opencode`; a non-Anthropic model needs `opencode`), `worktree` (`yes`/`no`),
+`opencode`; leave it out to follow your own CLI; a non-Anthropic model means `opencode`), `worktree` (`yes`/`no`),
 `checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`).
 `## id x3` makes `id-1`..`id-3`. Fields go first, then the context.

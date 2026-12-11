@@ -41,6 +41,11 @@ describe('expandMember', () => {
     expect(out).toMatchObject({ label: 'reviewer', role: 'Reviews', roleKind: 'reviewer', model: 'openai/gpt-5.6-sol', command: 'opencode', worktree: false, approval: 'everywhere', workingDirectory: '/r' });
   });
 
+  test('a member without an agent line leaves command alone, so the launch default applies', () => {
+    const out = expand({ member: 'coder-1' }, projectOf());
+    expect('command' in out).toBe(false);
+  });
+
   test('what the entry says wins', () => {
     const out = expand({ member: 'reviewer', projectId: 'p', model: 'claude-opus-4-5', command: 'claude', role: 'Reviews only docs', worktree: true }, projectOf());
     expect(out).toMatchObject({ model: 'claude-opus-4-5', command: 'claude', role: 'Reviews only docs', worktree: true });

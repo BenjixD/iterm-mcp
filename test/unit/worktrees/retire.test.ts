@@ -36,7 +36,7 @@ afterEach(() => {
 
 const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({ id, role: 'r', agent: 'claude', worktree: true, checks: [], start: 'now', state: 'active', ...extra });
 
-function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string } = {}): { project: Project; member: Member } {
+function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string; claudeSessionId?: string; command?: string } = {}): { project: Project; member: Member } {
   const created = store.create({ name: 'Demo' });
   const file = join(home, 'projects.json');
   const data = JSON.parse(readFileSync(file, 'utf8'));
@@ -49,6 +49,7 @@ function setup(options: { retire?: Charter['retire']; members?: CharterMember[];
   store.addMember(created.id, {
     sessionId: 'PANE-1', label: 'coder-1', kind: 'agent', roleKind: 'developer', workingDirectory: worktree?.path ?? repo.repo,
     ...(worktree ? { worktree } : {}), ...(options.agentSessionId ? { agentSessionId: options.agentSessionId } : {}),
+    ...(options.claudeSessionId ? { claudeSessionId: options.claudeSessionId } : {}), ...(options.command ? { command: options.command } : {}),
   });
   const project = store.get(created.id)!;
   return { project, member: project.sessions[0] };
@@ -147,6 +148,42 @@ describe('retireIfDue', () => {
     expect(attention(project.id)[0]).toMatchObject({ reason: expect.stringContaining("claude --resume 'Developer: coder-1 · Demo'") });
   });
 
+  describe('a charter member that leaves the agent to the default', () => {
+    const open = { members: [member('coder-1', { agent: undefined })] };
+    const retire = async (options: Parameters<typeof setup>[0]) => {
+      const { project, member: m } = setup({ worktree: false, ...options });
+      noteCompleted(project, 'coder-1', store, () => clock);
+      clock += RETIRE_IDLE_MS;
+      const result = await retireIfDue(project, m, idle(), deps());
+      return { result, resume: store.get(project.id)!.charter!.members[0].resume };
+    };
+
+    test('is resumed with the CLI that was launched: opencode, from the recorded command', async () => {
+      const { result, resume } = await retire({ ...open, command: '/usr/local/bin/opencode', agentSessionId: 'ses_x' });
+      expect(result).toBe('retired');
+      expect(resume).toMatchObject({ agent: 'opencode', sessionId: 'ses_x' });
+    });
+
+    test('claude, with the session id the launcher recorded', async () => {
+      const { result, resume } = await retire({ ...open, command: 'claude', claudeSessionId: '3f2b9c1e-0000-4000-8000-000000000000' });
+      expect(result).toBe('retired');
+      expect(resume).toMatchObject({ agent: 'claude', sessionId: '3f2b9c1e-0000-4000-8000-000000000000' });
+    });
+
+    test('with no recorded command, an opencode session id says which CLI it was', async () => {
+      expect((await retire({ ...open, agentSessionId: 'ses_x' })).resume).toMatchObject({ agent: 'opencode' });
+    });
+
+    test('with nothing recorded it is Claude, resumed by its session name', async () => {
+      expect((await retire({ ...open })).resume).toMatchObject({ agent: 'claude', sessionId: 'Developer: coder-1 · Demo' });
+    });
+
+    test('the recorded command wins over the charter', async () => {
+      const { resume } = await retire({ members: [member('coder-1', { agent: 'claude' })], command: 'opencode', agentSessionId: 'ses_x' });
+      expect(resume).toMatchObject({ agent: 'opencode', sessionId: 'ses_x' });
+    });
+  });
+
   test('an opencode worker without a recorded session id is blocked: it could not be resumed', async () => {
     const { project, member: m } = setup({ worktree: false, members: [member('coder-1', { agent: 'opencode' })] });
     noteCompleted(project, 'coder-1', store, () => clock);
@@ -217,7 +254,7 @@ describe('retireIfDue', () => {
   });
 
   test('the resume command quotes a session name', async () => {
-    const { project, member: m } = setup({ worktree: false, agentSessionId: "it's $HOME" });
+    const { project, member: m } = setup({ worktree: false, claudeSessionId: "it's $HOME" });
     noteCompleted(project, 'coder-1', store, () => clock);
     clock += RETIRE_IDLE_MS;
     await retireIfDue(project, m, idle(), deps());

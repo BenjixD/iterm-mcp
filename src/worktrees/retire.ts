@@ -1,6 +1,6 @@
 // Retires a finished worker: records how to resume it, closes its pane, removes its worktree, notes it in HISTORY.md, tells the orchestrator.
 import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 import { dropMemberToken } from '../auth/index.js';
 import { EventLog, type WorkerEventData } from '../events/index.js';
 import { type Member, type Project, ProjectStore, type ResumeInfo, workerSessionName } from '../projects/index.js';
@@ -96,6 +96,15 @@ export function noteCompleted(project: Project, label: string, store: ProjectSto
   }
 }
 
+/** The CLI that was actually launched: its recorded command, else the kind of session id recorded, else what the charter says (it may leave it to the default). */
+function launchedAgent(member: Member, chartered: ResumeInfo['agent'] | undefined): ResumeInfo['agent'] {
+  const program = basename(member.command?.trim().split(/\s+/)[0] ?? '');
+  if (/opencode/i.test(program)) return 'opencode';
+  if (/claude/i.test(program)) return 'claude';
+  if (member.agentSessionId) return 'opencode';
+  return chartered ?? 'claude';
+}
+
 const quoted = (text: string): string => /^[\w.:-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
 const command = (resume: ResumeInfo): string => resume.agent === 'opencode' ? `opencode --session ${quoted(resume.sessionId)}` : `claude --resume ${quoted(resume.sessionId)}`;
 
@@ -148,11 +157,14 @@ export async function retireIfDue(project: Project, member: Member, getContext: 
     if (blocker) return block(blocker);
   }
 
-  const agentSessionId = member.agentSessionId ?? (charterMember.agent === 'claude' ? workerSessionName({ kind: member.roleKind, label: member.label, projectName: project.name }) : undefined);
+  const agent = launchedAgent(member, charterMember.agent);
+  const agentSessionId = agent === 'opencode'
+    ? member.agentSessionId
+    : (member as Member & { claudeSessionId?: string }).claudeSessionId ?? workerSessionName({ kind: member.roleKind, label: member.label, projectName: project.name });
   if (!agentSessionId) return block('its opencode session id was not recorded, so it could not be resumed');
   const summary = oneSentence(context.summary);
   const resume: ResumeInfo = {
-    agent: charterMember.agent,
+    agent,
     sessionId: agentSessionId,
     ...(worktree ? { branch: worktree.branch } : {}),
     retiredAt: new Date(now).toISOString(),
