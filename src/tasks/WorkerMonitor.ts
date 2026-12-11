@@ -8,6 +8,8 @@ import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
 import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import TaskStore from './TaskStore.js';
 import { itermMeta, type Task } from '../protocol/index.js';
+import { type RetireContext, retireIfDue } from '../worktrees/index.js';
+import { retireContext } from './retireContext.js';
 
 /**
  * Watches the agent panes of every project and writes `worker.attention`
@@ -20,6 +22,9 @@ import { itermMeta, type Task } from '../protocol/index.js';
  * of the pane's unread tasks (ids only) and, when an open task nobody updated
  * has waited a minute, at that task too. The task is flagged stalled two
  * minutes later. The orchestrator is never typed into.
+ *
+ * An idle worker that finished its task and whose team retires finished
+ * workers is closed after 60 s (retireIfDue).
  *
  * Only a reading seen on two polls in a row counts. What was last reported per
  * pane is saved next to the log, so a restart neither repeats nor misses events.
@@ -68,6 +73,11 @@ export interface MonitorDeps {
    * could not, and the pointer is typed instead. Default: always typed.
    */
   deliverHidden?: (agent: Member, text: string, label: string) => Promise<boolean>;
+  /**
+   * Retires a finished worker whose team says so (see worktrees/retire.ts); called for an idle agent pane,
+   * and `context` is asked for only when a retire is pending. Default: retireIfDue.
+   */
+  retire?: (project: Project, agent: Member, context: () => RetireContext) => Promise<unknown>;
   /** Of these panes, the ones whose agent has quit (a shell runs in them). Default: none. */
   agentsExited?: (sessionIds: string[]) => Promise<Set<string>>;
 }
@@ -113,6 +123,9 @@ export default class WorkerMonitor {
   private taskStore?: Pick<TaskStore, 'list' | 'update'>;
   /** The reading seen on the last poll, per pane, for confirmation. */
   private lastKey = new Map<string, string>();
+  /** What the latest confirmed reading of each pane said, for a retire that is running while later polls go on. */
+  private latest = new Map<string, { idle: boolean; lastWorkAt?: number }>();
+  private retiring = new Set<string>();
 
   constructor(deps: MonitorDeps, options: MonitorOptions = {}) {
     this.deps = deps;
@@ -189,7 +202,10 @@ export default class WorkerMonitor {
     let changed = false;
     for (const agent of agents) {
       const observed = this.confirmedReading(agent.sessionId, reads, exitedPanes);
-      if (!observed) continue;
+      if (!observed) {
+        this.latest.delete(agent.sessionId);
+        continue;
+      }
       const { reading, approval } = observed;
 
       const pane = memory.panes[agent.sessionId] ?? {};
@@ -204,11 +220,35 @@ export default class WorkerMonitor {
       } catch {
         // The store or the pane failed this round; the next poll tries again.
       }
+      const idle = reading.state === 'idle' && approval === null;
+      this.latest.set(agent.sessionId, { idle, ...(pane.lastWorkAt !== undefined ? { lastWorkAt: pane.lastWorkAt } : {}) });
+      if (idle) this.startRetire(project, agent);
       memory.panes[agent.sessionId] = pane;
       if (JSON.stringify(pane) !== before) changed = true;
     }
     if (changed || written) this.save(project.id, memory);
     return written;
+  }
+
+  /** Retires run in the background (they wait on git), one at a time per pane, so a slow check never holds up the poll. */
+  private startRetire(project: Project, agent: Member): void {
+    if (this.retiring.has(agent.sessionId)) return;
+    this.retiring.add(agent.sessionId);
+    void this.retire(project, agent)
+      .catch(() => undefined)
+      .finally(() => this.retiring.delete(agent.sessionId));
+  }
+
+  /** Retires a finished worker once it has been idle long enough; a failed round is tried again on the next poll. */
+  private async retire(project: Project, agent: Member): Promise<void> {
+    if (agent.label === ORCHESTRATOR_LABEL || agent.sessionId === project.orchestratorSessionId) return;
+    const context = (): RetireContext => ({
+      idle: this.latest.get(agent.sessionId)?.idle ?? false,
+      ...(this.latest.get(agent.sessionId)?.lastWorkAt !== undefined ? { lastWorkAt: this.latest.get(agent.sessionId)!.lastWorkAt } : {}),
+      ...retireContext(this.tasks(), project.id, agent.label, agent.sessionId),
+    });
+    if (this.deps.retire) await this.deps.retire(project, agent, context);
+    else await retireIfDue(project, agent, context, { store: this.deps.store, log: this.deps.log, ...(this.deps.now ? { now: this.deps.now } : {}) });
   }
 
   /** What a pane shows, once the same reading was seen on two polls in a row; undefined before that, or if it can't be read. */

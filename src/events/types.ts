@@ -7,7 +7,7 @@ import { BLOCKED_ON_PERSON, type PaneStatus } from '../terminal/index.js';
  */
 
 /** Why a worker.attention event was raised. */
-export const ATTENTION_KINDS = [...BLOCKED_ON_PERSON, 'stopped', 'stalled', 'unread'] as const;
+export const ATTENTION_KINDS = [...BLOCKED_ON_PERSON, 'stopped', 'stalled', 'unread', 'retired', 'retire-blocked'] as const;
 type AttentionKind = (typeof ATTENTION_KINDS)[number];
 
 /** Data of a `worker.attention` event. */
@@ -19,10 +19,13 @@ export interface WorkerEventData {
   kind: AttentionKind;
   /** The pane's status when it was seen; 'remote' for a remote agent, which has no pane. */
   state: PaneStatus | 'remote';
-  /** Why the pane is in this state, or the prompt it shows (for stalled: the task id; for unread: the ids of the unread tasks). */
+  /** Why the pane is in this state, or the prompt it shows (for stalled: the task id; for unread: the ids of the unread tasks; for retired and retire-blocked: what happened and what to do). */
   reason?: string;
   /** For kind "unread": the ids of the tasks the worker has not read (also listed in `reason`, for people). */
   taskIds?: string[];
+  /** For kind "retired": the branch the worker worked on and the pull request it named. */
+  branch?: string;
+  pr?: string;
   /** Always "confirmed": seen on two polls in a row. */
   confidence: 'confirmed';
 }
