@@ -160,7 +160,7 @@ export const addMemberToProject: Handler = async (args) => {
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
   if (entry.kind === "agent") {
     ensureMemberToken(project.id, entry.label, store.home);
-    markCharterMember(project.id, entry.label, "active", store, entry);
+    markCharterMember(project.id, entry.label, "active", store, undefined, entry);
   }
   try {
     const name = entry.kind === "agent" ? workerSessionName({ kind: entry.roleKind, label: entry.label, projectName: project.name }) : `${project.name} · ${entry.label}`;

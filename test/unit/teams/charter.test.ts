@@ -63,10 +63,19 @@ describe('markCharterMember', () => {
     expect(stateOf(id, 'coder')).toBe('retired');
   });
 
+  test('stores resume info when retired and clears it when active again', () => {
+    const id = withCharter();
+    const resume = { agent: 'claude' as const, sessionId: 'uuid-1', branch: 'feat/coder', retiredAt: '2026-12-11T10:00:00Z' };
+    markCharterMember(id, 'coder', 'retired', store, resume);
+    expect(store.get(id)!.charter!.members[0]).toMatchObject({ state: 'retired', resume });
+    markCharterMember(id, 'coder', 'active', store);
+    expect(store.get(id)!.charter!.members[0].resume).toBeUndefined();
+  });
+
   test('appends a launched member the charter does not list', () => {
     const id = withCharter();
     const extra = { label: 'extra', role: 'Helps', roleKind: 'research', model: 'claude-opus-4-5', command: 'claude' } as Member;
-    markCharterMember(id, 'extra', 'active', store, extra);
+    markCharterMember(id, 'extra', 'active', store, undefined, extra);
     expect(store.get(id)!.charter!.members.find(m => m.id === 'extra')).toMatchObject({ role: 'Helps', kind: 'research', model: 'claude-opus-4-5', agent: 'claude', state: 'active', worktree: false });
   });
 

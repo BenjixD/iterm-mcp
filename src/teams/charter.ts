@@ -1,5 +1,5 @@
 // The approved team of a project (its charter): built from a template, and the state of its members.
-import { type Charter, type CharterMemberState, type Member, ProjectStore } from '../projects/index.js';
+import { type Charter, type CharterMemberState, type Member, ProjectStore, type ResumeInfo } from '../projects/index.js';
 import type { Template, TemplateMember } from './format.js';
 
 /** What a draft changed against the template it was copied from, one short phrase each. */
@@ -63,13 +63,17 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
 
 /**
  * Records that a charter member is `active` (launched or added), `retired`
- * (removed or closed) or `planned`. A member the charter does not list, launched
+ * (removed or closed, with the `resume` info to come back with; going `active` clears it) or `planned`. A member the charter does not list, launched
  * or added with `added`, is appended to it as active. Does nothing for a project without a charter.
  */
-export function markCharterMember(projectId: string, label: string, state: CharterMemberState, store: ProjectStore = new ProjectStore(), added?: Member): void {
+export function markCharterMember(projectId: string, label: string, state: CharterMemberState, store: ProjectStore = new ProjectStore(), resume?: ResumeInfo, added?: Member): void {
   store.updateCharter(projectId, charter => {
     const member = charter.members.find(m => m.id === label);
-    if (member) member.state = state;
+    if (member) {
+      member.state = state;
+      if (state === 'retired' && resume) member.resume = resume;
+      else if (state === 'active') delete member.resume;
+    }
     else if (added && state === 'active') {
       charter.members.push({
         id: label,
