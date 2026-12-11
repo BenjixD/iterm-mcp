@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import { RARE_TOOLS, listTools } from '../../../src/mcp/toolSchemas.js';
 
 // The tools/list payload is sent to every client on every turn. Baseline was
-// 38,771 bytes; the default list is now about 20,500 and the full list (with
-// ITERM_MCP_ALL_TOOLS) about 24,300. If you add a tool or a parameter, keep its
+// 38,771 bytes, then 20,700 (27 tools); the default list is now about 13,800 and
+// the full list (with ITERM_MCP_ALL_TOOLS) about 18,000. If you add a tool or a parameter, keep its
 // text short; raise a budget only if the addition earns it.
-const BUDGET_BYTES = 20_950;
-const BUDGET_ALL_BYTES = 24_750;
-const MAX_DESCRIPTION_CHARS = 1_000;
+const BUDGET_BYTES = 13_900;
+const BUDGET_ALL_BYTES = 18_200;
+const MAX_DESCRIPTION_CHARS = 600;
 
 const saved = process.env.ITERM_MCP_ALL_TOOLS;
 afterEach(() => {
@@ -51,6 +51,12 @@ describe('tools/list payload', () => {
     process.env.ITERM_MCP_ALL_TOOLS = '1';
     const all = await names();
     for (const n of RARE_TOOLS) expect(all).toContain(n);
+  });
+
+  test('worker tools stay listed, since one server can serve orchestrator and workers', async () => {
+    delete process.env.ITERM_MCP_ALL_TOOLS;
+    expect(RARE_TOOLS).not.toContain('task_update');
+    expect(await names()).toContain('task_update');
   });
 
   test('close_session and launch_agent are folded into close_sessions and launch_agents (handlers still take them)', async () => {

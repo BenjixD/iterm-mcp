@@ -69,7 +69,7 @@
     <rect class="mod" x="490" y="150" width="320" height="58" rx="6" stroke="#9db6ea"/>
     <text x="502" y="170" class="t" font-weight="600">Tool handlers  <tspan class="s mono">src/handlers/</tspan></text>
     <text x="502" y="187" class="s">sessions · io · projects · agents, schemas in toolSchemas.ts</text>
-    <text x="502" y="202" class="s">27 tools listed (5 more with ITERM_MCP_ALL_TOOLS=1)</text>
+    <text x="502" y="202" class="s">25 tools listed (7 more with ITERM_MCP_ALL_TOOLS=1)</text>
 
     <rect class="mod" x="490" y="218" width="320" height="58" rx="6" stroke="#9db6ea"/>
     <text x="502" y="238" class="t" font-weight="600">Pane I/O</text>

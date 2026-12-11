@@ -13,7 +13,7 @@ independent calls in one `execute`.
 
 Use this for one extra session; for a plan with several items use `iterm-fanout`.
 You hand work over and report; you don't investigate, build, run git/gh or read
-code yourself while it runs (a worker, or a read-only subagent, does).
+code yourself (a worker, or a read-only subagent, does).
 
 1. **Work out the task** from `$ARGUMENTS` and the conversation: what the
    session does, its directory (ask if unclear), and whether it needs an agent
@@ -49,8 +49,23 @@ code yourself while it runs (a worker, or a read-only subagent, does).
    if it wasn't.
 5. **Give it work as a task** if no `task` was sent: `task_send` (`to`: its
    label, `message` or `messageFile`: what to do and what done looks like).
-   Watch with `task_wait` (Claude Code; at most 60 s a call) or the
-   `task.updated` and `worker.attention` automations in `iterm-project-status`
-   (opencode; its worker's messages arrive as events); answer with
-   `task_reply`; follow up with a new `task_send`.
+   Answer with `task_reply`; follow up with a new `task_send`.
+   - **Claude Code:** `task_wait` in rounds of at most 60 s.
+   - **opencode:** its messages to you arrive as events, never in your pane. Set
+     up the automations once (the server filters and words the message; don't
+     write your own filter, and don't pass `states`), then end your turn. On a
+     `[iterm-mcp …]` message, handle it by `iterm-project-status` ("Handling
+     news"). If `list_mcp_events` fails, poll as in Claude Code. Delete the
+     automations when the work is over.
+
+```js
+const args = { projectId: "<id>", forOrchestrator: true }; // omit projectId to cover all
+for (const event of ["task.updated", "worker.attention"])
+  await tools.automation.create({ name: "<project>: " + event, trigger: { type: "event", server: "iterm-mcp", event, args }, action: { type: "code", code: "return { send: { prompt: input.event.data.prompt } };" } });
+// Once per machine, skip if listed (opencode doesn't restart an exited local MCP server): warns once per outage.
+await tools.automation.create({ name: "iterm-mcp health", trigger: { type: "every", every: "10 minutes" }, action: { type: "code", code: `try { await tools.opencode.list_mcp_events({ server: "iterm-mcp" }); return { state: {} }; } catch (e) {
+  if (input.state && input.state.down) return { state: input.state };
+  return { state: { down: true }, send: { prompt: "[iterm-mcp health] iterm-mcp is down, so no events arrive. Reconnect it (/mcps in opencode), then check task_list." } };
+}` } });
+```
 6. **Report** the session id, where it is (window/tab), and what it's doing.

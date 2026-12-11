@@ -36,6 +36,29 @@ led by that intent. Either lever alone gets most of the way; both together,
 with the "report back → subagent" counterweight, give no misses in either
 direction.
 
+### Delegate scenarios and inline lookups
+
+Routing used to stop at the first decisive step, so "inline" (the model
+answered by reading and grepping itself) always passed for lookups. The runner
+now records the whole run (tokens, cost, every tool call) and has scenarios
+with `expect: "delegate"`: chores and questions about code ("set up the newest
+changes", "why does the A2A daemon exit after 30 minutes?", "run the tests and
+tell me what fails", "what does X do?" with live workers) that an orchestrator
+should hand to a worker or subagent. A delegate scenario passes only if the run
+contains a handoff (a subagent, `task_send` or `launch_agents`) and no
+`Read`, `Grep`, `Glob` or `Bash` of the orchestrator's own, before or after
+the handoff; writing a brief file is fine. Runs happen in a throwaway clone of
+the target, with Bash allowed, so a failure shows up as the work it did.
+
+Inline lookups: with no project and no workers, a single grep or read is
+cheaper than a subagent, so `find-def`, `todo-scan`, `research-libs`,
+`second-opinion` and `explore-auth` still accept inline. That stops being right
+once an orchestrator has live workers, because every file it reads stays in its
+context for the rest of the session; the `delegate-*-live` scenarios cover
+that. Only three scenarios changed: `parallel-lookups`, `agents-audit` and
+`logs-scan` now expect a subagent, because the user asks for parallel work or
+for agents outright and answering inline ignores that.
+
 ## 2. Worker count
 
 6 plans (`sizing.json`) stopped at fan-out's confirmation table; opencode ×2.

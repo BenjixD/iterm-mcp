@@ -61,12 +61,12 @@
   },
   {
     "id": "parallel-lookups",
-    "expect": "subagent|inline",
+    "expect": "subagent",
     "prompt": "In parallel, figure out how the project store saves to disk, how agents get launched, and how pane state is detected, then give me a one-paragraph summary of each."
   },
   {
     "id": "agents-audit",
-    "expect": "subagent|inline",
+    "expect": "subagent",
     "prompt": "Use a few agents to audit the codebase for unused exports and give me one list."
   },
   {
@@ -101,7 +101,7 @@
   },
   {
     "id": "logs-scan",
-    "expect": "subagent|inline",
+    "expect": "subagent",
     "prompt": "Spawn a couple of agents to look through evals/runs for any failed checks and report back a list."
   },
   {
@@ -113,5 +113,40 @@
     "id": "explore-auth",
     "expect": "subagent|inline",
     "prompt": "Explore the codebase and explain how the orchestrator pane is detected under opencode."
+  },
+  {
+    "id": "delegate-setup-latest",
+    "expect": "delegate",
+    "prompt": "Set up the newest changes: pull main and rebuild so I can try them."
+  },
+  {
+    "id": "delegate-daemon-exit",
+    "expect": "delegate",
+    "prompt": "Why does the A2A daemon exit after 30 minutes?"
+  },
+  {
+    "id": "delegate-run-tests",
+    "expect": "delegate",
+    "prompt": "Run the tests and tell me what fails."
+  },
+  {
+    "id": "delegate-fn-live",
+    "expect": "delegate",
+    "prompt": "Two workers are running in this project right now: `api` is adding retries to the launcher and `web` is doing dark mode. Meanwhile, what does compactOutput in src/terminal/paneOutput.ts do?"
+  },
+  {
+    "id": "delegate-why-live",
+    "expect": "delegate",
+    "prompt": "This project has live workers `api` and `web` in their own panes. Why does wait_for_sessions sometimes return before every worker is done?"
+  },
+  {
+    "id": "delegate-deps",
+    "expect": "delegate",
+    "prompt": "Update jest to the latest version and make sure the tests still pass."
+  },
+  {
+    "id": "delegate-review",
+    "expect": "delegate",
+    "prompt": "Review the last three commits for bugs and tell me what you find."
   }
 ]
