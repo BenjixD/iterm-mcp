@@ -1,6 +1,6 @@
 // Fills a launch_agents entry from the charter member it names.
 import { readTextFile } from '../shared/index.js';
-import { type ApprovalMode, destinationsBrief, type Project, type ResumeInfo, type RoleKind } from '../projects/index.js';
+import { type ApprovalMode, destinationsBrief, type Project, type ResumeInfo, type RoleKind, WORKERS_DONT_ORCHESTRATE } from '../projects/index.js';
 
 /** The fields of a launch_agents entry that the team decides. */
 interface MemberSpec {
@@ -53,7 +53,7 @@ export function expandMember<T extends MemberSpec>(entry: T, project?: Project):
     const given = entry.briefFile ? readTextFile(entry.briefFile, 'promptFile') : entry.brief?.trim();
     const parts = given
       ? [member.context, given]
-      : ['You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first.', member.context];
+      : [`You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. ${WORKERS_DONT_ORCHESTRATE}`, member.context];
     expanded.brief = [...parts, destinations].filter(Boolean).join('\n\n');
     expanded.briefFile = undefined;
   }

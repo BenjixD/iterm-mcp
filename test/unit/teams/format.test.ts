@@ -227,3 +227,30 @@ describe('what counts as a grant', () => {
     expect(serverServices('linear')).toEqual([]);
   });
 });
+
+describe('talks-to', () => {
+  const parse = (body: string) => parseTemplate(`${head()}${body}`);
+
+  test('lists ids, expands a group, leaves out the member itself and repeats', () => {
+    const { template, errors } = parse('## coder x2\nrole: c\ntalks-to: designer, coder, designer\n\n## designer\nrole: d\n');
+    expect(errors).toEqual([]);
+    const byId = Object.fromEntries(template!.members.map(m => [m.id, m]));
+    expect(byId['coder-1'].talksTo).toEqual(['designer', 'coder-2']);
+    expect(byId['coder-2'].talksTo).toEqual(['designer', 'coder-1']);
+    expect(byId['designer'].talksTo).toEqual([]);
+  });
+
+  test('an unknown id is an error with its line, and the key is no longer an unknown-key warning', () => {
+    const { errors, warnings } = parse('## a\nrole: r\ntalks-to: ghost\n');
+    expect(errors).toEqual([expect.stringMatching(/^line \d+: a talks-to "ghost", which is not a member$/)]);
+    expect(warnings).toEqual([]);
+  });
+
+  test('the charter keeps it only when there is one', async () => {
+    const { buildCharter } = await import('../../../src/teams/charter.js');
+    const { template } = parse('## a\nrole: r\ntalks-to: b\n\n## b\nrole: r\n');
+    const [a, b] = buildCharter(template!).members;
+    expect(a.talksTo).toEqual(['b']);
+    expect(b).not.toHaveProperty('talksTo');
+  });
+});

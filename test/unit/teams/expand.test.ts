@@ -55,7 +55,7 @@ describe('expandMember', () => {
     const withBrief = expand({ member: 'coder-1', brief: 'Task: do x.' }, projectOf());
     expect(withBrief.brief).toBe('Own only your files.\n\nTask: do x.');
     const alone = expand({ member: 'coder-2' }, projectOf());
-    expect(alone.brief).toBe('You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first.\n\nOwn only your files.');
+    expect(alone.brief).toBe('You are {{label}} on {{projectName}}: {{role}}. Read {{teamFile}} first. You do your task. You don\'t hand work to other agents; if you need something from another member, tell the orchestrator.\n\nOwn only your files.');
     expect(alone.worktree).toBe(true);
   });
 
