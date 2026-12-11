@@ -5,5 +5,5 @@ export { findMemberByLabel, findMemberBySessionId, membersOf, workersOf } from '
 export type { ApprovalMode, Destinations, Charter, CharterMemberState, Member, Project, ProjectSkill, ResumeInfo, WorktreeInfo } from './types.js';
 export { describeDestinationChanges, destinationsBrief, grantedServices, serverServices, isDestinationKey, readDestinations } from './destinations.js';
 export { charterMemberOf, retireOf } from './charterView.js';
-export { inferRoleKind, isOnCallKind, parseRoleKind, resolveRetire, resolveRoleKind, type Retire, type RoleKind, ROLE_KINDS } from './roleKind.js';
+export { inferRoleKind, isOnCallKind, parseRoleKind, resolveRoleKind, type Retire, type RoleKind, ROLE_KINDS } from './roleKind.js';
 export { orchestratorSessionName, workerSessionName } from './sessionName.js';

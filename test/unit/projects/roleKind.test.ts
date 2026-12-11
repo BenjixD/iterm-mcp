@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { inferRoleKind, parseRoleKind, resolveRetire, resolveRoleKind, ROLE_KINDS, roleTitle } from '../../../src/projects/roleKind.js';
+import { inferRoleKind, parseRoleKind, resolveRetire, resolveRoleKind, ROLE_KINDS, roleTitle, type RoleKind } from '../../../src/projects/roleKind.js';
 
 describe('inferRoleKind', () => {
   test.each([
@@ -79,13 +79,13 @@ describe('resolveRoleKind and roleTitle', () => {
 });
 
 describe('resolveRetire', () => {
-  test.each([
+  test.each<[RoleKind, 'close' | 'keep']>([
     ['developer', 'close'],
     ['research', 'close'],
     ['reviewer', 'keep'],
     ['watcher', 'keep'],
     ['communicator', 'keep'],
-  ] as const)('a %s %ss when done, whatever the team default', (kind, expected) => {
+  ])('a %s %ss when done, whatever the team default', (kind, expected) => {
     expect(resolveRetire('close', { kind })).toBe(expected);
   });
 
