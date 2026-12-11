@@ -41,6 +41,18 @@ export async function readPaneText(lines: number, sessionId?: string): Promise<{
   return tidyPaneText(await TerminalReader.call(undefined, sessionId), lines);
 }
 
+/**
+ * What read_terminal_output returns for a pane's tidied text. A pane with
+ * nothing left after tidying (blank, or an agent at an empty input box) would
+ * be empty text, which some clients (Code Mode) hand to the model as null.
+ */
+export function paneTextReply(tidy: string, scrolled: boolean): string {
+  if (!tidy.trim()) return '[iterm-mcp: the pane has no text to show: it is blank, or an agent at an empty input box with nothing yet in its conversation.]';
+  return scrolled
+    ? `${tidy}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
+    : tidy;
+}
+
 /** launch_agents' reply: what started, what each agent needs next, and per-agent results as JSON. */
 export function fanoutReply(flow: FanoutResult, registered: boolean): string {
   const results = flow.entries.map(e => e.launch);
