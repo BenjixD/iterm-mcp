@@ -146,9 +146,14 @@ export class TaskWaiter {
       const worker = String(event.data.label);
       // Unread names its tasks: the worker may be the sender of a finished one, not the assignee of an open one.
       const unread = event.data.kind === 'unread' ? new Set(Array.isArray(event.data.taskIds) ? event.data.taskIds.map(String) : []) : undefined;
+      // A worker that finished (retired, or kept open for unpushed work) has no open task: name its latest one.
+      const finished = event.data.kind === 'retired' || event.data.kind === 'retire-blocked';
+      const latest = finished ? watched.filter(task => itermMeta(task).to === worker).sort((a, b) => (b.status.timestamp ?? '').localeCompare(a.status.timestamp ?? '')).slice(0, 1) : [];
       const tasks = unread
         ? watched.filter(task => unread.has(task.id)).map(task => task.id)
-        : open.filter(task => itermMeta(task).to === worker).map(task => task.id);
+        : finished
+          ? latest.map(task => task.id)
+          : open.filter(task => itermMeta(task).to === worker).map(task => task.id);
       if (tasks.length === 0) continue;
       byWorkerAndKind.set(`${worker}/${event.data.kind}`, { label: worker, kind: event.data.kind, ...(event.data.reason ? { reason: event.data.reason } : {}), tasks });
     }

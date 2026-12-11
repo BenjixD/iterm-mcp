@@ -1,14 +1,11 @@
 // Worktrees of members: creating them at launch, removing them when a member ends, retiring finished workers.
-import type { Member, Project, WorktreeInfo } from '../projects/index.js';
+import { type Member, type Project, ProjectStore, type WorktreeInfo } from '../projects/index.js';
+import { removeWorktree } from './cleanup.js';
+import { prepareWorktreeWith, type WorktreeSpec } from './prepare.js';
+import { noteCompleted } from './retire.js';
 
-/** The fields of a launch_agents entry that decide its worktree. */
-export interface WorktreeSpec {
-  /** Wants its own worktree. */
-  worktree?: boolean;
-  workingDirectory: string;
-  projectId?: string;
-  label?: string;
-}
+export type { WorktreeSpec } from './prepare.js';
+export { type RetireContext, retireIfDue } from './retire.js';
 
 /** What happened to one member's worktree when its pane closed. */
 export interface WorktreeReport {
@@ -19,26 +16,30 @@ export interface WorktreeReport {
 }
 
 /**
- * The entry with `workingDirectory` pointing into a new worktree and `worktree` set to what was made;
- * a relaunch reuses the recorded one. Package C fills this in; the stub leaves the entry as it is.
+ * The entry with `workingDirectory` pointing into its worktree and `worktree` set to what was made;
+ * a member that has one already reuses it. Throws, with the reason, when it cannot be made.
  */
-export async function prepareWorktree<T extends WorktreeSpec>(entry: T): Promise<Omit<T, 'worktree'> & { worktree?: WorktreeInfo }> {
-  const { worktree: _wanted, ...rest } = entry;
-  return rest;
+export function prepareWorktree<T extends WorktreeSpec>(entry: T): Promise<Omit<T, 'worktree'> & { worktree?: WorktreeInfo }> {
+  return prepareWorktreeWith(entry, { project: projectId => new ProjectStore().get(projectId) });
 }
 
 /**
  * Removes the member's worktree if it is clean and pushed, else keeps it and says why.
- * Undefined for a member without one. Package C fills this in.
+ * Undefined for a member without one.
  */
-export async function cleanupWorktree(_member: Member): Promise<WorktreeReport | undefined> {
-  return undefined;
+export async function cleanupWorktree(member: Member): Promise<WorktreeReport | undefined> {
+  if (!member.worktree) return undefined;
+  const others = new ProjectStore().findMembership(member.sessionId)?.project.sessions
+    .filter(other => other.sessionId !== member.sessionId)
+    .flatMap(other => other.workingDirectory ? [other.workingDirectory] : []);
+  const outcome = await removeWorktree(member.label, member.worktree, { otherDirectories: others ?? [] });
+  return { label: member.label, status: outcome.removed ? 'removed' : 'kept', ...(outcome.reason ? { reason: outcome.reason } : {}) };
 }
 
 /**
- * Called when a member's task becomes completed: retires the worker if the charter says so (section 11a).
- * Package C fills this in.
+ * Called when a member's task becomes completed: notes it for retiring if the charter says so (section 11a).
+ * The monitor retires it once its pane has been idle for 60 s (`retireIfDue`).
  */
-export function maybeRetire(_project: Project, _label: string): void {
-  // Stub (seam commit).
+export function maybeRetire(project: Project, label: string, store: ProjectStore = new ProjectStore()): void {
+  noteCompleted(project, label, store);
 }

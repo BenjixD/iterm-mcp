@@ -4,12 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
-import WorkerMonitor, { type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
+import WorkerMonitor, { type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
 import MailBox, { mailText } from '../../../src/tasks/MailBox.js';
 import { type Task, type TaskState } from '../../../src/protocol/types.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 import type { TaskFilter, UpdateTaskInput } from '../../../src/tasks/TaskStore.js';
+import type { RetireContext } from '../../../src/worktrees/index.js';
 import { approvalScreen, box, screenReads } from '../../helpers/opencodeScreens.js';
 
 /** The iterm-mcp metadata of a task. */
@@ -516,5 +517,32 @@ describe('mail', () => {
       expect(sent).toHaveLength(2);
       expect(hidden).toEqual([]);
     });
+  });
+});
+
+describe('retiring finished workers', () => {
+  const asks: Array<{ label: string; context: RetireContext }> = [];
+  const withRetire = (retire: MonitorDeps['retire']) => new WorkerMonitor({ store, log, readScreens: fakeReads, now: () => t, tasks: taskStore, mail, retire }, { taskIdleMs: 60_000, stallMs: 120_000 });
+  const retiring = () => withRetire(async (_project, agent, context) => { asks.push({ label: agent.label, context: context() }); });
+  beforeEach(() => { asks.length = 0; });
+
+  test('is asked for each idle agent pane, with its open tasks and its last work', async () => {
+    tasks.add('T-1', 'web', 'TASK_STATE_WORKING');
+    tasks.add('T-2', 'web', 'TASK_STATE_COMPLETED');
+    await poll(retiring(), 5_000);
+    expect(asks.map(a => a.label).sort()).toEqual(['api', 'web']);
+    expect(asks.find(a => a.label === 'api')!.context).toMatchObject({ idle: true, openTasks: 0 });
+    expect(asks.find(a => a.label === 'web')!.context).toMatchObject({ idle: true, openTasks: 1 });
+  });
+
+  test('is not asked for a pane that is working or shows a prompt', async () => {
+    screens = { W1: approvalScreen, W2: box(['Hi, on it.'], { busy: true }) };
+    await poll(retiring(), 5_000);
+    expect(asks).toEqual([]);
+  });
+
+  test('a failing retire does not stop the poll', async () => {
+    const m = withRetire(async () => { throw new Error('boom'); });
+    await expect(poll(m, 5_000)).resolves.toBeUndefined();
   });
 });

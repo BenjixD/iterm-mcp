@@ -403,7 +403,7 @@ export default class TaskService {
     const short = toTaskStateName(updated.status.state);
     // A task the assignee just finished has nothing left for it to read.
     if (isTerminalState(updated.status.state)) this.markRead(caller, [taskId]);
-    if (state === 'completed') maybeRetire(caller.project, caller.label);
+    if (state === 'completed') maybeRetire(caller.project, caller.label, this.projects);
     const result: Record<string, unknown> = { taskId, state: short };
     if (state && MESSAGE_STATES.includes(state)) {
       Object.assign(result, await this.queue(caller, meta.from, taskId));

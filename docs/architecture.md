@@ -78,6 +78,7 @@ A folder's public interface is its `index.ts`. Other folders import only that, a
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `Project`, `Member`, member and card helpers |
 | `events/` | The per-project event log and the MCP events served from it. | `EventLog`, `EventHub`, event types |
 | `auth/` | Who may call the daemon: token storage. | `TokenStore`, member token functions |
+| `worktrees/` | A member's git worktree: made at launch, removed when it ends cleanly (clean, pushed, not in use; never forced), and the retiring of finished workers with `HISTORY.md`. | `prepareWorktree`, `cleanupWorktree`, `maybeRetire`, `retireIfDue` |
 | `tasks/` | Task storage and rules, the mailbox of unread tasks (`MailBox`), the worker monitor that delivers pointers to idle panes. | `TaskStore`, `TaskService`, `MailBox`, `WorkerMonitor`, `Caller`, sender marks, views |
 | `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, the opencode caller functions |
 | `a2a/` | The A2A server and client and the daemon. | `ensureDaemon`, `addRemoteAgent`, `errorNameFor`, `stopHookCommand` |
