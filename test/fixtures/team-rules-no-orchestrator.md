@@ -9,16 +9,16 @@ Messages typed into your session by a tool start with a sender marker, except th
 
 A pointer or a message that carries a task id (`T-n`) is about a task (see "Tasks"); anything else is chat.
 
-This project has no orchestrator session. If you need something from another member at an interface (a token format, an API, a schema), `task_send` to that member directly. Correcting a peer's wrong assumption is especially useful.
+This project has no orchestrator session: if you need something from another member, `task_send` it to them.
 
 ## Tasks
 
 - Work arrives as a pointer, `[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`, never as the task text. Call `task_list` (each task has `from` and its last message), `task_get` for the whole conversation, then `task_update(state: "working")` and do it. Reading a task is what clears the pointer.
-- Report only through `task_update`; nobody reads your pane for results. A task starting "FYI, no reply needed" closes once read; send news that way.
+- Report only through `task_update`; nobody reads your pane for results. A task starting "FYI, no reply needed" closes once read; send news to the orchestrator that way.
 - Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as another pointer; `task_get` shows it.
 - Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can't do it: `state: "failed"` or `"rejected"` with the reason.
-- Need something from a peer at a shared interface: `task_send` to them; don't wait idle for the answer unless it blocks you. Anything else goes in your `task_update` message.
-- Remote A2A agents can appear in the roster (Session: `remote`); reach them with `task_send`.
+- Need something from a peer: `task_send` to them; don't wait idle for the answer unless it blocks you. Anything else goes in your `task_update` message.
+- Remote A2A agents can appear in the roster (Session: `remote`); the orchestrator reaches them.
 - A message without `T-n` or the `[iterm-mcp]` marker is chat or the user: answer it in your pane.
 - `send_to_sessions` is only for shell panes and free-form chat, never for work.
 

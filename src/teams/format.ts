@@ -19,6 +19,8 @@ export interface TemplateMember {
   worktree: boolean;
   /** Ids it reviews or challenges (a group id is expanded to its members). */
   checks: string[];
+  /** Ids it may `task_send` directly (a group id is expanded to its members); the pair is symmetric. */
+  talksTo: string[];
   start: 'now' | 'on-demand';
   /** Set by `retire:`. Absent: its kind's default, else the team's (`resolveRetire`). */
   retire?: Retire;
@@ -161,9 +163,10 @@ export function parseTemplate(source: string): ParseResult {
   if (firstMember < 0) fail(lines.length, 'the template has no member: add "## <id>" sections');
 
   // Expand x<N> and check ids.
-  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'checks', 'start', 'retire']);
+  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'checks', 'talks-to', 'start', 'retire']);
   const members: TemplateMember[] = [];
   const checkLines = new Map<string, number>();
+  const talkLines = new Map<string, number>();
   const groups = new Map<string, string[]>();
   for (const section of sections) {
     const { id, count, line } = section.heading;
@@ -203,12 +206,14 @@ export function parseTemplate(source: string): ParseResult {
       if (memberRetire === 'close' && retire === 'keep') warnings.push(`line ${retireField.line}: retire: close on ${id} is ignored: the team keeps everyone (retire: keep)`);
     }
     const checksField = section.fields.get('checks');
+    const talksField = section.fields.get('talks-to');
 
     if (groups.has(id)) fail(line, `duplicate member id "${id}"`);
     const ids = count === undefined ? [id] : Array.from({ length: count }, (_, n) => `${id}-${n + 1}`);
     groups.set(id, ids);
     for (const memberId of ids) {
       if (checksField) checkLines.set(memberId, checksField.line);
+      if (talksField) talkLines.set(memberId, talksField.line);
       members.push({
         id: memberId,
         group: id,
@@ -218,22 +223,27 @@ export function parseTemplate(source: string): ParseResult {
         ...(agent ? { agent } : {}),
         worktree: worktreeField?.value === 'yes',
         checks: list(checksField?.value),
+        talksTo: list(talksField?.value),
         start: startField?.value === 'on-demand' ? 'on-demand' : 'now',
         ...(memberRetire ? { retire: memberRetire } : {}),
         context: section.context,
       });
     }
   }
-  // `checks` names members or whole groups.
+  // `checks` and `talks-to` name members or whole groups.
   const byId = new Set(members.map(m => m.id));
-  for (const member of members) {
+  const expandIds = (member: TemplateMember, targets: string[], key: 'checks' | 'talks-to', lines: Map<string, number>): string[] => {
     const expanded: string[] = [];
-    for (const target of member.checks) {
+    for (const target of targets) {
       const ids = byId.has(target) ? [target] : groups.get(target);
-      if (!ids) fail(checkLines.get(member.id) ?? 0, `${member.id} checks "${target}", which is not a member`);
+      if (!ids) fail(lines.get(member.id) ?? 0, `${member.id} ${key} "${target}", which is not a member`);
       else for (const id of ids) if (id !== member.id && !expanded.includes(id)) expanded.push(id);
     }
-    member.checks = expanded;
+    return expanded;
+  };
+  for (const member of members) {
+    member.checks = expandIds(member, member.checks, 'checks', checkLines);
+    member.talksTo = expandIds(member, member.talksTo, 'talks-to', talkLines);
   }
 
   if (errors.length) return { errors, warnings };

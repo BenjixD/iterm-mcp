@@ -137,7 +137,7 @@ describe('AgentLauncher', () => {
     test('gets a default brief naming it, its role, the team file and its tasks, so it never starts at an empty input box', async () => {
       const { project, result } = await launchIn({ command: 'opencode', role: 'Fixes launch bugs' });
       const brief = readFileSync(result.briefPath!, 'utf8');
-      expect(brief).toBe(`You are dev-launch on Backlog: Fixes launch bugs. Read ${store.teamFilePath(project.id)} first, then your tasks (task_list).\n`);
+      expect(brief).toBe(`You are dev-launch on Backlog: Fixes launch bugs. Read ${store.teamFilePath(project.id)} first, then your tasks (task_list). You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator.\n`);
       expect(result.commandLine).toContain(`--prompt "$(cat '${result.briefPath}')"`);
       expect(store.get(project.id)!.sessions[0].briefPath).toBe(result.briefPath);
     });

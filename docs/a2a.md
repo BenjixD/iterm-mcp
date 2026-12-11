@@ -10,7 +10,7 @@ pane (model) ──task_* tool──▶ iterm-mcp process ──A2A JSON-RPC / e
 
 | Tool | What it does |
 | --- | --- |
-| `task_send` | Gives a task to one or more members (`to`: a label or a list; `messages: [{ to, message }]` sends a different message to each). `messageFile` (also per entry) takes the text from a file, so a long brief stays out of the sender's context. One task per assignee. |
+| `task_send` | Gives a task to one or more members (`to`: a label or a list; `messages: [{ to, message }]` sends a different message to each). `messageFile` (also per entry) takes the text from a file, so a long brief stays out of the sender's context. One task per assignee. A worker of a team (a project with a charter) may send only to the orchestrator, to a member that checks it or that it checks, and to its `talks-to` pairs; any other recipient is rejected with "Send it to the orchestrator; it decides who does it." A project without a charter has no links to check: any pair may. Replies and updates on a task you were sent are never restricted. |
 | `task_get`, `task_list` | Read one task, or list tasks (filters and paging; see the [tool schemas](tools.md)). `task_get` returns the last 2 messages unless `historyLength` asks for more. The orchestrator sees all tasks, others the ones they sent or were assigned. |
 | `task_update` | The assignee sets `working`, `input-required`, `auth-required`, `completed`, `failed` or `rejected`, with a message and artifacts. |
 | `task_reply`, `task_cancel` | The sender or the orchestrator answers a question, or cancels. |

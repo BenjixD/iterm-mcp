@@ -7,6 +7,7 @@ import { readTerminalOutput, sendControlCharacter, sendKeys, sendToSessions, wai
 import { addMemberToProject, createProject, deleteProject, getProject, listProjects, removeMemberFromProject, setProjectContext } from "./projects.js";
 import { closeSession, closeSessions, createSession, createSessions, listSessions } from "./sessions.js";
 import { Args, Handler, text } from "./shared.js";
+import { refuseWorker } from "./workerGuard.js";
 
 /**
  * Every tool but the task_* and a2a_*_token ones (dispatched by name below),
@@ -40,8 +41,9 @@ export const handlers = new Map<string, Handler>([
   ["add_remote_agent", addRemoteAgentTool],
 ]);
 
-/** Runs the tool `name`. Throws "Unknown tool" for a name nothing handles. */
+/** Runs the tool `name`. Throws "Unknown tool" for a name nothing handles, and refuses a worker the tools that orchestrate (workerGuard.ts). */
 export async function runTool(name: string, args: Args): Promise<CallToolResult> {
+  refuseWorker(name, args);
   if (isTaskTool(name)) return text(JSON.stringify(await new TaskTools().call(name, args)));
   if (isTokenTool(name)) return text(JSON.stringify(await runTokenTool(name, args)));
   const handler = handlers.get(name);

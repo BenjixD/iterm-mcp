@@ -66,6 +66,8 @@ export interface CharterMember {
   worktree: boolean;
   /** Ids this member reviews or challenges. */
   checks: string[];
+  /** Ids it may `task_send` directly besides the orchestrator and its reviewer links (`linksOf`); the pair is symmetric. Absent: none. */
+  talksTo?: string[];
   start: 'now' | 'on-demand';
   /** Closes when its task is done, or stays. Absent: its kind's default, else the team's (`resolveRetire`). */
   retire?: Retire;

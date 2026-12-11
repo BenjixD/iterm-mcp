@@ -1,4 +1,5 @@
 // The charter as text for TEAM.md: the hierarchy, and the rules in plain words; pure.
+import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 import { describeDestinations } from './destinations.js';
 import { resolveRetire, type RoleKind } from './roleKind.js';
 import type { Charter, CharterMember } from './types.js';
@@ -96,4 +97,22 @@ export function retireOf(charter: Charter, label: string, launchedKind?: RoleKin
 /** The roster cell for it. */
 export function describeRetire(retire: 'close' | 'keep' | undefined): string {
   return retire === 'close' ? 'closes when done' : retire === 'keep' ? 'stays on call' : '—';
+}
+
+/**
+ * The members `label` may `task_send` directly, besides the orchestrator: those it checks and those that check it, and its `talks-to` pairs.
+ * Every link works both ways. In charter order.
+ */
+export function linksOf(charter: Charter, label: string): string[] {
+  const own = charterMemberOf(charter, label);
+  const linked = new Set([...(own?.checks ?? []), ...(own?.talksTo ?? [])]);
+  for (const other of charter.members) {
+    if (other.checks.includes(label) || other.talksTo?.includes(label)) linked.add(other.id);
+  }
+  return charter.members.map(member => member.id).filter(id => id !== label && linked.has(id));
+}
+
+/** The roster cell for `linksOf`: the orchestrator, then those. */
+export function describeLinks(charter: Charter, label: string): string {
+  return collapse([ORCHESTRATOR_LABEL, ...linksOf(charter, label)]);
 }

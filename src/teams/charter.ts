@@ -56,6 +56,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
       ...(m.agent ? { agent: m.agent } : {}),
       worktree: m.worktree,
       checks: m.checks,
+      ...(m.talksTo.length ? { talksTo: m.talksTo } : {}),
       start: m.start,
       ...(m.retire ? { retire: m.retire } : {}),
       ...(m.context ? { context: m.context } : {}),

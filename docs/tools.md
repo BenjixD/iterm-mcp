@@ -53,7 +53,7 @@ Each project has a team file, `~/.iterm-mcp/projects/<id>/TEAM.md`: the orchestr
 
 ## Tasks, tokens and remote agents
 
-The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work; see [a2a.md](a2a.md). `task_get` returns the last 2 messages unless `historyLength` asks for more; `task_list` the last one. `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.
+The `task_*` tools (`task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait`) are how members give each other work (workers send only along the charter's links); see [a2a.md](a2a.md). `task_get` returns the last 2 messages unless `historyLength` asks for more; `task_list` the last one. `add_remote_agent` adds an A2A agent outside iTerm, and `a2a_issue_token`, `a2a_revoke_token` and `a2a_list_tokens` manage the tokens remote agents use. These last four are listed only with `ITERM_MCP_ALL_TOOLS=1`; the server accepts every tool either way.
 
 ## What the tool list leaves out
 
@@ -69,3 +69,7 @@ The tool list and the server instructions are sent on every turn, so the descrip
 * **`add_session_to_project`:** `workingDirectory` (recorded only, no `cd`), `notes`.
 * **`task_send`:** `contextId` groups related tasks. **`task_list`:** `contextId`, `statusTimestampAfter` (ISO 8601), `pageSize` (default 50, max 100), `historyLength` (default 1), `includeArtifacts`. **`task_update`:** artifacts also take `description` and `data` (any JSON). **`task_wait`:** also returns `pending`.
 * **`send_to_sessions`:** messages to project agents get the sender marker, e.g. `[from orchestrator]`.
+
+## Workers don't orchestrate
+
+A worker does its task; the orchestrator launches, closes and reconfigures. When the caller is a registered agent pane of a project, and not the orchestrator of any project, the server refuses `launch_agents`, `launch_agent`, `relaunch_agent`, `set_agent_model`, `close_session`, `close_sessions`, `create_project`, `set_project_context`, `delete_project`, `add_session_to_project`, `remove_session_from_project`, `add_remote_agent` and the `a2a_*_token` tools with "Workers can't <x>; ask the orchestrator with task_send." `write_to_terminal`, `send_keys`, `send_control_character` and `send_to_sessions` are refused only when they target another agent's pane or an orchestrator's (that is handing over work without a task). Shell panes, a worker's own pane, reads, `create_session(s)`, `list_*`, `get_project` and the task tools are open. An unregistered caller, such as a Claude Code session outside any project, and every orchestrator keep all tools. The caller is the pane (or, under opencode, the agent session) the call comes from, and a pane only guessed from focus counts as unknown. Code: `src/mcp/handlers/workerGuard.ts`.

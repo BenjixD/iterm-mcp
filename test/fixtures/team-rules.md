@@ -9,16 +9,16 @@ Messages typed into your session by a tool start with a sender marker, except th
 
 A pointer or a message that carries a task id (`T-n`) is about a task (see "Tasks"); anything else is chat.
 
-Need something from another member? Send the orchestrator a task (below) and let it route it. Exception: if your task and a peer's meet at an interface (a token format, an API, a schema), `task_send` to that peer directly and tell the orchestrator afterwards. Correcting a peer's wrong assumption is especially useful.
+If you need something from another member, tell the orchestrator, unless the project context says who talks to whom.
 
 ## Tasks
 
 - Work arrives as a pointer, `[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`, never as the task text. Call `task_list` (each task has `from` and its last message), `task_get` for the whole conversation, then `task_update(state: "working")` and do it. Reading a task is what clears the pointer.
-- Report only through `task_update`; nobody reads your pane for results. A task starting "FYI, no reply needed" closes once read; send news that way.
+- Report only through `task_update`; nobody reads your pane for results. A task starting "FYI, no reply needed" closes once read; send news to the orchestrator that way.
 - Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as another pointer; `task_get` shows it.
 - Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can't do it: `state: "failed"` or `"rejected"` with the reason.
-- Blocked, or the user asks for a change that could affect the whole project (ask first): `task_send` to the orchestrator. At a shared interface, `task_send` to the peer. Don't wait idle for the answer unless it blocks you.
-- Remote A2A agents can appear in the roster (Session: `remote`); reach them with `task_send`.
+- Blocked, or the user asks for a change that could affect the whole project (ask first): `task_send` to the orchestrator. Don't wait idle for the answer unless it blocks you.
+- Remote A2A agents can appear in the roster (Session: `remote`); the orchestrator reaches them.
 - A message without `T-n` or the `[iterm-mcp]` marker is chat or the user: answer it in your pane.
 - `send_to_sessions` is only for shell panes and free-form chat, never for work.
 
