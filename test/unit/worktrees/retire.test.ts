@@ -78,6 +78,9 @@ describe('noteCompleted', () => {
     ['a team that keeps its workers', { retire: 'keep' as const }],
     ['the watcher, whose job goes on', { members: [member('coder-1', { kind: 'watcher' })] }],
     ['a reviewer, who is on call for the next review', { members: [member('coder-1', { kind: 'reviewer' })] }],
+    ['a communicator', { members: [member('coder-1', { kind: 'communicator' })] }],
+    ['a developer whose own retire says keep', { members: [member('coder-1', { kind: 'developer', retire: 'keep' })] }],
+    ['a team that keeps, whatever the member says', { retire: 'keep' as const, members: [member('coder-1', { kind: 'developer', retire: 'close' })] }],
     ['a member registered as a reviewer', { roleKind: 'reviewer' as const }],
     ['a member registered as a watcher', { roleKind: 'watcher' as const }],
     ['a label the charter does not list', { members: [member('other')] }],
@@ -85,6 +88,17 @@ describe('noteCompleted', () => {
     const { project } = setup(options);
     noteCompleted(project, 'coder-1', store, () => clock);
     expect(pending(project.id)).toEqual({});
+  });
+
+  test.each([
+    ['a developer', { members: [member('coder-1', { kind: 'developer' })] }],
+    ['a research member', { members: [member('coder-1', { kind: 'research' })] }],
+    ['a reviewer whose own retire says close', { members: [member('coder-1', { kind: 'reviewer', retire: 'close' })] }],
+    ['a member of no kind, registered as a developer', { members: [member('coder-1')] }],
+  ])('notes %s', (_name, options) => {
+    const { project } = setup(options);
+    noteCompleted(project, 'coder-1', store, () => clock);
+    expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: clock } });
   });
 
   test('notes nothing for a project without a charter', () => {
