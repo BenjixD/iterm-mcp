@@ -1,5 +1,5 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { type Destinations, inferRoleKind, isDestinationKey, readDestinations, ROLE_KINDS, type RoleKind } from '../projects/index.js';
+import { type Destinations, inferRoleKind, isDestinationKey, readDestinations, type Retire, ROLE_KINDS, type RoleKind } from '../projects/index.js';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
 const AGENTS = ['claude', 'opencode'] as const;
@@ -20,6 +20,8 @@ export interface TemplateMember {
   /** Ids it reviews or challenges (a group id is expanded to its members). */
   checks: string[];
   start: 'now' | 'on-demand';
+  /** Set by `retire:`. Absent: its kind's default, else the team's (`resolveRetire`). */
+  retire?: Retire;
   /** The text after the fields: placed at the top of the member's brief. */
   context: string;
 }
@@ -28,7 +30,7 @@ export interface Template {
   name: string;
   description: string;
   approval: (typeof APPROVALS)[number];
-  retire: 'keep' | 'close';
+  retire: Retire;
   external: 'ask' | 'auto';
   externalTools: string[];
   externalRead: string[];
@@ -159,7 +161,7 @@ export function parseTemplate(source: string): ParseResult {
   if (firstMember < 0) fail(lines.length, 'the template has no member: add "## <id>" sections');
 
   // Expand x<N> and check ids.
-  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'checks', 'start']);
+  const memberKeys = new Set(['role', 'kind', 'model', 'agent', 'worktree', 'checks', 'start', 'retire']);
   const members: TemplateMember[] = [];
   const checkLines = new Map<string, number>();
   const groups = new Map<string, string[]>();
@@ -193,6 +195,12 @@ export function parseTemplate(source: string): ParseResult {
     if (worktreeField?.value && worktreeField.value !== 'yes' && worktreeField.value !== 'no') fail(worktreeField.line, `worktree must be yes or no (not "${worktreeField.value}")`);
     const startField = section.fields.get('start');
     if (startField?.value && startField.value !== 'now' && startField.value !== 'on-demand') fail(startField.line, `start must be now or on-demand (not "${startField.value}")`);
+    const retireField = section.fields.get('retire');
+    let memberRetire: Retire | undefined;
+    if (retireField?.value) {
+      if (retireField.value !== 'close' && retireField.value !== 'keep') fail(retireField.line, `retire must be close or keep (not "${retireField.value}")`);
+      else memberRetire = retireField.value;
+    }
     const checksField = section.fields.get('checks');
 
     if (groups.has(id)) fail(line, `duplicate member id "${id}"`);
@@ -210,6 +218,7 @@ export function parseTemplate(source: string): ParseResult {
         worktree: worktreeField?.value === 'yes',
         checks: list(checksField?.value),
         start: startField?.value === 'on-demand' ? 'on-demand' : 'now',
+        ...(memberRetire ? { retire: memberRetire } : {}),
         context: section.context,
       });
     }

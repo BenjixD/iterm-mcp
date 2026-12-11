@@ -109,9 +109,9 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
 - **`input-required` / `auth-required`:** if the design doc or user's
   instructions answer it, `task_reply` and keep watching; else ask the user.
 - **`completed`:** note the result and artifacts (`task_get`). The worker stays
-  idle until you `task_send` the next task. In a team that retires finished
-  workers it closes by itself after 60 s idle (below), so send follow-up work
-  at once.
+  idle until you `task_send` the next task. A member whose "When done" in
+  `TEAM.md` says "closes when done" closes by itself after 60 s idle (below), so
+  send follow-up work at once.
 - **`retired`:** the worker's pane is closed and its worktree removed; the
   branch, PR and how to resume it are in the message. Report it in one line.
   To continue its work, `launch_agents` with `member: "<label>"`.

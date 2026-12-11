@@ -1,5 +1,5 @@
 // The shapes of what projects.json stores.
-import type { RoleKind } from './roleKind.js';
+import type { Retire, RoleKind } from './roleKind.js';
 
 /**
  * 'remote': an A2A agent outside iTerm. It has no pane:
@@ -67,6 +67,8 @@ export interface CharterMember {
   /** Ids this member reviews or challenges. */
   checks: string[];
   start: 'now' | 'on-demand';
+  /** Closes when its task is done, or stays. Absent: its kind's default, else the team's (`resolveRetire`). */
+  retire?: Retire;
   /** The template's text for this member: placed at the top of its brief. */
   context?: string;
   state: CharterMemberState;
@@ -84,7 +86,7 @@ export interface Charter {
   /** The template's name. */
   template: string;
   approval: ApprovalMode;
-  retire: 'keep' | 'close';
+  retire: Retire;
   /** Posting outside the team (Slack, Atlassian, GitHub comments): the communicator asks the user (`ask`) or not (`auto`). */
   external: 'ask' | 'auto';
   /** MCP server names that count as outside the team. */

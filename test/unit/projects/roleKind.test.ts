@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { inferRoleKind, parseRoleKind, resolveRoleKind, ROLE_KINDS, roleTitle } from '../../../src/projects/roleKind.js';
+import { inferRoleKind, parseRoleKind, resolveRetire, resolveRoleKind, ROLE_KINDS, roleTitle } from '../../../src/projects/roleKind.js';
 
 describe('inferRoleKind', () => {
   test.each([
@@ -75,5 +75,32 @@ describe('resolveRoleKind and roleTitle', () => {
   test('titles are capitalised words; no kind reads "Worker"', () => {
     expect(ROLE_KINDS.map(roleTitle)).toEqual(['Orchestrator', 'Developer', 'Research', 'Reviewer', 'Communicator', 'Watcher']);
     expect(roleTitle(undefined)).toBe('Worker');
+  });
+});
+
+describe('resolveRetire', () => {
+  test.each([
+    ['developer', 'close'],
+    ['research', 'close'],
+    ['reviewer', 'keep'],
+    ['watcher', 'keep'],
+    ['communicator', 'keep'],
+  ] as const)('a %s %ss when done, whatever the team default', (kind, expected) => {
+    expect(resolveRetire('close', { kind })).toBe(expected);
+  });
+
+  test('a member with no kind, or the orchestrator kind, follows the team', () => {
+    expect(resolveRetire('close', {})).toBe('close');
+    expect(resolveRetire('close', { kind: 'orchestrator' })).toBe('close');
+  });
+
+  test('the member\'s own value wins over its kind\'s default', () => {
+    expect(resolveRetire('close', { kind: 'developer', retire: 'keep' })).toBe('keep');
+    expect(resolveRetire('close', { kind: 'reviewer', retire: 'close' })).toBe('close');
+  });
+
+  test('a team that keeps keeps everyone, even a member that says close', () => {
+    expect(resolveRetire('keep', { kind: 'developer' })).toBe('keep');
+    expect(resolveRetire('keep', { kind: 'developer', retire: 'close' })).toBe('keep');
   });
 });

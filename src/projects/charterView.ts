@@ -1,5 +1,6 @@
 // The charter as text for TEAM.md: the hierarchy, and the rules in plain words; pure.
 import { describeDestinations } from './destinations.js';
+import { resolveRetire, type RoleKind } from './roleKind.js';
 import type { Charter, CharterMember } from './types.js';
 
 const split = (id: string) => {
@@ -74,9 +75,7 @@ export function renderCharter(charter: Charter): string[] {
     '',
     'Authority: the orchestrator changes the team and tells the user. The watcher only proposes (to the orchestrator).',
     '',
-    charter.retire === 'close'
-      ? 'Finished work: if you changed code, push your branch and open a PR. When your task is completed and your worktree is clean and pushed, your pane closes and the worktree is removed; the orchestrator is told and can resume you.'
-      : 'Finished work: if you changed code, push your branch and open a PR. Your pane stays open until the orchestrator closes it.',
+    'Finished work: if you changed code, push your branch and open a PR. What happens when your task is done is per member (the "When done" column of the Team table): a member that closes has its pane closed and its worktree removed once the task is completed and the worktree is clean and pushed, and the orchestrator is told and can resume it; a member that stays on call keeps its pane open until the orchestrator closes it.' + (charter.retire === 'keep' ? ' This team keeps everyone (`retire: keep`).' : ''),
     '',
     externalLine(charter),
     '',
@@ -86,4 +85,15 @@ export function renderCharter(charter: Charter): string[] {
 /** The charter member with this label. */
 export function charterMemberOf(charter: Charter | undefined, label: string): CharterMember | undefined {
   return charter?.members.find(member => member.id === label);
+}
+
+/** What happens to a charter member when its task is done; `launchedKind` is the kind it was launched with, for a member whose charter entry has none. */
+export function retireOf(charter: Charter, label: string, launchedKind?: RoleKind): 'close' | 'keep' | undefined {
+  const member = charterMemberOf(charter, label);
+  return member && resolveRetire(charter.retire, { retire: member.retire, kind: member.kind ?? launchedKind });
+}
+
+/** The roster cell for it. */
+export function describeRetire(retire: 'close' | 'keep' | undefined): string {
+  return retire === 'close' ? 'closes when done' : retire === 'keep' ? 'stays on call' : '—';
 }

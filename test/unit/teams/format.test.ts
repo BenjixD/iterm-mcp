@@ -48,6 +48,19 @@ describe('parseTemplate', () => {
     expect(template!.members[0].agent).toBeUndefined();
   });
 
+  test('retire on a member: close or keep; absent stays absent (the kind decides later)', () => {
+    const { template, errors } = parseTemplate(`${head()}## a\nrole: x\nretire: keep\n\n## b x2\nrole: y\nretire: close\n\n## c\nrole: z\n`);
+    expect(errors).toEqual([]);
+    expect(template!.members.map(m => m.retire)).toEqual(['keep', 'close', 'close', undefined]);
+    expect('retire' in template!.members[3]).toBe(false);
+  });
+
+  test('a member retire other than close or keep is an error with its line', () => {
+    const { errors, template } = parseTemplate(`${head()}## a\nrole: x\nretire: never\n`);
+    expect(template).toBeUndefined();
+    expect(errors).toEqual(['line 9: retire must be close or keep (not "never")']);
+  });
+
   test('the team model is the default for members, and a member can override it', () => {
     const { template } = parseTemplate(`${head('model: claude-opus-4-5\n')}## a\nrole: x\n\n## b\nrole: y\nmodel: claude-sonnet-5-5\n`);
     expect(template!.members.map(m => m.model)).toEqual(['claude-opus-4-5', 'claude-sonnet-5-5']);

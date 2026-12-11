@@ -19,8 +19,9 @@ Health only (prompts, crashes), never results; those are in the tasks.
 
 ## Closing a finished worker
 
-In a team whose charter says `retire: close` the server closes a worker by
-itself once its task is `completed` and its pane has been idle for 60 s with no
+A member whose charter says it "closes when done" (`retire: close`, by kind unless
+the member says otherwise; a team `retire: keep` keeps everyone) is closed by the server
+once its task is `completed` and its pane has been idle for 60 s with no
 open task: it records how to resume it, removes its worktree only if clean and
 pushed, and raises `retired` (or `retire-blocked`). You do nothing then.
 

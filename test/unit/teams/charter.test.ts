@@ -33,6 +33,19 @@ describe('buildCharter', () => {
     expect(charter.members.find(m => m.id === 'coder-1')).toMatchObject({ kind: 'developer', worktree: true, context: expect.stringContaining('Own only the files') });
   });
 
+  test('a member keeps its explicit retire and has none otherwise', () => {
+    const t = parseTemplate('---\nformat: 1\nname: t\napproval: everywhere\n---\n## coder\nrole: Codes\nretire: keep\n\n## reviewer\nrole: Reviews\n').template!;
+    const [coder, reviewer] = buildCharter(t).members;
+    expect(coder.retire).toBe('keep');
+    expect('retire' in reviewer).toBe(false);
+  });
+
+  test('a changed retire shows in the draft\'s changes', () => {
+    const base = template('feature-team');
+    const draft = parseTemplate(shipped('feature-team').replace('start: on-demand\nretire: keep', 'start: on-demand')).template!;
+    expect(buildCharter(draft, base).changes).toEqual(['researcher retire: keep → default']);
+  });
+
   test('a draft records what it changed against the installed template', () => {
     const base = template('full-team');
     const draft = parseTemplate(shipped('full-team')

@@ -21,7 +21,7 @@ function describeChanges(base: Template, draft: Template): string[] {
   for (const [group, now] of after) {
     const was = before.get(group);
     if (!was) { changes.push(`${now.length} ${group} added`); continue; }
-    for (const key of ['model', 'agent', 'worktree', 'start'] as const) {
+    for (const key of ['model', 'agent', 'worktree', 'start', 'retire'] as const) {
       if (was[0][key] !== now[0][key]) changes.push(`${group} ${key}: ${was[0][key] ?? 'default'} → ${now[0][key] ?? 'default'}`);
     }
   }
@@ -57,6 +57,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
       worktree: m.worktree,
       checks: m.checks,
       start: m.start,
+      ...(m.retire ? { retire: m.retire } : {}),
       ...(m.context ? { context: m.context } : {}),
       state: 'planned' as const,
     })),
