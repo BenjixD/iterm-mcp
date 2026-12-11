@@ -68,3 +68,8 @@ export function inferRoleKind(label: string | undefined, role?: string): RoleKin
 export function resolveRoleKind(explicit: RoleKind | undefined, label: string | undefined, role?: string): RoleKind | undefined {
   return explicit ?? inferRoleKind(label, role);
 }
+
+/** Reviewers and watchers wait for work by design: no alarm for waiting, and no retiring when a task is done. */
+export function isOnCallKind(kind: RoleKind | undefined): boolean {
+  return kind === 'reviewer' || kind === 'watcher';
+}

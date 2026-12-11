@@ -134,6 +134,12 @@ export default class MailBox {
       .sort((a, b) => a.changedSeq - b.changedSeq);
   }
 
+  /** Whether `label` has read the task since it was last changed for it; false if nothing was recorded for it. */
+  hasRead(projectId: string, label: string, taskId: string): boolean {
+    const item = this.load(projectId).items[label]?.[taskId];
+    return item !== undefined && item.readSeq >= item.changedSeq;
+  }
+
   /** Records that a pointer to these tasks was delivered (typed, sent hidden, or returned by the stop hook). */
   pushed(projectId: string, label: string, taskIds: string[]): void {
     const mail = this.load(projectId);

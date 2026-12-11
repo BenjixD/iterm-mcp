@@ -5,7 +5,7 @@ import { prepareWorktreeWith, type WorktreeSpec } from './prepare.js';
 import { noteCompleted } from './retire.js';
 
 export type { WorktreeSpec } from './prepare.js';
-export { type RetireContext, retireIfDue } from './retire.js';
+export { type FinishedWork, rearmRetires, type RetireContext, retireIfDue } from './retire.js';
 
 /** What happened to one member's worktree when its pane closed. */
 export interface WorktreeReport {

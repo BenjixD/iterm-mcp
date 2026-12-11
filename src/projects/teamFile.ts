@@ -40,7 +40,7 @@ function taskRules(hasOrchestrator: boolean): string[] {
     '## Tasks',
     '',
     '- Work arrives as a pointer, `[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`, never as the task text. Call `task_list` (each task has `from` and its last message), `task_get` for the whole conversation, then `task_update(state: "working")` and do it. Reading a task is what clears the pointer.',
-    '- Report only through `task_update`; nobody reads your pane for results.',
+    '- Report only through `task_update`; nobody reads your pane for results. A task starting "FYI, no reply needed" closes once read; send news that way.',
     '- Need a decision: `task_update(state: "input-required", message: <question>)` and end your turn. The answer arrives as another pointer; `task_get` shows it.',
     '- Finished: `task_update(state: "completed", message: <one sentence>, artifacts: [branch, test summary, file paths])`. Can\'t do it: `state: "failed"` or `"rejected"` with the reason.',
     hasOrchestrator

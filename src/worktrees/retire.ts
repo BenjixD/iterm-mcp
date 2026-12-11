@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { dropMemberToken } from '../auth/index.js';
 import { EventLog, type WorkerEventData } from '../events/index.js';
-import { type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
+import { isOnCallKind, type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
 import { withProjectLock, writeFileAtomic } from '../shared/index.js';
 import { SessionManager } from '../terminal/index.js';
 import { type CleanupOptions, removeWorktree, worktreeBlocker } from './cleanup.js';
@@ -74,11 +74,13 @@ function updatePending(store: ProjectStore, projectId: string, change: (pending:
   });
 }
 
-/** The charter member of `label`, if its team retires finished workers: not the watcher, whose job goes on after a task. */
+/** The charter member of `label`, if its team retires finished workers: not an on-call kind (reviewer, watcher), whose job goes on after a task. */
 function retiring(project: Project, label: string) {
   if (project.charter?.retire !== 'close') return undefined;
   const member = project.charter.members.find(m => m.id === label);
-  return member && member.kind !== 'watcher' ? member : undefined;
+  if (!member || isOnCallKind(member.kind)) return undefined;
+  const registered = project.sessions.find(m => m.label === label);
+  return isOnCallKind(registered?.roleKind) ? undefined : member;
 }
 
 /**
@@ -94,6 +96,40 @@ export function noteCompleted(project: Project, label: string, store: ProjectSto
   } catch {
     // Not noted: the worker just stays open, as without a charter.
   }
+}
+
+/** What the monitor knows of a member's tasks when it looks for finished work that was never noted. */
+export interface FinishedWork {
+  /** Tasks of the member in a non-final state. */
+  openTasks: number;
+  /** When its most recently changed task became completed (ms); undefined when that task is not completed, or it has none. */
+  completedAt?: number;
+}
+
+/**
+ * Notes the workers that finished while nobody was noting it (a completion handled by
+ * an older daemon, or one that failed to be written): no open task, newest task
+ * completed, and completed after the member was registered, so a worker resumed
+ * from an old completion is not retired again before it gets new work.
+ * Returns the labels noted.
+ */
+export function rearmRetires(project: Project, workers: Member[], finished: (member: Member) => FinishedWork, store: ProjectStore = new ProjectStore()): string[] {
+  if (project.charter?.retire !== 'close') return [];
+  const have = readPending(store, project.id);
+  const since = (member: Member) => Date.parse(member.addedAt);
+  const found: Record<string, number> = {};
+  for (const member of workers) {
+    if (have[member.label] || !retiring(project, member.label)) continue;
+    const { openTasks, completedAt } = finished(member);
+    if (openTasks > 0 || completedAt === undefined || !(completedAt >= since(member))) continue;
+    found[member.label] = completedAt;
+  }
+  const labels = Object.keys(found);
+  if (labels.length === 0) return [];
+  updatePending(store, project.id, pending => {
+    for (const label of labels) pending[label] ??= { completedAt: found[label] };
+  });
+  return labels;
 }
 
 /** The CLI that was actually launched: its recorded command, else the kind of session id recorded, else what the charter says (it may leave it to the default). */
