@@ -17,6 +17,7 @@ start: on-demand
 ## researcher
 role: Answers design questions, read-only
 start: on-demand
+retire: keep
 
 ## watcher
 role: Watches health, keeps HISTORY.md, retires finished workers

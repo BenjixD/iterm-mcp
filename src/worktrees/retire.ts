@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { dropMemberToken } from '../auth/index.js';
 import { EventLog, type WorkerEventData } from '../events/index.js';
-import { isOnCallKind, type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
+import { charterMemberOf, type Member, type Project, ProjectStore, type ResumeInfo, retireOf } from '../projects/index.js';
 import { withProjectLock, writeFileAtomic } from '../shared/index.js';
 import { SessionManager } from '../terminal/index.js';
 import { type CleanupOptions, removeWorktree, worktreeBlocker } from './cleanup.js';
@@ -74,13 +74,11 @@ function updatePending(store: ProjectStore, projectId: string, change: (pending:
   });
 }
 
-/** The charter member of `label`, if its team retires finished workers: not an on-call kind (reviewer, watcher), whose job goes on after a task. */
+/** The charter member of `label`, if it closes when done (`resolveRetire`: its own `retire`, else its kind, else the team's). */
 function retiring(project: Project, label: string) {
-  if (project.charter?.retire !== 'close') return undefined;
-  const member = project.charter.members.find(m => m.id === label);
-  if (!member || isOnCallKind(member.kind)) return undefined;
+  if (!project.charter) return undefined;
   const registered = project.sessions.find(m => m.label === label);
-  return isOnCallKind(registered?.roleKind) ? undefined : member;
+  return retireOf(project.charter, label, registered?.roleKind) === 'close' ? charterMemberOf(project.charter, label) : undefined;
 }
 
 /**
@@ -114,7 +112,7 @@ export interface FinishedWork {
  * Returns the labels noted.
  */
 export function rearmRetires(project: Project, workers: Member[], finished: (member: Member) => FinishedWork, store: ProjectStore = new ProjectStore()): string[] {
-  if (project.charter?.retire !== 'close') return [];
+  if (!project.charter) return [];
   const have = readPending(store, project.id);
   const since = (member: Member) => Date.parse(member.addedAt);
   const found: Record<string, number> = {};

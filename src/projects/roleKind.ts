@@ -69,7 +69,31 @@ export function resolveRoleKind(explicit: RoleKind | undefined, label: string | 
   return explicit ?? inferRoleKind(label, role);
 }
 
-/** Reviewers and watchers wait for work by design: no alarm for waiting, and no retiring when a task is done. */
+/** Reviewers and watchers wait for work by design: no alarm for waiting (whether they close when done is `resolveRetire`). */
 export function isOnCallKind(kind: RoleKind | undefined): boolean {
   return kind === 'reviewer' || kind === 'watcher';
+}
+
+/** Whether a finished member's pane closes (`close`) or stays open for the next task (`keep`). */
+export type Retire = 'close' | 'keep';
+
+/**
+ * What a member does when its task is done: its own `retire` wins over its kind's default (developer and research
+ * close; reviewer, watcher and communicator stay on call; any other follows the team's). A team that keeps
+ * (`retire: keep`) keeps everyone.
+ */
+export function resolveRetire(team: Retire, member: { retire?: Retire; kind?: RoleKind }): Retire {
+  if (team === 'keep') return 'keep';
+  if (member.retire) return member.retire;
+  switch (member.kind) {
+    case 'developer':
+    case 'research':
+      return 'close';
+    case 'reviewer':
+    case 'watcher':
+    case 'communicator':
+      return 'keep';
+    default:
+      return team;
+  }
 }

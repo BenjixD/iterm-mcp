@@ -4,7 +4,7 @@ import { AgentCard, messageText } from '../protocol/index.js';
 import { buildAgentCards, buildContextMessage } from './agentCard.js';
 import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 import { membersOf } from './members.js';
-import { charterMemberOf, renderCharter } from './charterView.js';
+import { charterMemberOf, describeRetire, renderCharter, retireOf } from './charterView.js';
 import type { Charter, Member, Project } from './types.js';
 
 const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ') || '—';
@@ -16,7 +16,8 @@ const worksIn = (member: Member) => member.worktree ? `${member.worktree.path} (
 function rosterRow(member: Member, card: AgentCard, charter?: Charter): string {
   const skills = cell(card.skills.map(skill => skill.name).join(', '));
   const planned = charterMemberOf(charter, member.label);
-  const team = charter ? ` ${cell(member.model ?? planned?.model)} | ${member.label === ORCHESTRATOR_LABEL ? 'active' : planned?.state ?? 'active'} |` : '';
+  const whenDone = charter && member.label !== ORCHESTRATOR_LABEL && member.kind === 'agent' ? describeRetire(retireOf(charter, member.label, member.roleKind)) : '—';
+  const team = charter ? ` ${cell(member.model ?? planned?.model)} | ${member.label === ORCHESTRATOR_LABEL ? 'active' : planned?.state ?? 'active'} | ${whenDone} |` : '';
   if (member.label === ORCHESTRATOR_LABEL) return `| ${cell(card.name)} | ${cell(card.description)} |${team} ${skills} | — | ${cell(member.sessionId)} |`;
   if (member.kind === 'remote') return `| ${cell(member.label)} | ${cell(member.role || card.description)} |${team} ${skills} | ${cell(member.remote?.cardUrl)} | remote |`;
   return `| ${cell(card.name)} | ${cell(card.description)} |${team} ${skills} | ${cell(worksIn(member))} | ${cell(member.sessionId)} |`;
@@ -26,7 +27,7 @@ function rosterRow(member: Member, card: AgentCard, charter?: Charter): string {
 function unseatedRows(project: Project): string[] {
   const seated = new Set(project.sessions.map(member => member.label));
   return (project.charter?.members ?? []).filter(member => !seated.has(member.id)).map(member =>
-    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | — | — | — |`);
+    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | ${describeRetire(retireOf(project.charter!, member.id))} | — | — | — |`);
 }
 
 function peerRules(hasOrchestrator: boolean): string {
@@ -110,7 +111,7 @@ export function renderTeamFile(project: Project, path: string, cards: Array<{ la
     '## Team',
     '',
     ...(charter
-      ? ['| Member | Role | Model | State | Skills | Works in | Session |', '| --- | --- | --- | --- | --- | --- | --- |']
+      ? ['| Member | Role | Model | State | When done | Skills | Works in | Session |', '| --- | --- | --- | --- | --- | --- | --- | --- |']
       : ['| Member | Role | Skills | Works in | Session |', '| --- | --- | --- | --- | --- |']),
     ...rows,
     '',

@@ -48,15 +48,16 @@ describe('TEAM.md of a project with a charter', () => {
     expect(text).toContain('Template: full-team · Approval: orchestrator-only · Approved: 2026-12-11 14:02 UTC');
     expect(text).toContain('Rules: coders own disjoint files');
     expect(text).toContain('Authority: the orchestrator changes the team and tells the user. The watcher only proposes');
-    expect(text).toContain('your pane closes and the worktree is removed');
+    expect(text).toContain('has its pane closed and its worktree removed once the task is completed');
+    expect(text).toContain('the "When done" column of the Team table');
     expect(text).toContain("External: posting to slack, atlassian, GitHub comments is the communicator's job, and needs the user's yes each time (`external: ask`).");
   });
 
   test('the Team table has Model and State columns and lists members that have not started', () => {
     const text = team(create().id);
-    expect(text).toContain('| Member | Role | Model | State | Skills | Works in | Session |');
-    expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | — | — | — |');
-    expect(text).toContain('| reviewer-2 | Reviews coders\' PRs against the task and the rules | openai/gpt-5.6-sol | planned |');
+    expect(text).toContain('| Member | Role | Model | State | When done | Skills | Works in | Session |');
+    expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | closes when done | — | — | — |');
+    expect(text).toContain('| reviewer-2 | Reviews coders\' PRs against the task and the rules | openai/gpt-5.6-sol | planned | stays on call | — | — | — |');
   });
 
   test('a launched member shows its worktree, branch and state', () => {
@@ -66,6 +67,25 @@ describe('TEAM.md of a project with a charter', () => {
     const text = team(project.id);
     expect(text).toMatch(/\| coder-1 \|[^\n]*\| claude-sonnet-5-5 \| active \|[^\n]*\| \/wt\/coder-1 \(branch feat\/coder-1\) \| W-1 \|/);
     expect(text).not.toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned');
+  });
+
+  test('a launched member shows its resolved value: its own key, else its kind, else the team\'s', () => {
+    const template = parseTemplate(`---\nformat: 1\nname: t\napproval: everywhere\n---\n## coder\nrole: Codes\n\n## scout\nrole: Looks\nkind: research\nretire: keep\n\n## helper\nrole: Helps\n`).template!;
+    const project = store.create({ name: 'Resolved', charter: buildCharter(template) });
+    store.addMember(project.id, { sessionId: 'W-1', label: 'coder', kind: 'agent', role: 'Codes' });
+    store.addMember(project.id, { sessionId: 'W-2', label: 'helper', kind: 'agent', role: 'Helps', roleKind: 'communicator' });
+    const text = team(project.id);
+    expect(text).toMatch(/\| coder \|[^\n]*\| planned \| closes when done \|[^\n]*\| W-1 \|/);
+    expect(text).toMatch(/\| helper \|[^\n]*\| planned \| stays on call \|[^\n]*\| W-2 \|/);
+    expect(text).toMatch(/\| scout \|[^\n]*\| planned \| stays on call \|/);
+  });
+
+  test('the orchestrator and remote members have no When done', () => {
+    const project = store.create({ name: 'Mixed', orchestratorSessionId: 'ORCH', charter: buildCharter(fullTeam()) });
+    store.addMember(project.id, { sessionId: 'remote:partner', label: 'partner', kind: 'remote', role: 'Elsewhere' });
+    const text = team(project.id);
+    expect(text).toMatch(/\| [^\n]*\| active \| — \|[^\n]*\| ORCH \|/);
+    expect(text).toMatch(/\| partner \|[^\n]*\| — \|[^\n]*\| remote \|/);
   });
 
   test('the code-change rule says to push and open a PR', () => {
@@ -86,7 +106,8 @@ describe('TEAM.md of a project with a charter', () => {
     const template = { ...fullTeam(), retire: 'keep' as const, external: 'auto' as const };
     const project = store.create({ name: 'Keep', charter: buildCharter(template) });
     const text = team(project.id);
-    expect(text).toContain('Your pane stays open until the orchestrator closes it.');
+    expect(text).toContain('This team keeps everyone (`retire: keep`).');
+    expect(text).toContain('| coder-1 | Implements one work package in its own worktree, tests it, pushes its branch, opens a PR | — | planned | stays on call |');
     expect(text).toContain('needs no extra yes from the user (`external: auto`)');
   });
 });

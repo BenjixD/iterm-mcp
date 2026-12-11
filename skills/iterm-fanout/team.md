@@ -34,8 +34,12 @@ project `context` and each coder's `task`.
 Skip only if the user said "just do it", or named a template and you changed
 nothing. Show a table, then four lines:
 
-| Member | Role | Model | Worktree | Starts |
-| --- | --- | --- | --- | --- |
+| Member | Role | Model | Worktree | Starts | When done |
+| --- | --- | --- | --- | --- | --- |
+
+"When done" is `closes when done` or `stays on call`. A coder with a specific
+context finishes and can go; a reviewer, watcher or communicator should almost
+always stay (they are the defaults by kind, `retire:` on a member overrides).
 
 - **Template** and what you changed.
 - **Approval**, in plain words: `approve-all` and `orchestrator-only`: workers
@@ -46,9 +50,11 @@ nothing. Show a table, then four lines:
   For the two that skip prompts, a Claude worker only starts without a stop at
   a one-time "Bypass Permissions" dialog if `~/.claude/settings.json` has
   `skipDangerousModePermissionPrompt: true`; if you can't see it, tell the user.
-- **When a worker finishes:** it pushes its branch and opens a PR; once clean and
-  pushed its pane closes and its worktree is removed, you are told, and it can be
-  resumed.
+- **When a worker finishes:** it pushes its branch and opens a PR. A member that
+  closes has its pane closed and its worktree removed once clean and pushed; you
+  are told and it can be resumed. A member that stays keeps its pane for the next
+  task. Say who is which (the table column); the user can change it before the yes.
+  `retire: keep` in the front matter keeps everyone.
 - **Outside posting** (`external`): only the communicator posts to Slack,
   Atlassian or GitHub comments; `ask` means the user says yes each time.
 - **Destinations**, when the team has a communicator (or anyone with `external-tools`):
@@ -94,6 +100,9 @@ nothing. Show a table, then four lines:
 - You decide and tell the user in one line. Ask first when a change adds a model
   or a looser approval mode than the charter's. A change to the rules goes
   through `set_project_context`, then tell the team to re-read `TEAM.md`.
+- Whether a member closes when done is fixed when you create the project (change
+  it in your draft before the yes). No tool changes it later: a running worker
+  you want to keep going gets its next task before its 60 s idle pass.
 - The watcher, if there is one, only proposes.
 
 ## Template format (for a draft)
@@ -105,7 +114,7 @@ name: my-team
 description: One line
 approval: orchestrator-only   # approve-all | orchestrator-only | everywhere
 model: claude-sonnet-5-5      # default for members; omit for the default
-retire: close                 # close | keep
+retire: close                 # close | keep; keep makes everyone stay
 external: ask                 # ask | auto
 external-tools: slack, atlassian
 ---
@@ -127,7 +136,10 @@ start: on-demand
 Member keys: `role` (required), `kind` (`developer`, `research`, `reviewer`,
 `communicator`, `watcher`; guessed from the id), `model`, `agent` (`claude` or
 `opencode`; leave it out to follow your own CLI; a non-Anthropic model means `opencode`), `worktree` (`yes`/`no`),
-`checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`).
+`checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`),
+`retire` (`close`/`keep`: whether it closes once its task is done; default by kind:
+developer and research `close`; reviewer, watcher, communicator `keep`; else the
+team's `retire`; the team's `retire: keep` overrides every member).
 Destinations (all optional, front matter): `slack-channels` (list), `slack-dm`
 (`yes`/`no`), `slack-threads-only`, `jira-site`, `jira-project`, `jira-epic`,
 `jira-backlog`, `jira-issue-types` (list), `jira-may` (some of `create, comment,
