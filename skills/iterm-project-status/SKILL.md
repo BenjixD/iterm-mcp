@@ -157,7 +157,7 @@ give the status table and offer to close the finished workers
 All work is a task: `task_send` with `to` (label or array) and `message`;
 different messages need separate calls (or `messages`). A message longer than a
 few lines: write it to a file with your write tool and pass `messageFile`, so
-the text isn't also in your context. Answer questions with `task_reply`;
+the text isn't also in your context. Answer questions on tasks you sent with `task_reply`;
 follow up on finished work with a new `task_send`. Never use `send_to_sessions`
 or `write_to_terminal` for work, and never answer a permission or trust prompt
 in a worker's pane.

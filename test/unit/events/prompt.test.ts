@@ -26,6 +26,10 @@ describe('the next step in a task.updated prompt', () => {
     expect(lastLine(task('working', { stalled: true }))).toMatch(/^wait_for_sessions for a prompt or crash/);
   });
 
+  test('a stalled task sent to the orchestrator is still answered, not chased', () => {
+    expect(lastLine(task('submitted', { from: 'api', to: 'orchestrator', stalled: true }))).toMatch(/^task_get, answer it/);
+  });
+
   test('a state with no line of its own still points at the skill', () => {
     expect(lastLine(task('working'))).toMatch(/iterm-project-status/);
   });

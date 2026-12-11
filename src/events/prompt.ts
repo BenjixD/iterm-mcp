@@ -58,8 +58,8 @@ function stateName(data: Record<string, unknown>): TaskStateName | undefined {
 /** What to do about a task.updated: it is stalled, still open and addressed to the orchestrator, or in a state with a known next step. */
 function taskStep(data: Record<string, unknown>): string {
   const state = stateName(data);
-  if (data.stalled === true) return STALLED;
   if (data.to === ORCHESTRATOR && (state === 'submitted' || state === 'working')) return TASK_FOR_ME;
+  if (data.stalled === true) return STALLED;
   return (state && TASK_STEP[state]) || HANDLE;
 }
 
