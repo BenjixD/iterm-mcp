@@ -5,3 +5,4 @@ export { type FanoutEntry, type FanoutResult, launchFanout, type TaskSendOutcome
 export { postOpencodeSynthetic } from './opencodeApi.js';
 export { orchestratorAgent } from './agentKind.js';
 export { checkClaimedPane, checkOpencodeTab, opencodeSessionIdOf, resolveOpencodeCaller, type TabCheck } from './opencodeCaller.js';
+export { nameOrchestrator } from './orchestratorName.js';

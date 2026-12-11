@@ -190,6 +190,15 @@ export default class ProjectStore {
     });
   }
 
+  /** Records that the orchestrator's pane and session carry their "Orchestrator: <name>" name. */
+  markOrchestratorNamed(projectId: string): void {
+    this.mutate((data, touch) => {
+      const project = projectIn(data, projectId);
+      project.orchestratorNamed = true;
+      touch(project.id);
+    });
+  }
+
   /** Path of the project's shared team file. */
   teamFilePath(projectId: string): string {
     return join(this.home, 'projects', projectId, 'TEAM.md');

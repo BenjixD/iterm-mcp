@@ -73,12 +73,12 @@ describe('AgentLauncher', () => {
     expect(result.briefPath).toBe(join(home, 'projects', 'big-thing', 'briefs', 'api-auth--abc-1.md'));
     expect(readFileSync(result.briefPath!, 'utf8')).toBe(prompt + '\n');
     expect(result.commandLine).toBe(
-      `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Big Thing · API Auth' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
+      `cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Worker: API Auth · Big Thing' --add-dir '${join(home, 'projects', 'big-thing')}' --permission-mode plan`
     );
 
     const [rename, typeCommand] = runner.mock.calls.map(call => call[0]);
     expect(rename).toContain('if (item si of sessionIds) is "ABC-1" then');
-    expect(rename).toContain('set name to "Big Thing · API Auth"');
+    expect(rename).toContain('set name to "Worker: API Auth · Big Thing"');
     expect(typeCommand).toContain('write text (ASCII character 13) newline NO');
     const script = `${rename}\n${typeCommand}`;
     // The brief is not on the command line; it is typed once the agent is ready.
@@ -103,7 +103,7 @@ describe('AgentLauncher', () => {
       const settings = JSON.parse(/--settings '(.*?)'( |$)/.exec(commandLine)![1]);
       const [hook] = settings.hooks.Stop[0].hooks;
       expect(hook).toMatchObject({ type: 'command', command: '/bin/node', args: ['/x/a2a/stopHook.js', home, 'team', 'api'] });
-      expect(commandLine).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Team · api' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
+      expect(commandLine).toBe(`cd '${home}' && claude --model 'claude-sonnet-5-5' --name 'Worker: api · Team' --add-dir '${join(home, 'projects', 'team')}' --settings ${shellQuote(stopHookSettings({ command: hook.command, args: hook.args }))}`);
     });
 
     test('not for a worker outside a project, for opencode, or when the caller supplies none', async () => {
@@ -170,7 +170,7 @@ describe('AgentLauncher', () => {
 
   test('workers get Claude Sonnet 5.5 unless told otherwise', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
-    const created: Array<[string, string, object]> = [];
+    const created: Array<[string, string, object | undefined]> = [];
     const launcher = new AgentLauncher(store, runner, FAST, { createSession: async (id, dir, model) => { created.push([id, dir, model]); }, listModels: async () => [] });
 
     const c = await launcher.launch({ sessionId: 'C1', workingDirectory: home, command: 'claude' });

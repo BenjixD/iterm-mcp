@@ -1,5 +1,6 @@
 // The tool list (names, descriptions, input schemas) that clients see; the handlers are in handlers/.
 import type { ListToolsResult } from "@modelcontextprotocol/server";
+import { ROLE_KINDS } from '../projects/index.js';
 import { MAX_COLUMNS, MAX_ROWS, MAX_WORKERS_PER_WINDOW } from '../terminal/index.js';
 import { projectIdProperty, sessionIdProperty } from "./schemaProperties.js";
 import { remoteToolSchemas, taskToolSchemas, tokenToolSchemas } from "./taskToolSchemas.js";
@@ -18,6 +19,8 @@ const skillsProperty = {
   items: { type: "object" }
 };
 
+const roleKindProperty = { type: "string", enum: [...ROLE_KINDS], description: "Names its pane. Default: guessed." };
+
 const launchAgentProperties = {
   sessionId: { type: "string", description: "Existing pane at a shell prompt. Omit to open a new worker pane." },
   workingDirectory: { type: "string", description: "Usually the repo root. Absolute or ~/ path." },
@@ -25,6 +28,7 @@ const launchAgentProperties = {
   promptFile: { type: "string", description: "Instead of prompt: a file as the brief (shareable by several agents; placeholders filled per agent)." },
   label: { type: "string", description: "Short name, e.g. 'api-auth'." },
   role: { type: "string", description: "One line on what it owns; listed in the team file." },
+  roleKind: roleKindProperty,
   task: { type: "string", description: "Sent as a task once it is up (needs projectId): what to do and what done looks like; may point at the brief." },
   taskFile: { type: "string", description: "Instead of task: a file with its text." },
   skills: skillsProperty,
@@ -242,6 +246,7 @@ const allToolSchemas = (): Tools => [
         label: { type: "string", description: "Short task name, e.g. 'api-auth'." },
         kind: { type: "string", enum: ["agent", "shell"], description: "Default 'shell'." },
         role: { type: "string", description: "One line; listed in the team file." },
+        roleKind: { type: "string", description: "As launch_agents." },
         workingDirectory: { type: "string", description: "Recorded only; does not cd." },
         notes: { type: "string" }
       },
