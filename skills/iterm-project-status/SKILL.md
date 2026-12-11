@@ -123,7 +123,8 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
 - **Next phase for a finished worker:** if the rules change for everyone,
   `set_project_context` first, then `task_send`.
 - **A task from a worker to you** (`to: "orchestrator"`, usually `submitted`;
-  `task_get` has the message): `task_reply` or `task_send` if the plan or user
+  `task_get` has the message): answer with `task_update` (`state: completed`,
+  `message`; `task_reply` is for tasks you sent) if the plan or user
   instructions settle it; don't leave it `submitted`. A project-wide change:
   check with the user, then `set_project_context` and tell workers to re-read
   the team file.

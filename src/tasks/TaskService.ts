@@ -418,7 +418,7 @@ export default class TaskService {
     const task = this.loadTask(caller, taskId);
     const meta = itermMeta(task);
     if (caller.label !== meta.from && caller.label !== ORCHESTRATOR_LABEL) throw new Error(`Not allowed: only the sender (${meta.from}) or the orchestrator can reply to ${taskId}.`);
-    if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; use task_update to answer.`);
+    if (caller.label === meta.to) throw new Error(`You are the assignee of ${taskId}; task_reply is for its sender. Answer with task_update (state: completed, message: the answer).`);
     if (!isOpen(task.status.state)) throw new Error(`UnsupportedOperationError: ${taskId} is already ${toTaskStateName(task.status.state)}; send a new task instead.`);
     if (meta.remote) return this.replyToRemote(caller, task, message);
 
