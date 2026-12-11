@@ -2,7 +2,7 @@
 import { AgentPanes, callerSessionId, ControlCharacterSender, exitedError, formatWaitResults, normalizeSessionId, SessionIO, SessionManager, TerminalReader, TerminalWriter, writeToTerminalReply } from '../../terminal/index.js';
 import { ProjectStore, workersOf } from '../../projects/index.js';
 import { markMessage, senderMarkFor } from '../../tasks/index.js';
-import { readPaneText } from "../replies.js";
+import { paneTextReply, readPaneText } from "../replies.js";
 import { requireSessionId } from "./args.js";
 import { clamp, optionalString } from '../../shared/index.js';
 import { sessionIdsOfAgents, markOtherTabs } from "./panes.js";
@@ -27,9 +27,7 @@ export const writeToTerminal: Handler = async (args) => {
 export const readTerminalOutput: Handler = async (args) => {
   const linesOfOutput = Number(args.linesOfOutput) || 25;
   const { text: tidy, scrolled } = await readPaneText(linesOfOutput, normalizeSessionId(args.sessionId));
-  return text(scrolled
-    ? `${tidy}\n[iterm-mcp: "Jump to bottom" is showing, so the pane is scrolled up and this may be old. send_keys ["End"] and read again.]`
-    : tidy);
+  return text(paneTextReply(tidy, scrolled));
 };
 
 export const sendControlCharacter: Handler = async (args) => {

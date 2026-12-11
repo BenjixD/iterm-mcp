@@ -8,6 +8,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import TaskTools, { MAX_WAIT_SECONDS, TASK_TOOL_NAMES, UPDATE_STATES, isTaskTool } from '../../../src/mcp/TaskTools.js';
 import { memberToken } from '../../../src/auth/memberTokens.js';
 import { TokenStore } from '../../../src/auth/TokenStore.js';
+import type { ProcessEntry } from '../../../src/terminal/index.js';
 import type { TaskToolName } from '../../../src/mcp/TaskTools.js';
 import { memberExecutorUrl, memberHttpUrl } from '../../../src/protocol/contracts.js';
 
@@ -40,6 +41,8 @@ let requests: Seen[];
 let answer: (entry: Seen) => Answer | Promise<Answer>;
 let ensureCalls: number;
 let tokens: TokenStore;
+let agentSession: string | undefined;
+let ancestors: Array<{ args: string }>;
 
 const as = (p: string | undefined) => { pane = p; };
 const call = (name: string, args: Record<string, unknown> = {}) => tools.call(name as TaskToolName, args) as Promise<Result>;
@@ -78,6 +81,8 @@ beforeEach(async () => {
   projects.addMember('team', { sessionId: WEB, label: 'web', kind: 'agent' });
   projects.addMember('team', { sessionId: SHELL, label: 'logs', kind: 'shell' });
   requests = [];
+  agentSession = undefined;
+  ancestors = [];
   ensureCalls = 0;
   answer = () => rpcResult({});
   await startFake();
@@ -85,6 +90,8 @@ beforeEach(async () => {
   tools = new TaskTools({
     projects,
     self: () => pane,
+    agentSession: () => agentSession,
+    ancestors: () => ancestors as ProcessEntry[],
     ensure: async () => { ensureCalls++; return { pid: process.pid, port, startedAt: '', adminToken: 'x' }; },
   });
 });
@@ -142,6 +149,35 @@ describe('caller identity: pane, member label, token', () => {
     expect(await errorOf(call('task_get', { taskId: 'T-1' }))).toMatch(/Can't tell which pane/);
     expect(requests).toEqual([]);
     expect(ensureCalls).toBe(0);
+  });
+
+  test('without a pane, the caller is found by its opencode session id', async () => {
+    projects.addMember('team', { sessionId: 'OC-PANE', label: 'oc', kind: 'agent', agentSessionId: 'ses_oc1' });
+    as(undefined);
+    agentSession = 'ses_oc1';
+    expect(tools.caller()).toMatchObject({ label: 'oc', project: { id: 'team' } });
+    agentSession = 'ses_unknown';
+    expect(await errorOf(call('task_get', { taskId: 'T-1' }))).toMatch(/Your session is not a member of any project/);
+    expect(requests).toEqual([]);
+  });
+
+  test('without a pane or env, a Claude worker is found by the --session-id of the claude process above the server', async () => {
+    const claudeId = '5b3f0c1e-9a47-4f0e-8d5e-2f6d1c0a7b11';
+    projects.addMember('team', { sessionId: 'CL-PANE', label: 'cl', kind: 'agent', claudeSessionId: claudeId });
+    as(undefined);
+    ancestors = [{ args: 'node build/index.js' }, { args: `claude --model opus --session-id ${claudeId} --add-dir /x --` }, { args: '-zsh' }];
+    expect(tools.caller()).toMatchObject({ label: 'cl', project: { id: 'team' } });
+    answer = () => rpcResult({ id: 'T-1' });
+    await call('task_get', { taskId: 'T-1' });
+    expect(tokens.resolve('team', lastRequest().auth!.slice('Bearer '.length))).toBe('cl');
+    ancestors = [{ args: `claude --resume ${claudeId}` }];
+    expect(tools.caller().label).toBe('cl');
+  });
+
+  test('a known pane is used as it is: its session ids are not consulted', async () => {
+    as('STRANGER');
+    agentSession = 'ses_x';
+    expect(await errorOf(call('task_get', { taskId: 'T-1' }))).toMatch(/Your pane \(STRANGER\) is not a member/);
   });
 
   test('an orchestrator pane that is also a registered session counts once, as the orchestrator', async () => {
