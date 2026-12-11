@@ -12,6 +12,6 @@ iterm-mcp starts agent workers as full conversations in iTerm panes; the user ca
 - the user may want to follow or steer it, or a worker may need their input.
 Use subagents to search, read, analyse or summarise, or when the user names one.
 
-One worker: skill iterm-spawn. Several: iterm-fanout. Status or messaging: iterm-project-status.
+One worker: skill iterm-spawn. Several, or a team: iterm-fanout. Status or messaging: iterm-project-status.
 
 Agents work through tasks: task_send, task_wait, task_reply. Your pane is never typed into: workers' tasks to you arrive as events. In opencode, subscribe once per project with event automations on task.updated and worker.attention (args { projectId, forOrchestrator: true }; code: return { send: { prompt: input.event.data.prompt } }) and end your turn; setup: iterm-spawn / iterm-fanout. Elsewhere use task_wait in rounds of at most 60 s. Long briefs go in a file (promptFile, taskFile, messageFile). Prefer task state to reading panes.`;

@@ -2,6 +2,6 @@
 export { default as ProjectStore } from './ProjectStore.js';
 export { buildAgentCard, buildContextMessage, cardRelativePath, packageVersion, parseSkills, readRemoteCard } from './agentCard.js';
 export { findMemberByLabel, findMemberBySessionId, membersOf, workersOf } from './members.js';
-export type { Member, Project, ProjectSkill } from './types.js';
+export type { ApprovalMode, CharterMemberState, Member, Project, ProjectSkill, ResumeInfo, WorktreeInfo } from './types.js';
 export { parseRoleKind, resolveRoleKind, type RoleKind, ROLE_KINDS } from './roleKind.js';
 export { orchestratorSessionName, workerSessionName } from './sessionName.js';

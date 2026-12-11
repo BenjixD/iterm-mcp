@@ -4,7 +4,9 @@ import { checkClaimedPane, nameOrchestrator, scheduledSwitches } from '../../age
 import { parseRoleKind, type Project, ProjectStore, resolveRoleKind, workerSessionName } from '../../projects/index.js';
 import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from '../../auth/index.js';
+import { markCharterMember } from '../../teams/index.js';
 import { requireSessionId } from "./args.js";
+import { cleanupWorktrees } from "./panes.js";
 import { optionalString, ORCHESTRATOR_LABEL } from '../../shared/index.js';
 import { Handler, text, toolError } from "./shared.js";
 
@@ -144,7 +146,10 @@ export const addMemberToProject: Handler = async (args) => {
     notes: optionalString(args.notes),
   });
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
-  if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
+  if (entry.kind === "agent") {
+    ensureMemberToken(project.id, entry.label, store.home);
+    markCharterMember(project.id, entry.label, "active", store);
+  }
   try {
     const name = entry.kind === "agent" ? workerSessionName({ kind: entry.roleKind, label: entry.label, projectName: project.name }) : `${project.name} · ${entry.label}`;
     await new SessionManager().renamePane(sessionId, name);
@@ -160,7 +165,10 @@ export const removeMemberFromProject: Handler = async (args) => {
   const projectId = String(args.projectId ?? "");
   const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
   const removed = store.removeMember(projectId, sessionId);
-  if (removed && leaving?.kind === "agent") dropMemberToken(projectId, leaving.label, store.home);
+  if (removed && leaving?.kind === "agent") {
+    dropMemberToken(projectId, leaving.label, store.home);
+    markCharterMember(projectId, leaving.label, "retired", store);
+  }
   return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
 };
 
@@ -182,6 +190,7 @@ export const deleteProject: Handler = async (args) => {
       }
     }
   }
+  const worktrees = args.closeSessions === true ? await cleanupWorktrees(project.sessions) : [];
   const { archivedTo } = store.delete(project.id);
-  return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}`);
+  return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}${worktrees.length ? `\nworktrees: ${JSON.stringify(worktrees)}` : ""}`);
 };
