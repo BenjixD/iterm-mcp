@@ -98,7 +98,7 @@ export const launchAgents: Handler = async (args) => {
   await naming;
   flow.entries.forEach((e, i) => {
     const projectId = entries[i].projectId;
-    if (e.launch.ok && projectId) markCharterMember(projectId, e.launch.result.label, 'active', store);
+    if (e.launch.ok && projectId) markCharterMember(projectId, e.launch.result.label, 'active', store, e.launch.result.member);
   });
   return text(fanoutReply(flow, entries.some(entry => entry.projectId)));
 };

@@ -26,7 +26,7 @@ const launchAgentProperties = {
   task: { type: "string", description: "Sent as a task once it is up (needs projectId)." },
   taskFile: { type: "string", description: "Instead of task: a file." },
   projectId: { type: "string", description: "Project to register it in." },
-  member: { type: "string", description: "Team member id: fills role, model, agent, worktree." },
+  member: { type: "string", description: "Team member id; fills role, model, agent." },
   worktree: { type: "boolean", description: "Own git worktree." },
   extraArgs: { type: "string", description: "Extra CLI flags." },
   model: { type: "string", description: "Default: claude-sonnet-5-5. opencode: 'provider/model'. 'default': the CLI's own." }
@@ -190,7 +190,7 @@ const allToolSchemas = (): Tools => [
       type: "object",
       properties: {
         name: { type: "string", description: "The id is derived from it." },
-        team: { type: "string", description: "Template name or draft path (team.md)." },
+        team: { type: "string", description: "Template name or draft path." },
         context: { type: "string", description: "Team file markdown: goal, decisions, conventions." },
         orchestratorSessionId: { type: "string", description: "Your pane ($ITERM_SESSION_ID); always pass it." }
       },

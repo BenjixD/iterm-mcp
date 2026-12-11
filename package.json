@@ -22,7 +22,8 @@
     "node": ">=20"
   },
   "files": [
-    "build"
+    "build",
+    "templates"
   ],
   "scripts": {
     "build": "tsc && node -e \"['build/index.js','build/a2a/daemon.js'].forEach(f=>require('fs').chmodSync(f, '755'))\"",

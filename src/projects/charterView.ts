@@ -1,0 +1,86 @@
+// The charter as text for TEAM.md: the hierarchy, and the rules in plain words; pure.
+import type { Charter, CharterMember } from './types.js';
+
+const split = (id: string) => {
+  const match = /^(.*)-(\d+)$/.exec(id);
+  return match ? { base: match[1], n: Number(match[2]) } : undefined;
+};
+
+/** `coder-1`, `coder-2`, `coder-3` as `coder-1..3`; other ids as they are. */
+function collapse(ids: string[]): string {
+  const out: string[] = [];
+  for (let i = 0; i < ids.length;) {
+    const first = split(ids[i]);
+    let j = i;
+    while (first && j + 1 < ids.length) {
+      const next = split(ids[j + 1]);
+      if (!next || next.base !== first.base || next.n !== split(ids[j])!.n + 1) break;
+      j++;
+    }
+    out.push(j > i ? `${ids[i]}..${split(ids[j])!.n}` : ids[i]);
+    i = j + 1;
+  }
+  return out.join(', ');
+}
+
+/** user, orchestrator, then each member (a `-1..n` group on one line); a member that checks others shows as "checked by" on them. */
+export function renderHierarchy(charter: Charter): string {
+  const checkedBy = new Map<string, string[]>();
+  for (const member of charter.members) {
+    for (const target of member.checks) checkedBy.set(target, [...(checkedBy.get(target) ?? []), member.id]);
+  }
+  const lines: Array<{ ids: string[] }> = [];
+  for (const member of charter.members.filter(m => m.checks.length === 0)) {
+    const base = split(member.id)?.base;
+    const previous = lines[lines.length - 1];
+    if (base && previous && split(previous.ids[0])?.base === base) previous.ids.push(member.id);
+    else lines.push({ ids: [member.id] });
+  }
+  const rows = lines.map(({ ids }) => {
+    const checkers = [...new Set(ids.flatMap(id => checkedBy.get(id) ?? []))];
+    return `${collapse(ids)}${checkers.length ? `  (checked by ${collapse(checkers)})` : ''}`;
+  });
+  return ['user', '└─ orchestrator', ...rows.map((row, i) => `   ${i === rows.length - 1 ? '└─' : '├─'} ${row}`)].join('\n');
+}
+
+const stamp = (iso: string) => `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+
+function externalLine(charter: Charter): string {
+  const where = [...charter.externalTools, 'GitHub comments'].join(', ');
+  const poster = charter.members.some(m => m.kind === 'communicator');
+  if (!poster) return `External: nobody on this team posts to ${where}; ask the orchestrator.`;
+  return charter.external === 'auto'
+    ? `External: posting to ${where} is the communicator's job, and it needs no extra yes from the user (\`external: auto\`).`
+    : `External: posting to ${where} is the communicator's job, and needs the user's yes each time (\`external: ask\`).`;
+}
+
+/** The "## Charter" section of TEAM.md. */
+export function renderCharter(charter: Charter): string[] {
+  const changes = charter.changes?.length ? ` (changes: ${charter.changes.join('; ')})` : '';
+  return [
+    '## Charter',
+    '',
+    `Template: ${charter.template}${changes} · Approval: ${charter.approval}${charter.approvedAt ? ` · Approved by the user: ${stamp(charter.approvedAt)}` : ''}`,
+    '',
+    ...(charter.rules ? [`Rules: ${charter.rules.replace(/^Rules:\s*/i, '')}`, ''] : []),
+    'Hierarchy:',
+    '',
+    '```',
+    renderHierarchy(charter),
+    '```',
+    '',
+    'Authority: the orchestrator changes the team and tells the user. The watcher only proposes (to the orchestrator).',
+    '',
+    charter.retire === 'close'
+      ? 'Finished work: push your branch and open a PR. When your task is completed and your worktree is clean and pushed, your pane closes and the worktree is removed; the orchestrator is told and can resume you.'
+      : 'Finished work: push your branch and open a PR. Your pane stays open until the orchestrator closes it.',
+    '',
+    externalLine(charter),
+    '',
+  ];
+}
+
+/** The charter member with this label. */
+export function charterMemberOf(charter: Charter | undefined, label: string): CharterMember | undefined {
+  return charter?.members.find(member => member.id === label);
+}
