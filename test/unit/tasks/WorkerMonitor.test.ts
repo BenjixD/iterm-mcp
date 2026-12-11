@@ -1,5 +1,5 @@
 import { describe, expect, test, beforeEach, afterEach } from '@jest/globals';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ProjectStore from '../../../src/projects/ProjectStore.js';
@@ -457,11 +457,18 @@ describe('open tasks that go stale', () => {
   });
 
   test('an FYI task still unread is left alone and pointed at', async () => {
-    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'fyi: main moved.');
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'fyi, no reply needed: main moved.');
     mail.notify('team', 'api', 'T-1', 'W1');
     await poll(monitor(), 0);
     expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
     expect(sent.map(s => s.text)).toEqual([mailText(['T-1'])]);
+  });
+
+  test('an FYI that asks for something stays open even when read', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'FYI, please review X.');
+    read('api', 'T-1');
+    await poll(monitor(), 0);
+    expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
   });
 
   test('a read task that does not start with FYI stays open', async () => {
@@ -740,6 +747,23 @@ describe('retiring finished workers', () => {
     screens = { W1: approvalScreen, W2: box(['Hi, on it.'], { busy: true }) };
     await poll(retiring(), 5_000);
     expect(asks).toEqual([]);
+  });
+
+  test('a completion nobody noted is noted on the first poll, so the worker still retires', async () => {
+    const file = join(home, 'projects.json');
+    const data = JSON.parse(readFileSync(file, 'utf8'));
+    const member = (id: string) => ({ id, role: 'r', agent: 'claude', worktree: false, checks: [], start: 'now', state: 'active' });
+    data.projects[0].charter = { template: 't', approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: [], externalRead: [], members: [member('api'), member('web')] };
+    writeFileSync(file, JSON.stringify(data));
+    const real = new TaskStore(home);
+    const done = real.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'Add retries' });
+    real.update('team', done.id, { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'Done' });
+    real.create('team', { from: 'orchestrator', to: 'web', toSessionId: 'W2', message: 'Still going' });
+    taskStore = real;
+    const noted = () => JSON.parse(readFileSync(join(home, 'projects', 'team', 'retire.json'), 'utf8'));
+    await poll(retiring(), 5_000);
+    expect(Object.keys(noted())).toEqual(['api']);
+    expect(noted().api.completedAt).toBe(Date.parse(real.get('team', done.id)!.status.timestamp!));
   });
 
   test('a retire that is slow neither holds up the poll nor starts twice', async () => {

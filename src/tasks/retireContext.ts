@@ -1,4 +1,4 @@
-import type { RetireContext } from '../worktrees/index.js';
+import type { FinishedWork, RetireContext } from '../worktrees/index.js';
 import { isTerminalState, toTaskState } from '../protocol/index.js';
 import TaskStore from './TaskStore.js';
 import { forPane } from './paneTasks.js';
@@ -19,4 +19,14 @@ export function retireContext(tasks: Pick<TaskStore, 'list'>, projectId: string,
   const view = compactTask(done);
   const pr = [view.lastMessage, ...view.artifacts.map(a => a.value ?? '')].map(text => PULL_REQUEST.exec(text)?.[0]).find(Boolean);
   return { openTasks: open.length, ...(view.lastMessage ? { summary: view.lastMessage } : {}), ...(pr ? { pr } : {}) };
+}
+
+/** Whether a worker has finished its work, from its tasks alone: none open, and the newest one changed completed. */
+export function finishedWork(tasks: Pick<TaskStore, 'list'>, projectId: string, label: string, sessionId: string): FinishedWork {
+  const mine = forPane(tasks.list(projectId, { to: label, unordered: true }), sessionId);
+  const openTasks = mine.filter(task => !isTerminalState(task.status.state)).length;
+  const stamp = (task: (typeof mine)[number]) => Date.parse(task.status.timestamp ?? '') || 0;
+  const newest = mine.reduce<(typeof mine)[number] | undefined>((best, task) => (!best || stamp(task) > stamp(best) ? task : best), undefined);
+  const completedAt = newest && newest.status.state === toTaskState('completed') && stamp(newest) > 0 ? stamp(newest) : undefined;
+  return { openTasks, ...(completedAt !== undefined ? { completedAt } : {}) };
 }

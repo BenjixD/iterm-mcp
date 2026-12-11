@@ -8,8 +8,8 @@ import MailBox, { mailText, pointerLabel, type UnreadItem } from './MailBox.js';
 import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import TaskStore from './TaskStore.js';
 import { itermMeta, messageText, type Task, toTaskState } from '../protocol/index.js';
-import { type RetireContext, retireIfDue } from '../worktrees/index.js';
-import { retireContext } from './retireContext.js';
+import { rearmRetires, type RetireContext, retireIfDue } from '../worktrees/index.js';
+import { finishedWork, retireContext } from './retireContext.js';
 
 /**
  * Watches the agent panes of every project and writes `worker.attention`
@@ -127,8 +127,8 @@ const SUBMITTED = toTaskState('submitted');
 const WORKING = toTaskState('working');
 const COMPLETED = toTaskState('completed');
 
-/** A task whose message starts with "FYI" asks for no reply. */
-const isInformational = (task: Task): boolean => /^\s*fyi\b/i.test(messageText(task.history?.[0]));
+/** A task whose message starts "FYI" and says no reply is needed asks for nothing. */
+const isInformational = (task: Task): boolean => /^\s*fyi\b[^\n]*\bno (reply|response|action)\b/i.test(messageText(task.history?.[0]));
 
 /** Reviewers and watchers wait for work by design. */
 const isOnCall = (agent: Member): boolean => agent.roleKind === 'reviewer' || agent.roleKind === 'watcher';
@@ -150,6 +150,8 @@ export default class WorkerMonitor {
   /** What the latest confirmed reading of each pane said, for a retire that is running while later polls go on. */
   private latest = new Map<string, { idle: boolean; lastWorkAt?: number }>();
   private retiring = new Set<string>();
+  /** Projects whose finished workers were looked for since this monitor started. */
+  private rearmed = new Set<string>();
 
   constructor(deps: MonitorDeps, options: MonitorOptions = {}) {
     this.deps = deps;
@@ -220,6 +222,7 @@ export default class WorkerMonitor {
 
   private async pollProject(project: Project, agents: Member[], reads: Map<string, PaneRead>, exitedPanes: Set<string>): Promise<number> {
     if (agents.length === 0) return 0;
+    this.rearmRetires(project, agents);
     const memory = this.load(project.id);
     const openFor = this.openTasksLookup(project.id);
     let written = 0;
@@ -261,6 +264,18 @@ export default class WorkerMonitor {
     }
     if (changed || written) this.save(project.id, memory);
     return written;
+  }
+
+  /** Once per project after a start: notes workers that finished but were never noted for retiring (see rearmRetires). */
+  private rearmRetires(project: Project, agents: Member[]): void {
+    if (this.rearmed.has(project.id)) return;
+    try {
+      const workers = agents.filter(a => a.sessionId !== project.orchestratorSessionId && a.label !== ORCHESTRATOR_LABEL);
+      rearmRetires(project, workers, member => finishedWork(this.tasks(), project.id, member.label, member.sessionId), this.deps.store);
+      this.rearmed.add(project.id);
+    } catch {
+      // Tried again on the next poll.
+    }
   }
 
   /** Retires run in the background (they wait on git), one at a time per pane, so a slow check never holds up the poll. */
@@ -447,7 +462,7 @@ export default class WorkerMonitor {
   /**
    * Keeps the pane's open tasks honest without asking the agent, and returns
    * the ones still open:
-   * - an informational task (its message starts with "FYI") the agent has read
+   * - an informational task (its message starts "FYI, no reply needed") the agent has read
    *   needs no reply: it is completed, quietly;
    * - a working pane whose only open task was read but still says submitted
    *   has started it: the task becomes working.

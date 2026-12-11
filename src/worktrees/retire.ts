@@ -96,6 +96,39 @@ export function noteCompleted(project: Project, label: string, store: ProjectSto
   }
 }
 
+/** What the monitor knows of a member's tasks when it looks for finished work that was never noted. */
+export interface FinishedWork {
+  /** Tasks of the member in a non-final state. */
+  openTasks: number;
+  /** When its most recently changed task became completed (ms); undefined when that task is not completed, or it has none. */
+  completedAt?: number;
+}
+
+/**
+ * Notes the workers that finished while nobody was noting it (a completion handled by
+ * an older daemon, or one that failed to be written): no open task, newest task
+ * completed, and completed after the member was registered, so a worker resumed
+ * from an old completion is not retired again before it gets new work.
+ * Returns the labels noted.
+ */
+export function rearmRetires(project: Project, workers: Member[], finished: (member: Member) => FinishedWork, store: ProjectStore = new ProjectStore()): string[] {
+  if (project.charter?.retire !== 'close') return [];
+  const have = readPending(store, project.id);
+  const found: Record<string, number> = {};
+  for (const member of workers) {
+    if (have[member.label] || !retiring(project, member.label)) continue;
+    const { openTasks, completedAt } = finished(member);
+    if (openTasks > 0 || completedAt === undefined || completedAt < Date.parse(member.addedAt)) continue;
+    found[member.label] = completedAt;
+  }
+  const labels = Object.keys(found);
+  if (labels.length === 0) return [];
+  updatePending(store, project.id, pending => {
+    for (const label of labels) pending[label] ??= { completedAt: found[label] };
+  });
+  return labels;
+}
+
 /** The CLI that was actually launched: its recorded command, else the kind of session id recorded, else what the charter says (it may leave it to the default). */
 function launchedAgent(member: Member, chartered: ResumeInfo['agent'] | undefined): ResumeInfo['agent'] {
   const program = basename(member.command?.trim().split(/\s+/)[0] ?? '');

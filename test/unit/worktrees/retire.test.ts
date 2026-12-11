@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { EventLog } from '../../../src/events/index.js';
 import { type Member, type Project, ProjectStore } from '../../../src/projects/index.js';
 import { retireIfDue, type RetireContext } from '../../../src/worktrees/index.js';
-import { noteCompleted, RETIRE_IDLE_MS } from '../../../src/worktrees/retire.js';
+import { noteCompleted, rearmRetires, RETIRE_IDLE_MS } from '../../../src/worktrees/retire.js';
 import { git, makeRepo, type TestRepo } from '../../helpers/gitRepo.js';
 
 type Charter = NonNullable<Project['charter']>;
@@ -88,6 +88,44 @@ describe('noteCompleted', () => {
     const project = store.create({ name: 'plain' });
     store.addMember(project.id, { sessionId: 'P', label: 'coder-1', kind: 'agent' });
     noteCompleted(store.get(project.id)!, 'coder-1', store, () => clock);
+    expect(existsSync(join(store.projectDir(project.id), 'retire.json'))).toBe(false);
+  });
+});
+
+describe('rearmRetires', () => {
+  const finishedAt = (completedAt?: number, openTasks = 0) => () => ({ openTasks, ...(completedAt !== undefined ? { completedAt } : {}) });
+  const addedAt = (m: Member) => Date.parse(m.addedAt);
+
+  test('notes a worker whose newest task completed after it was registered, with the time it completed', () => {
+    const { project, member: m } = setup();
+    expect(rearmRetires(project, [m], finishedAt(addedAt(m) + 5_000), store)).toEqual(['coder-1']);
+    expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: addedAt(m) + 5_000 } });
+  });
+
+  test('leaves alone a worker that is already noted', () => {
+    const { project, member: m } = setup();
+    noteCompleted(project, 'coder-1', store, () => clock);
+    expect(rearmRetires(project, [m], finishedAt(addedAt(m) + 5_000), store)).toEqual([]);
+    expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: clock } });
+  });
+
+  test.each([
+    ['a task still open', finishedAt(Date.now() + 5_000, 1)],
+    ['no completed newest task', finishedAt(undefined)],
+    ['a completion from before it was registered (it was resumed since)', finishedAt(1_000)],
+  ])('notes nothing for %s', (_name, finished) => {
+    const { project, member: m } = setup();
+    expect(rearmRetires(project, [m], finished, store)).toEqual([]);
+    expect(existsSync(join(store.projectDir(project.id), 'retire.json'))).toBe(false);
+  });
+
+  test.each([
+    ['a team that keeps its workers', { retire: 'keep' as const }],
+    ['the watcher', { members: [member('coder-1', { kind: 'watcher' })] }],
+    ['a label the charter does not list', { members: [member('other')] }],
+  ])('notes nothing for %s', (_name, options) => {
+    const { project, member: m } = setup(options);
+    expect(rearmRetires(project, [m], finishedAt(Date.now() + 5_000), store)).toEqual([]);
     expect(existsSync(join(store.projectDir(project.id), 'retire.json'))).toBe(false);
   });
 });
