@@ -1,4 +1,5 @@
 // The charter as text for TEAM.md: the hierarchy, and the rules in plain words; pure.
+import { describeDestinations } from './destinations.js';
 import type { Charter, CharterMember } from './types.js';
 
 const split = (id: string) => {
@@ -49,9 +50,11 @@ function externalLine(charter: Charter): string {
   const where = [...charter.externalTools, 'GitHub comments'].join(', ');
   const poster = charter.members.some(m => m.kind === 'communicator');
   if (!poster) return `External: nobody on this team posts to ${where}; ask the orchestrator.`;
-  return charter.external === 'auto'
+  const destinations = describeDestinations(charter.destinations);
+  const rule = charter.external === 'auto'
     ? `External: posting to ${where} is the communicator's job, and it needs no extra yes from the user (\`external: auto\`).`
     : `External: posting to ${where} is the communicator's job, and needs the user's yes each time (\`external: ask\`).`;
+  return [rule, '', 'Destinations (the only places the communicator may post; `external: auto` counts only with some):', ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: the communicator only drafts, nothing is posted.'])].join('\n');
 }
 
 /** The "## Charter" section of TEAM.md. */

@@ -1,5 +1,5 @@
 // The team template file: a strict markdown subset (front matter, then one `## <id>` section per member), parsed and checked here.
-import { inferRoleKind, ROLE_KINDS, type RoleKind } from '../projects/index.js';
+import { type Destinations, inferRoleKind, isDestinationKey, readDestinations, ROLE_KINDS, type RoleKind } from '../projects/index.js';
 
 const APPROVALS = ['approve-all', 'orchestrator-only', 'everywhere'] as const;
 const AGENTS = ['claude', 'opencode'] as const;
@@ -32,6 +32,8 @@ export interface Template {
   external: 'ask' | 'auto';
   externalTools: string[];
   externalRead: string[];
+  /** Where the communicator may post; none: it only drafts. */
+  destinations: Destinations;
   /** The text before the first member. */
   rules: string;
   members: TemplateMember[];
@@ -95,7 +97,7 @@ export function parseTemplate(source: string): ParseResult {
   }
 
   const known = new Set(['format', 'name', 'description', 'approval', 'model', 'retire', 'external', 'external-tools', 'external-read']);
-  for (const [key, field] of front.fields) if (!known.has(key)) warnings.push(`line ${field.line}: unknown key "${key}" ignored`);
+  for (const [key, field] of front.fields) if (!known.has(key) && !isDestinationKey(key)) warnings.push(`line ${field.line}: unknown key "${key}" ignored`);
   const get = (key: string) => front.fields.get(key);
   const pick = <T extends string>(key: string, allowed: readonly T[], fallback: T): T => {
     const field = get(key);
@@ -117,6 +119,7 @@ export function parseTemplate(source: string): ParseResult {
   if (!get('approval')?.value) fail(front.fields.size ? close + 1 : at + 1, `approval is required: ${APPROVALS.join(', ')}`);
   const retire = pick('retire', ['keep', 'close'] as const, 'close');
   const external = pick('external', ['ask', 'auto'] as const, 'ask');
+  const destinations = readDestinations(front.fields, fail, message => warnings.push(message));
   const teamModel = get('model')?.value || undefined;
 
   // The members: from the first `## ` line on.
@@ -235,6 +238,7 @@ export function parseTemplate(source: string): ParseResult {
       external,
       externalTools: get('external-tools') ? list(get('external-tools')!.value) : DEFAULT_EXTERNAL_TOOLS,
       externalRead: list(get('external-read')?.value),
+      destinations,
       rules,
       members,
     },

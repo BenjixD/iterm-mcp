@@ -260,6 +260,18 @@ describe('AgentLauncher with an approval mode', () => {
     expect((await blind.launch({ sessionId: 'W3', workingDirectory: home, label: 'c', projectId: 'team', approval: 'everywhere' })).warning).toMatch(/which permission mode asks/);
   });
 
+  test('external: auto only counts once destinations are approved', async () => {
+    store.create({ name: 'Team' });
+    const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
+    withCharter('team', charter({ external: 'auto' }));
+    const without = await launcher.launch({ sessionId: 'D1', workingDirectory: home, label: 'communicator', projectId: 'team' });
+    expect(without.commandLine).not.toContain(`mcp__slack'`);
+    expect(without.commandLine).toContain('mcp__slack__*search*');
+    withCharter('team', charter({ external: 'auto', destinations: { slack: { channels: ['#eng'] } } }));
+    const withDest = await launcher.launch({ sessionId: 'D2', workingDirectory: home, label: 'communicator-2', projectId: 'team', roleKind: 'communicator' });
+    expect(withDest.commandLine).toMatch(/--allowedTools '[^']*mcp__slack[,']/);
+  });
+
   test('the communicator asks and gets a drafts folder', async () => {
     store.create({ name: 'Team' });
     withCharter('team', charter());

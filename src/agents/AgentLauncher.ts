@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { type ApprovalMode, findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
+import { type ApprovalMode, findMemberBySessionId, hasDestinations, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -500,7 +500,8 @@ export default class AgentLauncher {
     return {
       mode,
       allowDirs,
-      ...(charter ? { external: { communicator, external: charter.external, tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
+      // `auto` holds only for destinations the user approved; without any, the user is asked each time.
+      ...(charter ? { external: { communicator, external: charter.external === 'auto' && hasDestinations(charter.destinations) ? 'auto' as const : 'ask' as const, tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
     };
   }
 

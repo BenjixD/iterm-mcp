@@ -1,5 +1,5 @@
 // The approved team of a project (its charter): built from a template, and the state of its members.
-import { type Charter, type CharterMemberState, type Member, ProjectStore, type ResumeInfo } from '../projects/index.js';
+import { type Charter, type CharterMemberState, describeDestinationChanges, type Member, ProjectStore, type ResumeInfo } from '../projects/index.js';
 import type { Template, TemplateMember } from './format.js';
 
 /** What a draft changed against the template it was copied from, one short phrase each. */
@@ -30,6 +30,7 @@ function describeChanges(base: Template, draft: Template): string[] {
   }
   if (base.externalTools.join() !== draft.externalTools.join()) changes.push(`external-tools: ${base.externalTools.join(', ') || 'none'} → ${draft.externalTools.join(', ') || 'none'}`);
   if (base.externalRead.join() !== draft.externalRead.join()) changes.push(`external-read: ${base.externalRead.join(', ') || 'none'} → ${draft.externalRead.join(', ') || 'none'}`);
+  changes.push(...describeDestinationChanges(base.destinations, draft.destinations));
   return changes;
 }
 
@@ -43,6 +44,7 @@ export function buildCharter(template: Template, base?: Template, approvedAt: st
     external: template.external,
     externalTools: template.externalTools,
     externalRead: template.externalRead,
+    ...(Object.keys(template.destinations).length ? { destinations: template.destinations } : {}),
     ...(template.rules ? { rules: template.rules } : {}),
     ...(changes.length ? { changes } : {}),
     approvedAt,

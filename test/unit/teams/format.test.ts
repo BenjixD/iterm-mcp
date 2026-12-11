@@ -12,7 +12,7 @@ describe('shipped templates', () => {
   test.each(readdirSync(SHIPPED).filter(f => f.endsWith('.md')))('%s parses with no errors and no warnings', file => {
     const parsed = parseTemplate(readFileSync(join(SHIPPED, file), 'utf8'));
     expect(parsed.errors).toEqual([]);
-    expect(parsed.warnings).toEqual([]);
+    expect(parsed.warnings.filter(w => !/is still a placeholder/.test(w))).toEqual([]);
     expect(parsed.template!.members.length).toBeGreaterThan(0);
   });
 
@@ -29,7 +29,7 @@ describe('shipped templates', () => {
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
     expect(byId['watcher']).toMatchObject({ kind: 'watcher', agent: 'opencode' });
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
-    expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian.');
+    expect(template!.rules).toContain('Only the communicator posts to Slack or Atlassian');
   });
 
   test('solo-review has an on-demand reviewer', () => {
@@ -144,5 +144,40 @@ describe('approval is required', () => {
   test('a template without approval is an error, so a typo cannot loosen permissions', () => {
     const errors = parseTemplate('---\nformat: 1\nname: t\naproval: approve-all\n---\n## a\nrole: x\n').errors;
     expect(errors).toEqual(['line 5: approval is required: approve-all, orchestrator-only, everywhere']);
+  });
+});
+
+describe('destinations', () => {
+  const body = '## communicator\nrole: Posts\n';
+
+  test('slack, jira, confluence and github keys are read into per-service destinations', () => {
+    const { template, errors } = parseTemplate(head([
+      'slack-channels: #eng, #ops', 'slack-dm: yes', 'slack-threads-only: no', 'jira-site: acme.atlassian.net', 'jira-project: ABC', 'jira-epic: ABC-12',
+      'jira-issue-types: Task, Bug', 'jira-may: create, comment', 'confluence-space: ENG', 'confluence-may: create', 'github-repo: acme/api', 'github-comments: yes',
+    ].map(l => `${l}\n`).join('')) + body);
+    expect(errors).toEqual([]);
+    expect(template!.destinations).toEqual({
+      slack: { channels: ['#eng', '#ops'], dm: true, 'threads-only': 'no' },
+      jira: { site: 'acme.atlassian.net', project: 'ABC', epic: 'ABC-12', 'issue-types': ['Task', 'Bug'], may: ['create', 'comment'] },
+      confluence: { space: 'ENG', may: ['create'] },
+      github: { repo: 'acme/api', comments: true },
+    });
+  });
+
+  test('a field the service does not have, a bad yes/no and a bad "may" are errors with their line', () => {
+    const { errors, template } = parseTemplate(head('slack-channel: #eng\nslack-dm: maybe\njira-may: create, delete\n') + body);
+    expect(template).toBeUndefined();
+    expect(errors).toEqual([
+      'line 6: slack-channel: slack has channels, dm, threads-only (not "channel")',
+      'line 7: slack-dm must be yes or no (not "maybe")',
+      'line 8: jira-may is some of create, comment, transition, link (not "delete")',
+    ]);
+  });
+
+  test('a <placeholder> or an empty value allows nothing, and none is the default', () => {
+    const { template, warnings } = parseTemplate(head('slack-channels: <channels>\njira-project:\n') + body);
+    expect(template!.destinations).toEqual({});
+    expect(warnings).toEqual(['line 6: slack-channels is still a placeholder, so it allows nothing']);
+    expect(parseTemplate(head() + body).template!.destinations).toEqual({});
   });
 });

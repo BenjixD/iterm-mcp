@@ -90,3 +90,21 @@ describe('TEAM.md of a project with a charter', () => {
     expect(text).toContain('needs no extra yes from the user (`external: auto`)');
   });
 });
+
+describe('destinations in the charter section', () => {
+  const render = (destinations?: Parameters<typeof buildCharter>[0]['destinations']) => {
+    const project = store.create({ name: 'D', orchestratorSessionId: 'ORCH', charter: buildCharter({ ...fullTeam(), destinations: destinations ?? {} }) });
+    return renderTeamFile(store.get(project.id)!, store.teamFilePath(project.id));
+  };
+
+  test('none approved: the communicator only drafts', () => {
+    expect(render()).toContain('- none approved: the communicator only drafts, nothing is posted.');
+  });
+
+  test('approved ones are listed per service', () => {
+    const text = render({ slack: { channels: ['#eng'], dm: false }, jira: { epic: 'ABC-12' } });
+    expect(text).toContain('- Slack: channels #eng; dm no');
+    expect(text).toContain('- Jira: epic ABC-12');
+    expect(text).not.toContain('none approved');
+  });
+});
