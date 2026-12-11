@@ -3,7 +3,7 @@
 import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { membersOf, ProjectStore } from '../projects/index.js';
 import { defaultHome, hiddenRemindersEnabled, writeFileAtomic } from '../shared/index.js';
 import { postOpencodeSynthetic } from '../agents/index.js';
@@ -12,7 +12,8 @@ import { EventLog } from '../events/index.js';
 import { AgentPanes, defaultRunner, type OutgoingMessage, PaneRead, readPanes, type SendResult, SessionManager } from '../terminal/index.js';
 import type { CreateRemoteGateway, DaemonInfo, RemoteGateway } from '../protocol/index.js';
 import { createRemoteGateway } from './remote.js';
-import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo } from './daemonClient.js';
+import { BuildWatch, buildFingerprint } from './buildStamp.js';
+import { daemonInfoPath, pidAlive, pingDaemon, readDaemonInfo, spawnDaemon } from './daemonClient.js';
 import { createA2AServer } from './server.js';
 import type { A2AServer } from './server.js';
 
@@ -20,20 +21,37 @@ import type { A2AServer } from './server.js';
  * The A2A daemon (bin iterm-mcp-a2a): one process per $ITERM_MCP_HOME, on
  * loopback only. It serves the A2A and executor APIs, hosts the remote
  * gateway, runs the pane monitor, and is the only writer of tasks. It records
- * itself in $ITERM_MCP_HOME/a2a/daemon.json and exits after IDLE_MS idle;
- * daemonClient.ts starts it on demand.
+ * itself in $ITERM_MCP_HOME/a2a/daemon.json and exits after IDLE_MS idle
+ * (ITERM_MCP_A2A_IDLE_MS; 0 never) and when its build on disk has been
+ * replaced; daemonClient.ts starts it on demand.
  */
 
 const IDLE_MS = 30 * 60 * 1000;
 const IDLE_CHECK_MS = 60 * 1000;
+const BUILD_CHECK_MS = 10 * 1000;
 const DEFAULT_MONITOR_POLL_MS = 4_000;
 
 export interface DaemonOptions {
   home?: string;
   /** Else ITERM_MCP_A2A_PORT, else the port of the last daemon if free, else any free port. */
   port?: number;
+  /** Idle time before the daemon exits; 0 never. Default ITERM_MCP_A2A_IDLE_MS, else 30 min. */
   idleMs?: number;
   idleCheckMs?: number;
+  /**
+   * Fingerprint of the code on disk, compared every buildCheckMs. When it has
+   * changed and stayed the same across two checks, the daemon stops (once no
+   * request is open) so the next call starts the new build. Default: the .js
+   * files next to this one's parent folder (build/); `false` never looks.
+   */
+  buildFingerprint?: (() => string | undefined) | false;
+  buildCheckMs?: number;
+  /**
+   * Starts the daemon again after a restart on a new build, when it still has
+   * a reason to run (idleMs 0, followed remote tasks, live members). Default:
+   * the detached process of daemonClient; `false` starts none.
+   */
+  respawn?: ((home: string, env: NodeJS.ProcessEnv) => void) | false;
   createGateway?: CreateRemoteGateway;
   /** True while a project still has live members. Default: an agent pane of a project is open in iTerm. */
   liveMembers?: () => Promise<boolean>;
@@ -154,6 +172,21 @@ const opencodeHidden: NonNullable<MonitorDeps['deliverHidden']> = async (agent, 
   return true;
 };
 
+/** The idle time of ITERM_MCP_A2A_IDLE_MS in ms (0 never), or undefined if unset or not a number of at least 0. */
+export function parseIdleMs(raw: string | undefined): { value?: number; invalid?: boolean } {
+  if (raw === undefined || raw.trim() === '') return {};
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? { value: n } : { invalid: true };
+}
+
+function resolveIdleMs(option: number | undefined): number {
+  if (option !== undefined) return option;
+  const raw = process.env.ITERM_MCP_A2A_IDLE_MS;
+  const { value, invalid } = parseIdleMs(raw);
+  if (invalid) console.error(`[iterm-mcp-a2a] ignoring ITERM_MCP_A2A_IDLE_MS=${JSON.stringify(raw)} (want milliseconds, 0 to never exit); using ${IDLE_MS}`);
+  return value ?? IDLE_MS;
+}
+
 function positiveNumber(value: string | undefined): number | undefined {
   const n = Number(value);
   return value !== undefined && Number.isFinite(n) && n > 0 ? n : undefined;
@@ -215,6 +248,24 @@ function startIdleWatch(isBusy: () => Promise<boolean>, stop: () => Promise<void
   return timer;
 }
 
+/** Calls `onChange` at every check where `watch` reports a new build. */
+function startBuildWatch(watch: BuildWatch, onChange: () => Promise<void>, checkMs: number): NodeJS.Timeout {
+  let checking = false;
+  const timer = setInterval(async () => {
+    if (checking) return;
+    checking = true;
+    try {
+      if (watch.changed()) await onChange();
+    } catch (error) {
+      console.error(`[iterm-mcp-a2a] build check failed: ${(error as Error).message}`);
+    } finally {
+      checking = false;
+    }
+  }, checkMs);
+  timer.unref();
+  return timer;
+}
+
 /** Listens on the preferred port, or on any free one if that one is taken and was not asked for explicitly. */
 async function listen(server: A2AServer, home: string, options: DaemonOptions): Promise<number> {
   const { port: wanted, explicit } = preferredPort(home, options);
@@ -242,6 +293,7 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
   let server: A2AServer | undefined;
   let timer: NodeJS.Timeout | undefined;
   let monitorTimer: NodeJS.Timeout | undefined;
+  let buildTimer: NodeJS.Timeout | undefined;
   try {
     const projects = new ProjectStore(home);
     const events = new EventLog(home);
@@ -268,7 +320,8 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     await gateway.resume().catch(error => console.error(`[iterm-mcp-a2a] could not resume followed tasks: ${(error as Error).message}`));
 
     const liveMembers = options.liveMembers ?? (() => defaultLiveMembers(projects));
-    const idleMs = options.idleMs ?? IDLE_MS;
+    const idleMs = resolveIdleMs(options.idleMs);
+    let respawnOnStop = false;
     let stopping: Promise<void> | undefined;
     let finish!: () => void;
     const done = new Promise<void>(resolve => { finish = resolve; });
@@ -277,11 +330,19 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
       stopping ??= (async () => {
         if (timer) clearInterval(timer);
         if (monitorTimer) clearInterval(monitorTimer);
+        if (buildTimer) clearInterval(buildTimer);
         await gateway!.stop().catch(() => undefined);
         await server!.close();
         if (readDaemonInfo(home)?.pid === process.pid) rmSync(daemonInfoPath(home), { force: true });
         rmSync(join(dir, 'daemon.lock'), { force: true });
         startedHere.delete(home);
+        if (respawnOnStop && options.respawn !== false) {
+          try {
+            (options.respawn ?? spawnDaemon)(home, process.env);
+          } catch (error) {
+            console.error(`[iterm-mcp-a2a] could not start the new build: ${(error as Error).message}`);
+          }
+        }
         finish();
       })();
       return stopping;
@@ -293,12 +354,27 @@ export async function startDaemon(options: DaemonOptions = {}): Promise<Daemon> 
     }
 
     const isBusy = async () => server!.busy() > 0 || gateway!.following() > 0 || await liveMembers();
-    timer = startIdleWatch(isBusy, stop, { idleMs, checkMs: options.idleCheckMs ?? IDLE_CHECK_MS, now });
+    if (idleMs > 0) timer = startIdleWatch(isBusy, stop, { idleMs, checkMs: options.idleCheckMs ?? IDLE_CHECK_MS, now });
+
+    if (options.buildFingerprint !== false) {
+      const fingerprint = options.buildFingerprint ?? (() => buildFingerprint(fileURLToPath(new URL('..', import.meta.url))));
+      const restartOnNewBuild = async () => {
+        if (server!.busy() > 0) return;
+        // Panes and followed tasks still need the monitor and the followers: start the new build now, not at the next call.
+        const stay = idleMs === 0 || gateway!.following() > 0 || await liveMembers();
+        if (server!.busy() > 0 || stopping) return;
+        respawnOnStop = stay;
+        console.error(`[iterm-mcp-a2a] the build changed on disk, stopping${respawnOnStop ? ' and starting the new one' : ''}`);
+        await stop();
+      };
+      buildTimer = startBuildWatch(new BuildWatch(fingerprint, fingerprint()), restartOnNewBuild, options.buildCheckMs ?? BUILD_CHECK_MS);
+    }
 
     return { info, server, gateway, done, stop };
   } catch (error) {
     if (timer) clearInterval(timer);
     if (monitorTimer) clearInterval(monitorTimer);
+    if (buildTimer) clearInterval(buildTimer);
     await gateway?.stop().catch(() => undefined);
     await server?.close().catch(() => undefined);
     rmSync(join(dir, 'daemon.lock'), { force: true });
