@@ -96,7 +96,8 @@ export function noteCompleted(project: Project, label: string, store: ProjectSto
   }
 }
 
-const command = (resume: ResumeInfo): string => resume.agent === 'opencode' ? `opencode --session ${resume.sessionId}` : `claude --resume "${resume.sessionId}"`;
+const quoted = (text: string): string => /^[\w.:-]+$/.test(text) ? text : `'${text.replace(/'/g, `'\\''`)}'`;
+const command = (resume: ResumeInfo): string => resume.agent === 'opencode' ? `opencode --session ${quoted(resume.sessionId)}` : `claude --resume ${quoted(resume.sessionId)}`;
 
 /** One sentence: the first line of the result, cut. */
 const oneSentence = (text: string | undefined): string | undefined => {
@@ -158,17 +159,29 @@ export async function retireIfDue(project: Project, member: Member, getContext: 
     ...(summary ? { summary } : {}),
   };
 
-  const closeProblem = await (deps.closePane ?? closePane)(member.sessionId);
-  if (closeProblem) return block(`its pane could not be closed (${closeProblem})`);
+  // The git checks took seconds: look again before anything is closed.
+  const again = getContext();
+  if (!again.idle || again.openTasks > 0) return 'waiting';
+
+  const record = (state: 'retired' | 'active', info?: ResumeInfo): void => deps.store.updateCharter(project.id, charter => {
+    const entry = charter.members.find(m => m.id === member.label);
+    if (!entry) return;
+    entry.state = state;
+    if (info) entry.resume = info;
+    else delete entry.resume;
+  });
+  // Recorded first: if the server dies after the pane is gone, the way back is on disk.
+  record('retired', resume);
+  const closeProblem = await (deps.closePane ?? closePane)(member.sessionId).catch((error: unknown) => String(error));
+  if (closeProblem) {
+    record('active');
+    return block(`its pane could not be closed (${closeProblem})`);
+  }
 
   const kept = worktree ? await removeWorktree(member.label, worktree, cleanup) : undefined;
   deps.store.forgetAgentPanes([member.sessionId]);
   deps.store.removeMember(project.id, member.sessionId);
   dropMemberToken(project.id, member.label, deps.store.home);
-  deps.store.updateCharter(project.id, charter => {
-    const entry = charter.members.find(m => m.id === member.label);
-    if (entry) Object.assign(entry, { state: 'retired', resume });
-  });
   updatePending(deps.store, project.id, all => { delete all[member.label]; });
 
   const where = [worktree ? `branch ${worktree.branch}` : undefined, context.pr ? `PR ${context.pr}` : undefined].filter(Boolean).join(', ');

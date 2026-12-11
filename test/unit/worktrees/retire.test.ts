@@ -144,7 +144,7 @@ describe('retireIfDue', () => {
     clock += RETIRE_IDLE_MS;
     expect(await retireIfDue(project, m, idle(), deps())).toBe('retired');
     expect(store.get(project.id)!.charter!.members[0].resume).toMatchObject({ agent: 'claude', sessionId: 'Developer: coder-1 · Demo' });
-    expect(attention(project.id)[0]).toMatchObject({ reason: expect.stringContaining('claude --resume "Developer: coder-1 · Demo"') });
+    expect(attention(project.id)[0]).toMatchObject({ reason: expect.stringContaining("claude --resume 'Developer: coder-1 · Demo'") });
   });
 
   test('an opencode worker without a recorded session id is blocked: it could not be resumed', async () => {
@@ -190,6 +190,37 @@ describe('retireIfDue', () => {
     expect(closed).toEqual([]);
   });
 
+  test('looks again before closing: a task that arrived during the git checks stops the retire', async () => {
+    const { project, member: m } = setup({ worktree: false });
+    noteCompleted(project, 'coder-1', store, () => clock);
+    clock += RETIRE_IDLE_MS;
+    let asked = 0;
+    const context = (): RetireContext => ({ idle: true, openTasks: ++asked > 1 ? 1 : 0 });
+    expect(await retireIfDue(project, m, context, deps())).toBe('waiting');
+    expect(asked).toBe(2);
+    expect(closed).toEqual([]);
+    expect(store.get(project.id)!.charter!.members[0].state).toBe('active');
+    expect(pending(project.id)).toHaveProperty('coder-1');
+  });
+
+  test('records the way back on the charter before the pane is closed', async () => {
+    const { project, member: m } = setup({ worktree: false });
+    noteCompleted(project, 'coder-1', store, () => clock);
+    clock += RETIRE_IDLE_MS;
+    let seen: unknown;
+    const closePane = async () => { seen = store.get(project.id)!.charter!.members[0]; return undefined; };
+    expect(await retireIfDue(project, m, idle(), { ...deps(), closePane })).toBe('retired');
+    expect(seen).toMatchObject({ state: 'retired', resume: { agent: 'claude' } });
+  });
+
+  test('the resume command quotes a session name', async () => {
+    const { project, member: m } = setup({ worktree: false, agentSessionId: "it's $HOME" });
+    noteCompleted(project, 'coder-1', store, () => clock);
+    clock += RETIRE_IDLE_MS;
+    await retireIfDue(project, m, idle(), deps());
+    expect(attention(project.id)[0]).toMatchObject({ reason: expect.stringContaining(`claude --resume 'it'\\''s $HOME'`) });
+  });
+
   test('a pane that cannot be closed blocks it, with nothing recorded as retired', async () => {
     const { project, member: m } = setup({ worktree: false });
     noteCompleted(project, 'coder-1', store, () => clock);
@@ -197,6 +228,7 @@ describe('retireIfDue', () => {
     closeProblem = 'iTerm is busy';
     expect(await retireIfDue(project, m, idle(), deps())).toBe('blocked');
     expect(store.get(project.id)!.sessions).toHaveLength(1);
+    expect(store.get(project.id)!.charter!.members[0]).toEqual(expect.not.objectContaining({ resume: expect.anything() }));
     expect(store.get(project.id)!.charter!.members[0].state).toBe('active');
   });
 

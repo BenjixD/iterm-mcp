@@ -541,6 +541,14 @@ describe('retiring finished workers', () => {
     expect(asks).toEqual([]);
   });
 
+  test('a retire that is slow neither holds up the poll nor starts twice', async () => {
+    let started = 0;
+    const m = withRetire(() => { started++; return new Promise(() => undefined); });
+    await poll(m, 5_000);
+    await poll(m, 10_000);
+    expect(started).toBe(2);
+  });
+
   test('a failing retire does not stop the poll', async () => {
     const m = withRetire(async () => { throw new Error('boom'); });
     await expect(poll(m, 5_000)).resolves.toBeUndefined();

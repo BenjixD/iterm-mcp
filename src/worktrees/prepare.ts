@@ -21,6 +21,8 @@ export interface PrepareDeps {
   git?: Git;
   /** The project an entry registers in, to find the worktree its member already has. */
   project?: (projectId: string) => Project | undefined;
+  /** The name of another project whose member works in `path`, if any: its worktree is not taken over. */
+  usedBy?: (path: string, projectId: string | undefined) => string | undefined;
 }
 
 const firstLine = (text: string | undefined): string => (text ?? '').split('\n')[0].trim();
@@ -58,6 +60,9 @@ export async function prepareWorktreeWith<T extends WorktreeSpec>(entry: T, deps
   const subdirectory = relative(realPath(top.stdout.trim()), realPath(directory));
   const info: WorktreeInfo = { path, branch, repo };
   const workingDirectory = subdirectory ? join(path, subdirectory) : path;
+
+  const user = deps.usedBy?.(path, entry.projectId);
+  if (user) throw new Error(`${path} is the worktree of a member of ${user}, and so is branch ${branch}. Use another label.`);
 
   const listed = await listWorktrees(git, repo);
   if ('error' in listed) throw new Error(`Could not list the worktrees of ${repo}: ${listed.error}`);

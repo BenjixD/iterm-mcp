@@ -123,6 +123,9 @@ export default class WorkerMonitor {
   private taskStore?: Pick<TaskStore, 'list' | 'update'>;
   /** The reading seen on the last poll, per pane, for confirmation. */
   private lastKey = new Map<string, string>();
+  /** What the latest confirmed reading of each pane said, for a retire that is running while later polls go on. */
+  private latest = new Map<string, { idle: boolean; lastWorkAt?: number }>();
+  private retiring = new Set<string>();
 
   constructor(deps: MonitorDeps, options: MonitorOptions = {}) {
     this.deps = deps;
@@ -199,7 +202,10 @@ export default class WorkerMonitor {
     let changed = false;
     for (const agent of agents) {
       const observed = this.confirmedReading(agent.sessionId, reads, exitedPanes);
-      if (!observed) continue;
+      if (!observed) {
+        this.latest.delete(agent.sessionId);
+        continue;
+      }
       const { reading, approval } = observed;
 
       const pane = memory.panes[agent.sessionId] ?? {};
@@ -214,7 +220,9 @@ export default class WorkerMonitor {
       } catch {
         // The store or the pane failed this round; the next poll tries again.
       }
-      if (reading.state === 'idle' && approval === null) await this.retire(project, agent, pane).catch(() => undefined);
+      const idle = reading.state === 'idle' && approval === null;
+      this.latest.set(agent.sessionId, { idle, ...(pane.lastWorkAt !== undefined ? { lastWorkAt: pane.lastWorkAt } : {}) });
+      if (idle) this.startRetire(project, agent);
       memory.panes[agent.sessionId] = pane;
       if (JSON.stringify(pane) !== before) changed = true;
     }
@@ -222,12 +230,21 @@ export default class WorkerMonitor {
     return written;
   }
 
+  /** Retires run in the background (they wait on git), one at a time per pane, so a slow check never holds up the poll. */
+  private startRetire(project: Project, agent: Member): void {
+    if (this.retiring.has(agent.sessionId)) return;
+    this.retiring.add(agent.sessionId);
+    void this.retire(project, agent)
+      .catch(() => undefined)
+      .finally(() => this.retiring.delete(agent.sessionId));
+  }
+
   /** Retires a finished worker once it has been idle long enough; a failed round is tried again on the next poll. */
-  private async retire(project: Project, agent: Member, pane: PaneMemory): Promise<void> {
+  private async retire(project: Project, agent: Member): Promise<void> {
     if (agent.label === ORCHESTRATOR_LABEL || agent.sessionId === project.orchestratorSessionId) return;
     const context = (): RetireContext => ({
-      idle: true,
-      ...(pane.lastWorkAt !== undefined ? { lastWorkAt: pane.lastWorkAt } : {}),
+      idle: this.latest.get(agent.sessionId)?.idle ?? false,
+      ...(this.latest.get(agent.sessionId)?.lastWorkAt !== undefined ? { lastWorkAt: this.latest.get(agent.sessionId)!.lastWorkAt } : {}),
       ...retireContext(this.tasks(), project.id, agent.label, agent.sessionId),
     });
     if (this.deps.retire) await this.deps.retire(project, agent, context);

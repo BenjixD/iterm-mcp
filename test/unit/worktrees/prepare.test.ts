@@ -70,6 +70,12 @@ describe('prepareWorktreeWith', () => {
     await expect(prepareWorktreeWith({ workingDirectory: plain, label: 'coder-1', worktree: true })).rejects.toThrow(/not in a git repository/);
   });
 
+  test('does not take over the worktree of a member of another project', async () => {
+    const first = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true });
+    const usedBy = (path: string, projectId: string | undefined) => path === first.worktree!.path && projectId !== 'old' ? 'Old project' : undefined;
+    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'new' }, { usedBy })).rejects.toThrow(/worktree of a member of Old project/);
+  });
+
   test('fails without a label', async () => {
     await expect(prepareWorktreeWith({ workingDirectory: t.repo, worktree: true })).rejects.toThrow(/needs a label/);
   });
