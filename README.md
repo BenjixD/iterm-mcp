@@ -71,6 +71,7 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 | `ITERM_MCP_UNREAD_PUSHES`, `ITERM_MCP_UNREAD_SECS` | Unread tasks are reported to the orchestrator (`worker.attention` `unread`) after this many pointers (default 2) or seconds (default 600). |
 | `ITERM_MCP_MAX_WORKERS_PER_TAB`, `ITERM_MCP_MIN_WORKER_COLUMNS`, `ITERM_MCP_MIN_WORKER_ROWS` | When a tab is too cluttered to split further and workers go to a new window: more than this many workers (default 6) or a worker pane under this size (default 60x10). |
 | `ITERM_MCP_HIDDEN_REMINDERS=0` | Type every reminder into the pane, instead of giving Claude workers a Stop hook and opencode workers a hidden message. |
+| `ITERM_MCP_A2A_IDLE_MS` | How long the daemon stays up with nothing to do, in ms (default 1800000, 30 min). `0` keeps it running. A value that is not a number of at least 0 is ignored. Set it where the MCP server is started; a running daemon keeps the value it started with. Whatever the setting, the daemon restarts itself when its build on disk changes (see [A2A tasks](docs/a2a.md)). |
 
 ## Learn more
 

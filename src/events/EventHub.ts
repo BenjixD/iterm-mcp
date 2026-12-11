@@ -4,6 +4,7 @@ import { ProtocolError, type Server } from '@modelcontextprotocol/server';
 import EventLog, { LoggedEvent, Positions, decodeCursor, encodeCursor } from './EventLog.js';
 import { ProjectStore } from '../projects/index.js';
 import { ATTENTION_KINDS } from './types.js';
+import { eventPrompt, taskWakesOrchestrator } from './prompt.js';
 import { TASK_STATE_NAMES, TASK_STATES, type TaskState, toTaskStateName } from '../protocol/index.js';
 
 /**
@@ -24,6 +25,10 @@ const MIN_HEARTBEAT_MS = 5_000;
 const DEFAULT_HEARTBEAT_MS = 30_000;
 const MAX_HEARTBEAT_MS = 60_000;
 
+const PROMPT_PROPERTY = { type: 'string', description: 'Ready-made message for the orchestrator, added on delivery: a Code Mode automation can just `return { send: { prompt: input.event.data.prompt } }`.' };
+
+const FOR_ORCHESTRATOR_PROPERTY = { type: 'boolean', description: 'Only what the orchestrator must act on (see the event). Omit or false for all.' };
+
 const workerPayloadSchema = {
   type: 'object',
   properties: {
@@ -34,6 +39,7 @@ const workerPayloadSchema = {
     state: { type: 'string', description: 'The pane state when it was seen.' },
     reason: { type: 'string', description: 'Why it needs attention, or the prompt it shows.' },
     confidence: { type: 'string', enum: ['confirmed'] },
+    prompt: PROMPT_PROPERTY,
   },
   required: ['projectId', 'label', 'sessionId', 'kind', 'state', 'confidence'],
 };
@@ -64,6 +70,7 @@ const taskPayloadSchema = {
       items: { type: 'object', properties: { artifactId: { type: 'string' }, name: { type: 'string' } }, required: ['artifactId'] },
     },
     stalled: { type: 'boolean', description: 'The monitor flagged the task as stalled.' },
+    prompt: PROMPT_PROPERTY,
   },
   required: ['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by'],
 };
@@ -73,6 +80,7 @@ const inputSchema = {
   properties: {
     projectId: { type: 'string', description: 'Only this project\'s workers. Omit for every project.' },
     labels: { type: 'array', items: { type: 'string' }, description: 'Only these workers (by label).' },
+    forOrchestrator: { ...FOR_ORCHESTRATOR_PROPERTY, description: 'Accepted for symmetry: every worker.attention is for the orchestrator.' },
   },
 };
 
@@ -82,6 +90,7 @@ const taskInputSchema = {
     projectId: { type: 'string', description: 'Only this project\'s tasks. Omit for every project.' },
     labels: { type: 'array', items: { type: 'string' }, description: 'Only tasks sent by or assigned to these members (by label).' },
     states: { type: 'array', items: { type: 'string', enum: [...TASK_STATE_NAMES] }, description: 'Only changes that leave the task in one of these states, e.g. ["input-required","completed","failed","canceled"]. Omit for every state. Updates flagged stalled are always delivered.' },
+    forOrchestrator: { ...FOR_ORCHESTRATOR_PROPERTY, description: 'Only changes the orchestrator must act on: addressed to it (`to: "orchestrator"`), leaving the task in input-required, auth-required, completed, failed, canceled or rejected, or flagged stalled; never its own changes (`by: "orchestrator"`). Don\'t combine with `states`, which drops a worker\'s message to the orchestrator. Omit or false for all.' },
     withMessage: { type: 'boolean', description: 'Only changes that came with a message (a summary). Omit or false for all. Updates flagged stalled are always delivered.' },
   },
 };
@@ -128,7 +137,7 @@ export class EventHub {
 
 const StreamParams = z.object({
   name: z.string(),
-  arguments: z.object({ projectId: z.string().optional(), labels: z.array(z.string()).optional(), states: z.array(z.string()).optional(), withMessage: z.boolean().optional() }).passthrough().optional(),
+  arguments: z.object({ projectId: z.string().optional(), labels: z.array(z.string()).optional(), states: z.array(z.string()).optional(), withMessage: z.boolean().optional(), forOrchestrator: z.boolean().optional() }).passthrough().optional(),
   cursor: z.string().nullable().optional(),
   maxAgeMs: z.number().int().nonnegative().optional(),
   heartbeatMs: z.number().int().positive().optional(),
@@ -150,6 +159,7 @@ interface StreamFilter {
   labels?: string[];
   states?: string[];
   withMessage: boolean;
+  forOrchestrator: boolean;
 }
 
 /** Checks the params of an events/stream request against the known events, projects and states. */
@@ -163,7 +173,7 @@ function parseStreamRequest(hub: EventHub, raw: unknown): { params: StreamParams
   const states = params.arguments?.states?.map(state => state.toLowerCase().replace(/^task_state_/, '').replace('_', '-'));
   const unknownState = states?.find(state => !(TASK_STATE_NAMES as readonly string[]).includes(state));
   if (unknownState) throw new ProtocolError(INVALID_PARAMS, 'InvalidParams', { reason: `Unknown task state: ${unknownState}. Use one of ${TASK_STATE_NAMES.join(', ')}.` });
-  return { params, projectId, filter: { eventName: params.name, labels: params.arguments?.labels, states, withMessage: params.arguments?.withMessage === true } };
+  return { params, projectId, filter: { eventName: params.name, labels: params.arguments?.labels, states, withMessage: params.arguments?.withMessage === true, forOrchestrator: params.arguments?.forOrchestrator === true } };
 }
 
 /** Whether `event` is one the subscriber asked for. */
@@ -177,10 +187,18 @@ function matchesFilter(event: LoggedEvent, filter: StreamFilter): boolean {
       : labels.includes(String(event.data.label));
     if (!matchesLabel) return false;
   }
+  // forOrchestrator drops what the orchestrator need not act on (worker.attention is always for it).
+  if (filter.forOrchestrator && event.name === 'task.updated' && !taskWakesOrchestrator(event.data)) return false;
   // states and withMessage only narrow task.updated, and never hide a stalled flag.
   if (event.name !== 'task.updated' || event.data.stalled === true) return true;
   const stateMatches = !states || states.includes(toTaskStateName((event.data.status as { state: TaskState }).state));
   return stateMatches && (!withMessage || Boolean(event.data.summary));
+}
+
+/** The event's data plus the ready-made `prompt`; the log itself doesn't store it. */
+function withPrompt(event: LoggedEvent): Record<string, unknown> {
+  const prompt = eventPrompt(event.name, event.data);
+  return prompt === undefined ? event.data : { ...event.data, prompt };
 }
 
 /** Where a new stream starts reading: from its cursor if it has a valid one, else from now. */
@@ -247,7 +265,7 @@ export async function serveStream(hub: EventHub, raw: unknown, ctx: StreamContex
       for (const e of hub.log.after(id, positions[id])) {
         positions[id] = e.seq;
         // Every event carries a cursor; events of other types still move it on.
-        if (matchesFilter(e, filter)) await send('notifications/events/event', { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: e.data, cursor: encodeCursor(positions) });
+        if (matchesFilter(e, filter)) await send('notifications/events/event', { eventId: e.eventId, name: e.name, timestamp: e.timestamp, data: withPrompt(e), cursor: encodeCursor(positions) });
       }
     }
     if (Date.now() - lastSentAt >= heartbeatMs) await send('notifications/events/heartbeat', { cursor: encodeCursor(positions) });

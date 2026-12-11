@@ -30,7 +30,9 @@ Files, under `$ITERM_MCP_HOME/projects/<id>/`: `tasks/<taskId>.json` (one A2A Ta
 
 ## The daemon
 
-`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), keeps unread mail and points idle panes at it, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes.
+`iterm-mcp-a2a` (`build/a2a/daemon.js`, started by iterm-mcp when needed) is one process per home, listening on loopback only (`ITERM_MCP_A2A_PORT`, else a free port; recorded in `a2a/daemon.json`). It is the only writer of tasks, applies the rules (`tasks/TaskService.ts`), keeps unread mail and points idle panes at it, runs the pane monitor, follows remote tasks, and exits after 30 idle minutes (`ITERM_MCP_A2A_IDLE_MS`, in ms; `0` never; idle means no open request, no followed remote task and no live agent pane).
+
+**New build.** The daemon checks its own `build/*.js` (path, size, mtime) every 10 s. When they differ from what it started with and are the same at two checks in a row (so a `tsc` still writing is waited out), it stops once no request is open, whatever the idle setting, removing `daemon.json` and the lock. If it would have stayed up (idle setting `0`, followed remote tasks, or live agent panes) it starts the new build itself right away, with the same environment, so the pane monitor does not go quiet; otherwise the next task call starts it. Live panes and open remote tasks are read back from the project files on start (`gateway.resume()`).
 
 ## The A2A binding
 
