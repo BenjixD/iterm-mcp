@@ -157,6 +157,9 @@ describe('retireIfDue', () => {
 
   test('unpushed work blocks it: nothing closes, the orchestrator is told once, and it retires after the push', async () => {
     const { project, member: m } = setup({ agentSessionId: 'ses_abc' });
+    writeFileSync(join(m.worktree!.path, 'f.txt'), 'f');
+    git(m.worktree!.path, 'add', '.');
+    git(m.worktree!.path, 'commit', '-m', 'work');
     noteCompleted(project, 'coder-1', store, () => clock);
     clock += RETIRE_IDLE_MS;
 
@@ -172,7 +175,7 @@ describe('retireIfDue', () => {
     expect(await retireIfDue(project, m, idle(), deps())).toBe('blocked');
     expect(attention(project.id)).toHaveLength(1);
 
-    pushed(m.worktree!.path, m.worktree!.branch);
+    git(m.worktree!.path, 'push', '-u', 'origin', m.worktree!.branch);
     clock += 60_000;
     expect(await retireIfDue(project, m, idle(), deps())).toBe('retired');
     expect(closed).toEqual(['PANE-1']);

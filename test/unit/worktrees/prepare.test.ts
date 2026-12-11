@@ -45,10 +45,26 @@ describe('prepareWorktreeWith', () => {
     expect(out.worktree?.path).toBe(join(t.root, 'repo-wt', 'coder-1'));
   });
 
-  test('checks an existing branch out instead of creating it (a retired member coming back)', async () => {
+  const project = (id: string, sessions: unknown[] = []) => ({ id, sessions }) as unknown as Project;
+
+  test('never silently reuses a branch: an existing feat/<label> makes it feat/<project>-<label> at its own path', async () => {
     git(t.repo, 'branch', 'feat/coder-1');
-    const out = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true });
-    expect(git(out.worktree!.path, 'branch', '--show-current').trim()).toBe('feat/coder-1');
+    const out = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'demo' }, { project: id => project(id) });
+    expect(out.worktree).toEqual({ path: join(t.root, 'repo-wt', 'demo-coder-1'), branch: 'feat/demo-coder-1', repo: t.repo });
+    expect(git(out.worktree!.path, 'branch', '--show-current').trim()).toBe('feat/demo-coder-1');
+  });
+
+  test('a path held by an earlier worktree also moves to the second name, and a second launch of the same label fails', async () => {
+    const first = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'a' }, { project: id => project(id) });
+    const second = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'b' }, { project: id => project(id) });
+    expect(first.worktree!.branch).toBe('feat/coder-1');
+    expect(second.worktree!.branch).toBe('feat/b-coder-1');
+    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'b' }, { project: id => project(id) })).rejects.toThrow(/No worktree for coder-1: .*in use.*in use/);
+  });
+
+  test('without a project there is no second name: it fails and says why', async () => {
+    git(t.repo, 'branch', 'feat/coder-1');
+    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true })).rejects.toThrow(/branch feat\/coder-1 exists.*no second name/);
   });
 
   test('a resume names the branch to check out', async () => {
@@ -58,39 +74,27 @@ describe('prepareWorktreeWith', () => {
     expect(out.worktree?.branch).toBe('work/x');
   });
 
-  test('fails with the reason when the branch is checked out elsewhere', async () => {
-    const other = t.addWorktree('elsewhere');
-    git(other.path, 'checkout', '-b', 'feat/coder-1');
-    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true })).rejects.toThrow(/already (checked out|used by worktree)/);
-  });
-
   test('fails outside a git repository', async () => {
     const plain = join(t.root, 'plain');
     mkdirSync(plain);
     await expect(prepareWorktreeWith({ workingDirectory: plain, label: 'coder-1', worktree: true })).rejects.toThrow(/not in a git repository/);
   });
 
-  test('does not take over the worktree of a member of another project', async () => {
-    const first = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true });
-    const usedBy = (path: string, projectId: string | undefined) => path === first.worktree!.path && projectId !== 'old' ? 'Old project' : undefined;
-    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'new' }, { usedBy })).rejects.toThrow(/worktree of a member of Old project/);
-  });
-
   test('fails without a label', async () => {
     await expect(prepareWorktreeWith({ workingDirectory: t.repo, worktree: true })).rejects.toThrow(/needs a label/);
   });
 
-  test('fails when the path is taken by something that is not a worktree', async () => {
+  test('a path taken by something that is not a worktree is not used', async () => {
     mkdirSync(join(t.root, 'repo-wt', 'coder-1'), { recursive: true });
-    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true })).rejects.toThrow(/not a worktree/);
+    await expect(prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true })).rejects.toThrow(/repo-wt\/coder-1 is in use/);
   });
 
-  test('a worktree left by an earlier launch of the same label is reused', async () => {
+  test('a member whose recorded worktree directory is gone gets it back on its own branch', async () => {
     const first = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true });
-    writeFileSync(join(first.workingDirectory, 'wip.txt'), 'dirty');
-    const again = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true });
+    git(t.repo, 'worktree', 'remove', first.worktree!.path);
+    const again = await prepareWorktreeWith({ workingDirectory: t.repo, label: 'coder-1', worktree: true, projectId: 'p' }, { project: () => project('p', [{ label: 'coder-1', worktree: first.worktree }]) });
     expect(again.worktree).toEqual(first.worktree);
-    expect(existsSync(join(first.workingDirectory, 'wip.txt'))).toBe(true);
+    expect(git(again.worktree!.path, 'branch', '--show-current').trim()).toBe('feat/coder-1');
   });
 
   test('a member that has a recorded worktree reuses it and never runs worktree add (a relaunch keeps a dirty tree)', async () => {

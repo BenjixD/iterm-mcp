@@ -38,7 +38,7 @@ code yourself (a worker, or a read-only subagent, does).
      do and what done looks like; it may point at the brief. The server checks
      the agent came up and sends it the task, which covers steps 4 and 5. For
      a team's member pass `member: "<id>"` (its model, command and brief come
-     from the charter), and `worktree: true` for its own git worktree and branch.
+     from the charter), and `worktree: true` for its own git worktree and branch (`feat/<label>`, or `feat/<project>-<label>` if that is taken).
    - Shell: `create_session` (`workers: 1`, same placement options), then
      `write_to_terminal` to `cd` and run the command, then
      `add_session_to_project` with `kind: "shell"` if there's a project.

@@ -1,7 +1,6 @@
 // Worktrees of members: creating them at launch, removing them when a member ends, retiring finished workers.
 import { type Member, type Project, ProjectStore, type WorktreeInfo } from '../projects/index.js';
 import { removeWorktree } from './cleanup.js';
-import { realPath } from './git.js';
 import { prepareWorktreeWith, type WorktreeSpec } from './prepare.js';
 import { noteCompleted } from './retire.js';
 
@@ -22,9 +21,7 @@ export interface WorktreeReport {
  */
 export function prepareWorktree<T extends WorktreeSpec>(entry: T): Promise<Omit<T, 'worktree'> & { worktree?: WorktreeInfo }> {
   const store = new ProjectStore();
-  const usedBy = (path: string, projectId: string | undefined) => store.list()
-    .find(project => project.id !== projectId && project.sessions.some(member => member.worktree && realPath(member.worktree.path) === realPath(path)))?.name;
-  return prepareWorktreeWith(entry, { project: id => store.get(id), usedBy });
+  return prepareWorktreeWith(entry, { project: id => store.get(id) });
 }
 
 /**

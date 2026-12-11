@@ -43,11 +43,33 @@ export async function worktreeBlocker(worktree: WorktreeInfo, options: CleanupOp
   const head = await git(worktree.path, ['rev-parse', 'HEAD']);
   if (!head.ok) return `could not read its HEAD: ${head.error}`;
   const remote = await git(worktree.path, ['ls-remote', '--heads', 'origin', worktree.branch]);
+  const pushed = remote.ok ? remote.stdout.split('\n').map(line => line.split('\t')).find(([, ref]) => ref === `refs/heads/${worktree.branch}`)?.[0] : undefined;
+  if (pushed && pushed === head.stdout.trim()) return undefined;
+  if (await mergedIntoDefault(git, worktree.path)) return undefined;
   if (!remote.ok) return `could not ask origin about ${worktree.branch}: ${remote.error}`;
-  const pushed = remote.stdout.split('\n').map(line => line.split('\t')).find(([, ref]) => ref === `refs/heads/${worktree.branch}`)?.[0];
   if (!pushed) return `branch ${worktree.branch} is not on origin: push it`;
-  if (pushed !== head.stdout.trim()) return `origin's ${worktree.branch} is not at the worktree's HEAD: push it`;
-  return undefined;
+  return `origin's ${worktree.branch} is not at the worktree's HEAD: push it`;
+}
+
+/**
+ * Whether everything on HEAD is already in origin's default branch (merged, and
+ * the branch since deleted there): HEAD is an ancestor of it, or every commit
+ * of HEAD has a patch-equivalent in it (`git cherry`, which sees a rebase merge
+ * but not a squash). Refreshes that one branch first; if that fails, the local
+ * remote-tracking ref is used, which can only be older, so it errs towards keeping.
+ */
+async function mergedIntoDefault(git: Git, path: string): Promise<boolean> {
+  const symbolic = await git(path, ['symbolic-ref', '--short', 'refs/remotes/origin/HEAD']);
+  const candidates = symbolic.ok && symbolic.stdout.trim() ? [symbolic.stdout.trim()] : ['origin/main', 'origin/master'];
+  for (const upstream of candidates) {
+    if (!(await git(path, ['rev-parse', '--verify', '--quiet', upstream])).ok) continue;
+    await git(path, ['fetch', '--quiet', 'origin', upstream.replace(/^origin\//, '')]);
+    if ((await git(path, ['merge-base', '--is-ancestor', 'HEAD', upstream])).ok) return true;
+    const cherry = await git(path, ['cherry', upstream, 'HEAD']);
+    if (cherry.ok && !cherry.stdout.split('\n').some(line => line.startsWith('+'))) return true;
+    return false;
+  }
+  return false;
 }
 
 export interface CleanupOutcome {

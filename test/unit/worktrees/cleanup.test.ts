@@ -45,11 +45,60 @@ describe('removeWorktree', () => {
     expect(existsSync(wt.path)).toBe(true);
   });
 
-  test('keeps a branch that was never pushed', async () => {
+  test('keeps a branch with commits that was never pushed', async () => {
     const wt = t.addWorktree('coder-1');
+    writeFileSync(join(wt.path, 'b.txt'), 'b\n');
+    git(wt.path, 'add', '.');
+    git(wt.path, 'commit', '-m', 'work');
     const outcome = await removeWorktree('coder-1', wt);
     expect(outcome.removed).toBe(false);
     expect(outcome.reason).toMatch(/not on origin: push it/);
+  });
+
+  test('a branch with no commits of its own has nothing to lose', async () => {
+    const wt = t.addWorktree('coder-1');
+    expect((await removeWorktree('coder-1', wt)).removed).toBe(true);
+  });
+
+  describe('already merged into origin/main, branch gone from origin', () => {
+    test('a merge commit', async () => {
+      const wt = t.addWorktree('coder-1');
+      commitAndPush(wt.path, wt.branch);
+      git(t.repo, 'fetch', 'origin');
+      git(t.repo, 'merge', '--no-ff', '-m', 'merge', `origin/${wt.branch}`);
+      git(t.repo, 'push', 'origin', 'main');
+      git(t.repo, 'push', 'origin', '--delete', wt.branch);
+      expect((await removeWorktree('coder-1', wt)).removed).toBe(true);
+    });
+
+    test('a rebase merge (same patches, new commits)', async () => {
+      const wt = t.addWorktree('coder-1');
+      writeFileSync(join(wt.path, 'b.txt'), 'b\n');
+      git(wt.path, 'add', '.');
+      git(wt.path, 'commit', '-m', 'work');
+      const sha = git(wt.path, 'rev-parse', 'HEAD').trim();
+      writeFileSync(join(t.repo, 'other.txt'), 'o\n');
+      git(t.repo, 'add', '.');
+      git(t.repo, 'commit', '-m', 'other');
+      git(t.repo, 'cherry-pick', sha);
+      git(t.repo, 'push', 'origin', 'main');
+      expect((await removeWorktree('coder-1', wt)).removed).toBe(true);
+    });
+
+    test('commits that are not in main still keep it', async () => {
+      const wt = t.addWorktree('coder-1');
+      commitAndPush(wt.path, wt.branch);
+      git(wt.path, 'push', 'origin', '--delete', wt.branch);
+      const outcome = await removeWorktree('coder-1', wt);
+      expect(outcome.removed).toBe(false);
+      expect(outcome.reason).toMatch(/not on origin/);
+    });
+
+    test('never forces: an untracked file still keeps it', async () => {
+      const wt = t.addWorktree('coder-1');
+      writeFileSync(join(wt.path, 'wip.txt'), 'x');
+      expect((await removeWorktree('coder-1', wt)).removed).toBe(false);
+    });
   });
 
   test('keeps a branch with commits origin does not have', async () => {

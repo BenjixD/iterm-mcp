@@ -42,6 +42,7 @@ even if you started this skill yourself because the work looked finished.
    "coder-2: unpushed commits") and any repos left with uncommitted
    or unpushed work. A kept worktree is not lost: ask the worker (if it is
    still open) or the user to commit and push, then remove it with
-   `git worktree remove`. If its branch was squash-merged and deleted on origin,
-   the check can never pass: once the user confirms the work is merged, they
-   remove it by hand (`git worktree remove <path>`).
+   `git worktree remove`. A branch merged with a merge commit or a
+   rebase counts as pushed. If it was squash-merged and deleted on origin, the
+   check can't see it: once the user confirms the work is merged, they remove it
+   by hand (`git worktree remove <path>`).
