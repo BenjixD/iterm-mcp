@@ -30,7 +30,7 @@ describe('buildCharter', () => {
     expect(charter.changes).toBeUndefined();
     expect(charter.members).toHaveLength(9);
     expect(charter.members.every(m => m.state === 'planned')).toBe(true);
-    expect(charter.members.find(m => m.id === 'coder-1')).toMatchObject({ kind: 'developer', agent: 'claude', worktree: true, context: expect.stringContaining('Own only the files') });
+    expect(charter.members.find(m => m.id === 'coder-1')).toMatchObject({ kind: 'developer', worktree: true, context: expect.stringContaining('Own only the files') });
   });
 
   test('a draft records what it changed against the installed template', () => {
@@ -44,7 +44,7 @@ describe('buildCharter', () => {
   test('a fallback to Claude shows as a change', () => {
     const base = template('full-team');
     const draft = parseTemplate(shipped('full-team').replace(/## research-adversary\n([\s\S]*?)model: openai\/gpt-5.6-sol\nagent: opencode\n/, '## research-adversary\n$1')).template!;
-    expect(buildCharter(draft, base).changes).toEqual(['research-adversary model: openai/gpt-5.6-sol → default', 'research-adversary agent: opencode → claude']);
+    expect(buildCharter(draft, base).changes).toEqual(['research-adversary model: openai/gpt-5.6-sol → default', 'research-adversary agent: opencode → default']);
   });
 });
 

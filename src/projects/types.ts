@@ -61,7 +61,8 @@ export interface CharterMember {
   kind?: RoleKind;
   /** Absent: the default worker model. */
   model?: string;
-  agent: AgentCommand;
+  /** Absent: launch_agents' default (`$ITERM_MCP_AGENT_COMMAND`, else the orchestrator's own CLI). */
+  agent?: AgentCommand;
   worktree: boolean;
   /** Ids this member reviews or challenges. */
   checks: string[];

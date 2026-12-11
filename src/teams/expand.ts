@@ -42,7 +42,7 @@ export function expandMember<T extends MemberSpec>(entry: T, project?: Project):
     role,
     roleKind: entry.roleKind ?? member.kind,
     model: entry.model ?? member.model,
-    command: entry.command ?? member.agent,
+    ...(entry.command ?? member.agent ? { command: entry.command ?? member.agent } : {}),
     worktree: entry.worktree ?? member.worktree,
     approval: entry.approval ?? charter.approval,
     ...(resume ? { resume } : {}),

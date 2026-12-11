@@ -14,7 +14,8 @@ export interface TemplateMember {
   kind?: RoleKind;
   /** Absent: the team's `model`, else the default worker model. */
   model?: string;
-  agent: (typeof AGENTS)[number];
+  /** Absent: the launch default. Set by `agent:`, or opencode when the model is not Anthropic's. */
+  agent?: (typeof AGENTS)[number];
   worktree: boolean;
   /** Ids it reviews or challenges (a group id is expanded to its members). */
   checks: string[];
@@ -174,13 +175,14 @@ export function parseTemplate(source: string): ParseResult {
       kind = inferRoleKind(id);
     }
     const agentField = section.fields.get('agent');
-    let agent: TemplateMember['agent'] = 'claude';
+    let agent: TemplateMember['agent'];
     if (agentField?.value) {
       if (!(AGENTS as readonly string[]).includes(agentField.value)) fail(agentField.line, `agent must be ${AGENTS.join(' or ')} (not "${agentField.value}")`);
       else agent = agentField.value as TemplateMember['agent'];
     }
     const modelField = section.fields.get('model');
     const model = modelField?.value || teamModel || undefined;
+    if (!agent && model && !isAnthropicModel(model)) agent = 'opencode';
     if (agent === 'claude' && model && !isAnthropicModel(model)) {
       fail(modelField?.line ?? line, `agent claude can't run "${model}": use agent: opencode for a non-Anthropic model`);
     }
@@ -201,7 +203,7 @@ export function parseTemplate(source: string): ParseResult {
         role: role?.value ?? '',
         ...(kind ? { kind } : {}),
         ...(model ? { model } : {}),
-        agent,
+        ...(agent ? { agent } : {}),
         worktree: worktreeField?.value === 'yes',
         checks: list(checksField?.value),
         start: startField?.value === 'on-demand' ? 'on-demand' : 'now',

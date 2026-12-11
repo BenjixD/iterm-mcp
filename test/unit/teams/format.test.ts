@@ -22,7 +22,8 @@ describe('shipped templates', () => {
       'coder-1', 'coder-2', 'coder-3', 'researcher', 'research-adversary', 'communicator', 'reviewer-1', 'reviewer-2', 'watcher',
     ]);
     const byId = Object.fromEntries(template!.members.map(m => [m.id, m]));
-    expect(byId['coder-2']).toMatchObject({ kind: 'developer', agent: 'claude', worktree: true, role: expect.stringContaining('work package') });
+    expect(byId['coder-2']).toMatchObject({ kind: 'developer', worktree: true, role: expect.stringContaining('work package') });
+    expect(byId['coder-2'].agent).toBeUndefined();
     expect(byId['coder-2'].context).toContain('Own only the files your task lists');
     expect(byId['reviewer-2']).toMatchObject({ model: 'openai/gpt-5.6-sol', agent: 'opencode', checks: ['coder-1', 'coder-2', 'coder-3'] });
     expect(byId['research-adversary']).toMatchObject({ kind: 'research', checks: ['researcher'] });
@@ -38,11 +39,12 @@ describe('shipped templates', () => {
 });
 
 describe('parseTemplate', () => {
-  test('defaults: retire close, external ask, slack and atlassian, claude, no worktree', () => {
+  test('defaults: retire close, external ask, slack and atlassian, no agent (the launch default), no worktree', () => {
     const { template, errors } = parseTemplate(`${head()}## a\nrole: does a\n`);
     expect(errors).toEqual([]);
     expect(template).toMatchObject({ approval: 'orchestrator-only', retire: 'close', external: 'ask', externalTools: ['slack', 'atlassian'], externalRead: [] });
-    expect(template!.members[0]).toMatchObject({ id: 'a', agent: 'claude', worktree: false, start: 'now', checks: [], context: '' });
+    expect(template!.members[0]).toMatchObject({ id: 'a', worktree: false, start: 'now', checks: [], context: '' });
+    expect(template!.members[0].agent).toBeUndefined();
   });
 
   test('the team model is the default for members, and a member can override it', () => {
@@ -92,9 +94,14 @@ describe('parseTemplate', () => {
     });
 
     test('agent claude with a non-Anthropic model', () => {
-      expect(errorsOf(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 9: agent claude can\'t run "openai/gpt-5.6-sol": use agent: opencode for a non-Anthropic model']);
+      expect(errorsOf(`${head()}## a\nrole: x\nagent: claude\nmodel: openai/gpt-5.6-sol\n`)).toEqual(['line 10: agent claude can\'t run "openai/gpt-5.6-sol": use agent: opencode for a non-Anthropic model']);
       expect(errorsOf(`${head()}## a\nrole: x\nagent: opencode\nmodel: openai/gpt-5.6-sol\n`)).toEqual([]);
-      expect(errorsOf(`${head('model: gpt-5.2\n')}## a\nrole: x\n`)).toHaveLength(1);
+    });
+
+    test('a non-Anthropic model without an agent line means opencode; no model means no agent', () => {
+      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: openai/gpt-5.6-sol\n`).template!.members[0].agent).toBe('opencode');
+      expect(parseTemplate(`${head('model: gpt-5.2\n')}## a\nrole: x\n`).template!.members[0].agent).toBe('opencode');
+      expect(parseTemplate(`${head()}## a\nrole: x\nmodel: claude-opus-4-5\n`).template!.members[0].agent).toBeUndefined();
     });
 
     test('bad values', () => {
