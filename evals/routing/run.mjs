@@ -170,8 +170,8 @@ function runOne(cli, scenario, n) {
     let allText = "";
     let cost = 0, finalText = "", buf = "", done = false, topSession = null;
     const usageByMessage = new Map();
-    // The whole run, subagents included (Claude Code reports it that way); ownInput is the orchestrator's alone.
-    const tokens = { input: 0, cacheRead: 0, output: 0, ownInput: 0 };
+    // The orchestrator's own (Claude Code's result.usage leaves subagents out; so does opencode's stream).
+    const tokens = { input: 0, cacheRead: 0, output: 0 };
     let resultUsage = null;
     const lines = [];
     const record = (label, kind, tool, input) => {
@@ -191,7 +191,6 @@ function runOne(cli, scenario, n) {
         tokens.input = (total.input_tokens ?? 0) + (total.cache_creation_input_tokens ?? 0) + (total.cache_read_input_tokens ?? 0);
         tokens.cacheRead = total.cache_read_input_tokens ?? 0;
         tokens.output = total.output_tokens ?? 0;
-        tokens.ownInput = sum(u => (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0));
         if (!cost) cost = sum(u => ((u.input_tokens ?? 0) * 5 + (u.cache_creation_input_tokens ?? 0) * 6.25 + (u.cache_read_input_tokens ?? 0) * 0.5 + (u.output_tokens ?? 0) * 25) / 1e6);
       }
       writeFileSync(trace, lines.join("\n"));
@@ -319,7 +318,7 @@ const md = [
   "",
   ...table,
   "",
-  "Input includes cached tokens. Claude Code's tokens and cost are for the whole run, subagents included; opencode's are the orchestrator's own session (its stream doesn't carry subagent sessions). A `*` after a step is the orchestrator's own Read/Grep/Glob/Bash; a `^` is a handoff (launch_agents, task_send, subagent).",
+  "Tokens are the orchestrator's own and input includes cached tokens. Cost is the whole run: for Claude Code it includes subagents, so delegating moves spend from the orchestrator's context to subagents; opencode's stream doesn't carry subagent sessions, so its cost is the orchestrator's only. A `*` after a step is the orchestrator's own Read/Grep/Glob/Bash; a `^` is a handoff (launch_agents, task_send, subagent).",
   "",
   "| Result | CLI | Scenario | Expect | Decision | Input | Output | Cost | Own work | Steps |",
   "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",

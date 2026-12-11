@@ -3,17 +3,20 @@
 //   yarn measure              build, then measure
 //   yarn measure --no-build   measure the current build/
 //   yarn measure --json       machine-readable output
+//   yarn measure --no-build --target <checkout>   measure another checkout or worktree (build it first)
 // Runs offline, without iTerm: the server gets a throwaway $ITERM_MCP_HOME, the
 // task replies come from TaskService with a fake pane, and pane-reading replies
 // come from the pure formatter functions.
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const root = join(dirname(fileURLToPath(import.meta.url)), '..');
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const targetAt = argv.indexOf('--target');
+const root = targetAt >= 0 ? resolve(argv[targetAt + 1]) : join(dirname(fileURLToPath(import.meta.url)), '..');
+const args = new Set(argv);
 const bytes = (s) => Buffer.byteLength(s, 'utf8');
 const rows = [];
 const add = (group, name, text, note = '') => rows.push({ group, name, bytes: text == null ? null : bytes(text), note });
