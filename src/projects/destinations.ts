@@ -21,7 +21,7 @@ export function isDestinationKey(key: string): boolean {
   return SERVICES.some(service => key.startsWith(`${service}-`));
 }
 
-const items = (value: string) => value.split(',').map(item => item.trim()).filter(Boolean);
+const items = (value: string) => value.split(',').map(item => item.trim()).filter(item => item && !/^<.*>$/.test(item));
 
 /**
  * The destinations in a front matter's fields. A value in `<angle brackets>` is a placeholder the orchestrator has
@@ -57,6 +57,7 @@ export function readDestinations(fields: Map<string, Field>, fail: (line: number
       if (bad) { fail(field.line, `${key} is some of ${kind.join(', ')} (not "${bad}")`); continue; }
       value = chosen;
     }
+    if (Array.isArray(value) && !value.length) continue;
     (out[service] ??= {})[name] = value;
   }
   return out;
@@ -64,24 +65,41 @@ export function readDestinations(fields: Map<string, Field>, fail: (line: number
 
 const show = (value: string | string[] | boolean) => typeof value === 'boolean' ? (value ? 'yes' : 'no') : Array.isArray(value) ? value.join(', ') : value;
 
-/** One line per service that has something: `Slack: channels #a, #b; dm yes`. */
+/** One line per service the user approved posting to: `Slack: channels #a, #b; dm yes`. */
 export function describeDestinations(destinations: Destinations | undefined): string[] {
+  const granted = grantedServices(destinations);
   return SERVICES.flatMap(service => {
     const fields = Object.entries(destinations?.[service] ?? {});
-    if (!fields.length) return [];
+    if (!granted.includes(service)) return [];
     return [`${service[0].toUpperCase()}${service.slice(1)}: ${fields.map(([name, value]) => `${name.replace('-', ' ')} ${show(value)}`).join('; ')}`];
   });
 }
 
-/** Is anything approved for posting? */
-export function hasDestinations(destinations: Destinations | undefined): boolean {
-  return describeDestinations(destinations).length > 0;
+/** What each service has granted: a place to post, not a limit (`dm: no`, `may`, `threads-only`, `site` and `issue-types` grant nothing). */
+const GRANTS: Record<DestinationService, (fields: Record<string, string | string[] | boolean>) => boolean> = {
+  slack: f => Boolean((f.channels as string[] | undefined)?.length) || f.dm === true,
+  jira: f => Boolean(f.project || f.epic || f.backlog),
+  confluence: f => Boolean(f.space || f.parent),
+  github: f => Boolean(f.repo) || f.comments === true,
+};
+
+/** The services the user approved posting to. */
+export function grantedServices(destinations: Destinations | undefined): DestinationService[] {
+  return SERVICES.filter(service => destinations?.[service] && GRANTS[service](destinations[service]!));
+}
+
+/** The destination services an MCP server name stands for (`slack`; `atlassian`, `jira`, `confluence`); none for a name that is not recognised. */
+export function serverServices(server: string): DestinationService[] {
+  const name = server.toLowerCase();
+  if (name.includes('slack')) return ['slack'];
+  if (/atlassian|jira|confluence/.test(name)) return ['jira', 'confluence'];
+  return [];
 }
 
 /** What the communicator's brief says about where it may post. */
 export function destinationsBrief(destinations: Destinations | undefined): string {
   const lines = describeDestinations(destinations);
-  if (!lines.length) {
+  if (!grantedServices(destinations).length) {
     return 'Destinations: none are approved. Draft in your drafts folder and give the drafts to the orchestrator; post nothing, not even with a yes from the user.';
   }
   return [

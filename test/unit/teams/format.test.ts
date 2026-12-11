@@ -2,6 +2,7 @@ import { describe, expect, test } from '@jest/globals';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { grantedServices, serverServices } from '../../../src/projects/index.js';
 import { parseTemplate } from '../../../src/teams/format.js';
 
 const SHIPPED = fileURLToPath(new URL('../../../templates', import.meta.url));
@@ -179,5 +180,31 @@ describe('destinations', () => {
     expect(template!.destinations).toEqual({});
     expect(warnings).toEqual(['line 6: slack-channels is still a placeholder, so it allows nothing']);
     expect(parseTemplate(head() + body).template!.destinations).toEqual({});
+  });
+});
+
+describe('what counts as a grant', () => {
+  const grants = (front: string) => {
+    const { template } = parseTemplate(head(front) + '## c\nrole: x\n');
+    return grantedServices(template!.destinations);
+  };
+
+  test('a place to post is a grant; "no", modifiers and placeholders are not', () => {
+    expect(grants('slack-channels: #a\n')).toEqual(['slack']);
+    expect(grants('slack-dm: yes\n')).toEqual(['slack']);
+    expect(grants('jira-epic: ABC-1\nconfluence-space: ENG\ngithub-comments: yes\n')).toEqual(['jira', 'confluence', 'github']);
+    for (const none of ['slack-dm: no\n', 'github-comments: no\n', 'slack-threads-only: x\n', 'jira-may: comment\n', 'jira-site: acme\n', 'jira-issue-types: Bug\n', 'slack-channels: <a>, <b>\n']) {
+      expect(grants(none)).toEqual([]);
+    }
+  });
+
+  test('placeholder items are dropped from a list, the rest stay', () => {
+    expect(parseTemplate(head('slack-channels: #a, <b>\n') + '## c\nrole: x\n').template!.destinations).toEqual({ slack: { channels: ['#a'] } });
+  });
+
+  test('server names stand for services', () => {
+    expect(['slack', 'Slack', 'plugin_slack'].map(serverServices)).toEqual([['slack'], ['slack'], ['slack']]);
+    expect(serverServices('atlassian')).toEqual(['jira', 'confluence']);
+    expect(serverServices('linear')).toEqual([]);
   });
 });

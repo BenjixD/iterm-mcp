@@ -12,7 +12,10 @@ import type { PermissionRule } from './opencodeApi.js';
 interface ExternalPolicy {
   /** This member is the communicator: the only one who may post, and never without asking unless `auto`. */
   communicator: boolean;
-  external: 'ask' | 'auto';
+  /** Servers (of `tools`) the communicator may use without asking: `external: auto` with a destination granted for them. */
+  autoTools: string[];
+  /** GitHub comments without asking: `external: auto` with a GitHub destination granted. */
+  autoGithub: boolean;
   /** MCP server names (`slack`, `atlassian`). */
   tools: string[];
   /** Tool-name globs of those servers (`*search*`) that may run without asking. */
@@ -111,10 +114,10 @@ export function claudeApproval(policy: ApprovalPolicy, asking: string | undefine
     allowedTools.push(`mcp__${ITERM_SERVER}__*`);
     if (external.draftsDir) allowedTools.push(`Edit(${absoluteRule(external.draftsDir)}/**)`);
     for (const server of external.tools) {
-      if (external.external === 'auto') allowedTools.push(`mcp__${server}`);
+      if (external.autoTools.includes(server)) allowedTools.push(`mcp__${server}`);
       else for (const glob of external.read) allowedTools.push(glob.startsWith('mcp__') ? glob : `mcp__${server}__${glob}`);
     }
-    if (external.external === 'auto') for (const command of GITHUB_WRITES) allowedTools.push(`Bash(${command}:*)`);
+    if (external.autoGithub) for (const command of GITHUB_WRITES) allowedTools.push(`Bash(${command}:*)`);
     return { ...(asking ? { permissionMode: asking } : {}), allowedTools, disallowedTools };
   }
 
@@ -156,14 +159,14 @@ export function opencodePermissions(policy: ApprovalPolicy): PermissionRule[] {
     return rules;
   }
   for (const server of external.tools) {
-    if (external.external === 'auto') {
+    if (external.autoTools.includes(server)) {
       rule(`${server}_*`, '*', 'allow');
     } else {
       rule(`${server}_*`, '*', 'ask');
       for (const glob of external.read) rule(`${server}_${glob}`, '*', 'allow');
     }
   }
-  if (external.external === 'ask') for (const command of GITHUB_WRITES) rule('shell', `${command}*`, 'ask');
+  if (!external.autoGithub) for (const command of GITHUB_WRITES) rule('shell', `${command}*`, 'ask');
   if (external.draftsDir) {
     rule('edit', `${external.draftsDir}/*`, 'allow');
     rule('external_directory', `${external.draftsDir}/*`, 'allow');

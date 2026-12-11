@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { type ApprovalMode, findMemberBySessionId, hasDestinations, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
+import { type ApprovalMode, findMemberBySessionId, grantedServices, serverServices, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -493,6 +493,9 @@ export default class AgentLauncher {
     if (!mode || !project) return undefined;
     const communicator = roleKind === 'communicator';
     const externalTools = (charter?.externalTools ?? []).filter(name => !matchesItermMcp(name));
+    // `auto` holds only for services the user granted a destination for; the rest ask each time.
+    const granted = charter?.external === 'auto' ? grantedServices(charter.destinations) : [];
+    const autoTools = externalTools.filter(tool => serverServices(tool).some(service => granted.includes(service)));
     const draftsDir = communicator ? join(this.store.projectDir(project.id), 'drafts') : undefined;
     if (draftsDir) mkdirSync(draftsDir, { recursive: true });
     const allowDirs = [this.store.projectDir(project.id)];
@@ -500,8 +503,7 @@ export default class AgentLauncher {
     return {
       mode,
       allowDirs,
-      // `auto` holds only for destinations the user approved; without any, the user is asked each time.
-      ...(charter ? { external: { communicator, external: charter.external === 'auto' && hasDestinations(charter.destinations) ? 'auto' as const : 'ask' as const, tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
+      ...(charter ? { external: { communicator, autoTools, autoGithub: granted.includes('github'), tools: externalTools, read: charter.externalRead, ...(draftsDir ? { draftsDir } : {}) } } : {}),
     };
   }
 

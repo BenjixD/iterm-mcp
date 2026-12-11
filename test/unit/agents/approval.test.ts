@@ -14,7 +14,7 @@ import type { RunAppleScript } from '../../../src/terminal/applescript.js';
 type Charter = NonNullable<Project['charter']>;
 
 const external = (over: Partial<NonNullable<ApprovalPolicy['external']>> = {}): NonNullable<ApprovalPolicy['external']> =>
-  ({ communicator: false, external: 'ask', tools: ['slack', 'atlassian'], read: [], ...over });
+  ({ communicator: false, autoTools: [], autoGithub: false, tools: ['slack', 'atlassian'], read: [], ...over });
 
 const policy = (mode: ApprovalPolicy['mode'], over: Partial<ApprovalPolicy> = {}): ApprovalPolicy => ({ mode, allowDirs: ['/p'], ...over });
 
@@ -92,8 +92,13 @@ describe('claudeApproval', () => {
     expect(ask.permissionMode).not.toBe('bypassPermissions');
   });
 
+  test('Claude: auto allows only the granted servers', () => {
+    const slackOnly = claudeApproval(policy('approve-all', { external: external({ communicator: true, autoTools: ['slack'], read: ['*search*'] }) }), 'manual');
+    expect(slackOnly.allowedTools).toEqual(['mcp__iterm-mcp__*', 'mcp__slack', 'mcp__atlassian__*search*']);
+  });
+
   test('external: auto lets the communicator use the servers and GitHub comments without asking', () => {
-    const auto = claudeApproval(policy('orchestrator-only', { external: external({ communicator: true, external: 'auto' }) }), 'manual');
+    const auto = claudeApproval(policy('orchestrator-only', { external: external({ communicator: true, autoTools: ['slack', 'atlassian'], autoGithub: true }) }), 'manual');
     expect(auto.allowedTools).toEqual(['mcp__iterm-mcp__*', 'mcp__slack', 'mcp__atlassian', 'Bash(gh pr comment:*)', 'Bash(gh pr review:*)', 'Bash(gh issue:*)']);
     expect(auto.permissionMode).toBe('manual');
   });
@@ -129,9 +134,16 @@ describe('opencodePermissions', () => {
     ]);
   });
 
-  test('external: auto lets the communicator through', () => {
-    const rules = opencodePermissions(policy('approve-all', { external: external({ communicator: true, external: 'auto', tools: ['slack'] }) }));
-    expect(rules).toEqual([rule('*', '*', 'allow'), rule('slack_*', '*', 'allow')]);
+  test('auto is per service: the servers and GitHub commands that were not granted still ask', () => {
+    const rules = opencodePermissions(policy('approve-all', { external: external({ communicator: true, autoTools: ['slack'], tools: ['slack', 'atlassian'], read: ['*search*'] }) }));
+    expect(rules).toEqual([
+      rule('*', '*', 'allow'),
+      rule('slack_*', '*', 'allow'),
+      rule('atlassian_*', '*', 'ask'), rule('atlassian_*search*', '*', 'allow'),
+      rule('shell', 'gh pr comment*', 'ask'), rule('shell', 'gh pr review*', 'ask'), rule('shell', 'gh issue*', 'ask'),
+    ]);
+    const granted = opencodePermissions(policy('approve-all', { external: external({ communicator: true, autoTools: ['slack'], autoGithub: true, tools: ['slack'] }) }));
+    expect(granted).toEqual([rule('*', '*', 'allow'), rule('slack_*', '*', 'allow')]);
   });
 });
 
@@ -260,16 +272,26 @@ describe('AgentLauncher with an approval mode', () => {
     expect((await blind.launch({ sessionId: 'W3', workingDirectory: home, label: 'c', projectId: 'team', approval: 'everywhere' })).warning).toMatch(/which permission mode asks/);
   });
 
-  test('external: auto only counts once destinations are approved', async () => {
+  test('external: auto counts per service, and only for a place granted', async () => {
     store.create({ name: 'Team' });
     const launcher = new AgentLauncher(store, runner(), FAST, { claudeModes: modes, bypassSkipped: skipped });
-    withCharter('team', charter({ external: 'auto' }));
-    const without = await launcher.launch({ sessionId: 'D1', workingDirectory: home, label: 'communicator', projectId: 'team' });
-    expect(without.commandLine).not.toContain(`mcp__slack'`);
-    expect(without.commandLine).toContain('mcp__slack__*search*');
-    withCharter('team', charter({ external: 'auto', destinations: { slack: { channels: ['#eng'] } } }));
-    const withDest = await launcher.launch({ sessionId: 'D2', workingDirectory: home, label: 'communicator-2', projectId: 'team', roleKind: 'communicator' });
-    expect(withDest.commandLine).toMatch(/--allowedTools '[^']*mcp__slack[,']/);
+    const launchCommunicator = async (id: string, over: Partial<Charter>) => {
+      withCharter('team', charter({ external: 'auto', externalTools: ['slack', 'atlassian'], ...over }));
+      return (await launcher.launch({ sessionId: id, workingDirectory: home, label: id, projectId: 'team', roleKind: 'communicator' })).commandLine;
+    };
+    const none = await launchCommunicator('D1', {});
+    expect(none).not.toMatch(/allowedTools '[^']*mcp__slack[,']/);
+    expect(none).not.toContain('Bash(gh pr comment:*)');
+    // "no DMs" and a modifier grant nothing
+    const modifiers = await launchCommunicator('D2', { destinations: { slack: { dm: false }, jira: { may: ['comment'] } } });
+    expect(modifiers).not.toMatch(/allowedTools '[^']*mcp__slack[,']/);
+    const slackOnly = await launchCommunicator('D3', { destinations: { slack: { channels: ['#eng'] } } });
+    expect(slackOnly).toMatch(/allowedTools '[^']*mcp__slack[,']/);
+    expect(slackOnly).not.toMatch(/allowedTools '[^']*mcp__atlassian[,']/);
+    expect(slackOnly).not.toContain('Bash(gh pr comment:*)');
+    const jira = await launchCommunicator('D4', { destinations: { jira: { epic: 'ABC-1' }, github: { comments: true } } });
+    expect(jira).toMatch(/allowedTools '[^']*mcp__atlassian[,']/);
+    expect(jira).toContain('Bash(gh pr comment:*)');
   });
 
   test('the communicator asks and gets a drafts folder', async () => {

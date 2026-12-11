@@ -54,7 +54,7 @@ function externalLine(charter: Charter): string {
   const rule = charter.external === 'auto'
     ? `External: posting to ${where} is the communicator's job, and it needs no extra yes from the user (\`external: auto\`).`
     : `External: posting to ${where} is the communicator's job, and needs the user's yes each time (\`external: ask\`).`;
-  return [rule, '', 'Destinations (the only places the communicator may post; `external: auto` counts only with some):', ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: the communicator only drafts, nothing is posted.'])].join('\n');
+  return [rule, '', 'Destinations (the only places the communicator may post; `external: auto` counts only for a service with a place granted):', ...(destinations.length ? destinations.map(line => `- ${line}`) : ['- none approved: the communicator only drafts, nothing is posted.'])].join('\n');
 }
 
 /** The "## Charter" section of TEAM.md. */

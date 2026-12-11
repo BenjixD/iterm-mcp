@@ -2,7 +2,7 @@
 import { join } from 'node:path';
 import { callerAgentSessionId, callerSessionId, callerSource, paneFromItermSessionId, SessionManager, TerminalReader } from '../../terminal/index.js';
 import { checkClaimedPane, nameOrchestrator, scheduledSwitches } from '../../agents/index.js';
-import { parseRoleKind, type Project, ProjectStore, resolveRoleKind, workerSessionName } from '../../projects/index.js';
+import { grantedServices, parseRoleKind, type Project, ProjectStore, resolveRoleKind, workerSessionName } from '../../projects/index.js';
 import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from '../../auth/index.js';
 import { buildCharter, loadTemplate, markCharterMember } from '../../teams/index.js';
@@ -84,7 +84,10 @@ async function orchestratorFor(claimedRaw?: string): Promise<{ pane?: string; ag
 function teamNote(project: Project): string {
   const charter = project.charter!;
   const ids = (start: "now" | "on-demand") => charter.members.filter(m => m.start === start).map(m => m.id).join(", ");
-  return ` Team ${charter.template}: launch_agents member: ${ids("now")}${ids("on-demand") ? `; on demand: ${ids("on-demand")}` : ""}.`;
+  const drafts = charter.members.some(m => m.kind === "communicator") && grantedServices(charter.destinations).length === 0
+    ? " The communicator has no approved destinations, so it only drafts and posts nothing."
+    : "";
+  return ` Team ${charter.template}: launch_agents member: ${ids("now")}${ids("on-demand") ? `; on demand: ${ids("on-demand")}` : ""}.${drafts}`;
 }
 
 export const createProject: Handler = async (args) => {
