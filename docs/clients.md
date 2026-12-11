@@ -25,6 +25,8 @@ opencode shares one server between sessions, so `ITERM_SESSION_ID` can't say whi
 2. The one pane titled `OC | <session title>`.
 3. The focused pane, as a short-lived guess that is never saved.
 
+A layout is planned only against a pane known to be the caller's: one of the three above, or an `orchestratorSessionId` / `sessionId` that passes the same check as in `create_project`. If none is known the tool fails and says how to pass it (`list_sessions` marks yours `isSelf`), rather than measuring the environment's pane or the frontmost window; `$ITERM_SESSION_ID` in an opencode shell is the service's pane. The result says which pane it was planned against and its size. A new window, when one is needed, is sized like the orchestrator's window.
+
 Under Claude Code each session runs its own copy of the server in its pane, so the environment decides. Teams can mix both CLIs.
 
 ## Claude Desktop

@@ -59,11 +59,11 @@ Fewer workers than items, each able to run without waiting:
 - If the whole plan is one small edit, say so and offer to do it yourself.
 
 The server lays out the panes (`launch_agents` entries without `sessionId`, or
-`create_session` with `workers: W`): your pane stays larger; workers go beside
-it (up to ~4), below it (~5-6), or in a new window. For a spare pane (logs, dev
-server, shell), call `create_session` with `workers: W` counting it first and
-pass each worker's pane as `sessionId`. Pass `layout` (`side`, `bottom`,
-`window`) only if the user asked.
+`create_session` with `workers: W`): it splits in your tab by default and joins
+the workers already there itself, opening a new window only when the tab would
+get too cluttered (it tells you why). Don't pass `addTo` or `layout` unless the
+user asked. For a spare pane (logs, dev server, shell), call `create_session`
+with `workers: W` counting it first and pass each worker's pane as `sessionId`.
 
 ## 3. Confirm with the user
 
@@ -78,9 +78,11 @@ unless the user explicitly asks).
 
 ## 4. Create the project and the panes
 
-0. Your own pane: Claude Code's server already knows it. In opencode run
-   `echo $ITERM_SESSION_ID` once (the part after the colon) and pass it as
-   `orchestratorSessionId` below; without a shell, leave it out. Don't call `list_sessions` to find yourself.
+0. Your own pane: Claude Code's server already knows it. In opencode call
+   `list_sessions` once and take the pane marked `isSelf` (else the one titled
+   `OC | <your session title>`); pass it as `orchestratorSessionId` below. Never
+   use `$ITERM_SESSION_ID` from your shell: under opencode it is the shared
+   service's pane, and a layout planned against it can open a new window.
 1. `create_project`: `name`, one-line `description`, `orchestratorSessionId`,
    `designDoc` (absolute path), and `context`: what every worker shares (goal,
    key decisions, conventions, shared contracts, order of work). The server

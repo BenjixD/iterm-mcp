@@ -1,22 +1,25 @@
 // Handlers that create, list and close iTerm panes.
-import { callerSessionId, normalizeSessionId, SessionManager } from '../../terminal/index.js';
+import { normalizeSessionId, SessionManager } from '../../terminal/index.js';
 import { ProjectStore } from '../../projects/index.js';
 import { paneRow } from "../replies.js";
 import { parseLayout, requireSessionId, toCreateOptions } from "./args.js";
 import { optionalString } from '../../shared/index.js';
-import { forgetClosedPanes } from "./panes.js";
+import { orchestratorPane, ownPane } from "./orchestratorPane.js";
+import { forgetClosedPanes, planningNote, workerPaneSettings } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
 export const createSession: Handler = async (args) => {
   const manager = new SessionManager();
   if (args.workers !== undefined) {
-    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout: parseLayout(args.layout), sessionId: normalizeSessionId(args.sessionId), addTo: normalizeSessionId(args.addTo), profile: optionalString(args.profile) });
+    const addTo = normalizeSessionId(args.addTo);
+    const orchestrator = addTo ? { pane: undefined, note: undefined } : await orchestratorPane(normalizeSessionId(args.sessionId));
+    const r = await manager.createWorkerPanes({ workers: Number(args.workers), layout: parseLayout(args.layout), sessionId: orchestrator.pane, addTo, profile: optionalString(args.profile), ...workerPaneSettings() });
     const where = r.addedTo
-      ? `next to worker pane ${r.addedTo}, in the same group`
+      ? `next to worker pane ${r.addedTo}, in the same group, in the same tab`
       : r.layout === "window"
-      ? "in a new window"
+      ? `in a new window${r.reason ? `: ${r.reason}` : ""}`
       : `${r.layout === "side" ? "to the right of" : "below"} your pane (${r.orchestratorSessionId}), which keeps the larger part; never launch an agent or type into it`;
-    return text(`Opened ${r.workers.length} worker pane(s) ${where}. Workers in order (size is columns x rows):${r.readable ? "" : " Warning: the panes are smaller than 80x12 and may be hard to read; consider fewer workers."}\n${JSON.stringify(r.workers.map(w => ({ sessionId: w.sessionId, size: w.size })))}`);
+    return text(`Opened ${r.workers.length} worker pane(s) ${where}. ${planningNote(r.measured, orchestrator.note)}Workers in order (size is columns x rows):${r.readable ? "" : " Warning: the panes are smaller than 80x12 and may be hard to read; consider fewer workers."}\n${JSON.stringify(r.workers.map(w => ({ sessionId: w.sessionId, size: w.size })))}`);
   }
   const result = await manager.createSession(toCreateOptions(args));
   const fallback = result.splitTarget === "focused" ? ` Note: ${result.fallbackReason}` : "";
@@ -34,10 +37,10 @@ export const listSessions: Handler = async (args) => {
   for (const p of store.list()) {
     for (const s of p.sessions) owner.set(s.sessionId, { projectId: p.id, label: s.label });
   }
-  const self = callerSessionId();
+  const self = ownPane();
   const manager = new SessionManager();
   const sessions = (await manager.listSessions())
-    .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self ? { isSelf: true } : {}) }))
+    .map(s => ({ ...paneRow(s), ...(owner.get(s.sessionId) ?? {}), ...(s.sessionId === self.pane ? { isSelf: true, ...(self.guessed ? { selfGuessed: true } : {}) } : {}) }))
     .filter(s => !filter || (s as { projectId?: string }).projectId === filter);
   const warn = manager.lastListErrors.length
     ? `\nSome panes could not be read: ${manager.lastListErrors.join("; ")}`
