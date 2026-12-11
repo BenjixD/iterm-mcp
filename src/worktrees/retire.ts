@@ -116,11 +116,12 @@ export interface FinishedWork {
 export function rearmRetires(project: Project, workers: Member[], finished: (member: Member) => FinishedWork, store: ProjectStore = new ProjectStore()): string[] {
   if (project.charter?.retire !== 'close') return [];
   const have = readPending(store, project.id);
+  const since = (member: Member) => Date.parse(member.addedAt);
   const found: Record<string, number> = {};
   for (const member of workers) {
     if (have[member.label] || !retiring(project, member.label)) continue;
     const { openTasks, completedAt } = finished(member);
-    if (openTasks > 0 || completedAt === undefined || completedAt < Date.parse(member.addedAt)) continue;
+    if (openTasks > 0 || completedAt === undefined || !(completedAt >= since(member))) continue;
     found[member.label] = completedAt;
   }
   const labels = Object.keys(found);

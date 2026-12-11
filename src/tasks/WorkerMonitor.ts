@@ -128,7 +128,7 @@ const WORKING = toTaskState('working');
 const COMPLETED = toTaskState('completed');
 
 /** A task whose message starts "FYI" and says no reply is needed asks for nothing. */
-const isInformational = (task: Task): boolean => /^\s*fyi\b[^\n]*\bno (reply|response|action)\b/i.test(messageText(task.history?.[0]));
+const isInformational = (task: Task): boolean => /^\s*fyi\b[,:;.\- ]*no (reply|response|action)\b/i.test(messageText(task.history?.[0]));
 
 const isOnCall = (agent: Member): boolean => isOnCallKind(agent.roleKind);
 

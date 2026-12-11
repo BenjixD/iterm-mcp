@@ -6,6 +6,7 @@ import ProjectStore from '../../../src/projects/ProjectStore.js';
 import EventLog from '../../../src/events/EventLog.js';
 import WorkerMonitor, { type MonitorDeps, type MonitorOptions } from '../../../src/tasks/WorkerMonitor.js';
 import TaskStore from '../../../src/tasks/TaskStore.js';
+import { finishedWork } from '../../../src/tasks/retireContext.js';
 import { taskWakesOrchestrator } from '../../../src/events/prompt.js';
 import MailBox, { mailText } from '../../../src/tasks/MailBox.js';
 import { type Task, type TaskState } from '../../../src/protocol/types.js';
@@ -471,6 +472,13 @@ describe('open tasks that go stale', () => {
     expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
   });
 
+  test('an FYI that only mentions no action later stays open', async () => {
+    tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'FYI, please review; no action until Monday.');
+    read('api', 'T-1');
+    await poll(monitor(), 0);
+    expect(state('T-1')).toBe('TASK_STATE_SUBMITTED');
+  });
+
   test('a read task that does not start with FYI stays open', async () => {
     tasks.add('T-1', 'api', 'TASK_STATE_SUBMITTED', undefined, 'Please fix the FYI banner.');
     read('api', 'T-1');
@@ -764,6 +772,16 @@ describe('retiring finished workers', () => {
     await poll(retiring(), 5_000);
     expect(Object.keys(noted())).toEqual(['api']);
     expect(noted().api.completedAt).toBe(Date.parse(real.get('team', done.id)!.status.timestamp!));
+  });
+
+  test('a task the monitor closed as an FYI is not a worker finishing its work', () => {
+    const real = new TaskStore(home);
+    const fyi = real.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'FYI, no reply needed: hi' });
+    real.update('team', fyi.id, { by: 'system', state: 'TASK_STATE_COMPLETED', message: 'Informational: closed once read.' });
+    expect(finishedWork(real, 'team', 'api', 'W1')).toEqual({ openTasks: 0 });
+    const own = real.create('team', { from: 'orchestrator', to: 'api', toSessionId: 'W1', message: 'Do it' });
+    real.update('team', own.id, { by: 'api', state: 'TASK_STATE_COMPLETED', message: 'Done' });
+    expect(finishedWork(real, 'team', 'api', 'W1').completedAt).toBeGreaterThan(0);
   });
 
   test('a retire that is slow neither holds up the poll nor starts twice', async () => {

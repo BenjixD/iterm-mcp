@@ -112,6 +112,11 @@ describe('rearmRetires', () => {
     expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: clock } });
   });
 
+  test('a member whose registration time is unreadable is not guessed at', () => {
+    const { project, member: m } = setup();
+    expect(rearmRetires(project, [{ ...m, addedAt: 'unknown' }], finishedAt(1_000), store)).toEqual([]);
+  });
+
   test.each([
     ['a task still open', finishedAt(Date.now() + 5_000, 1)],
     ['no completed newest task', finishedAt(undefined)],

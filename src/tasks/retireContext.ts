@@ -21,12 +21,14 @@ export function retireContext(tasks: Pick<TaskStore, 'list'>, projectId: string,
   return { openTasks: open.length, ...(view.lastMessage ? { summary: view.lastMessage } : {}), ...(pr ? { pr } : {}) };
 }
 
-/** Whether a worker has finished its work, from its tasks alone: none open, and the newest one changed completed. */
+/** Whether a worker has finished its work, from its tasks alone: none open, and the newest one changed completed by the worker. */
 export function finishedWork(tasks: Pick<TaskStore, 'list'>, projectId: string, label: string, sessionId: string): FinishedWork {
   const mine = forPane(tasks.list(projectId, { to: label, unordered: true }), sessionId);
   const openTasks = mine.filter(task => !isTerminalState(task.status.state)).length;
   const stamp = (task: (typeof mine)[number]) => Date.parse(task.status.timestamp ?? '') || 0;
   const newest = mine.reduce<(typeof mine)[number] | undefined>((best, task) => (!best || stamp(task) > stamp(best) ? task : best), undefined);
-  const completedAt = newest && newest.status.state === toTaskState('completed') && stamp(newest) > 0 ? stamp(newest) : undefined;
+  // Completed by the worker itself (its message is the agent's), not closed by the monitor as an FYI.
+  const byWorker = newest?.status.message?.role === 'ROLE_AGENT';
+  const completedAt = newest && newest.status.state === toTaskState('completed') && byWorker && stamp(newest) > 0 ? stamp(newest) : undefined;
   return { openTasks, ...(completedAt !== undefined ? { completedAt } : {}) };
 }
