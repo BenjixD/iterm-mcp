@@ -28,7 +28,7 @@ Both need a Mac and iTerm2.
 | --- | --- |
 | `ITERM_MCP_HOME` | Where projects, tasks and tokens live (default `~/.iterm-mcp`). |
 | `ITERM_MCP_TRACE=<file>` | Logs every tool call as one JSON line, with how many `osascript`, `ps` and `opencode` processes it started. |
-| `ITERM_MCP_ALL_TOOLS=1` | Lists the rarely used tools too (`watch_project` and the remote-agent and token tools, see `RARE_TOOLS` in `src/mcp/toolSchemas.ts`). The server accepts them either way. |
+| `ITERM_MCP_ALL_TOOLS=1` | Lists the rarely used tools too (`watch_project`, `send_control_character`, `create_sessions` and the remote-agent and token tools, see `RARE_TOOLS` in `src/mcp/toolSchemas.ts`). The server accepts them either way. |
 | `ITERM_MCP_NO_INSTRUCTIONS=1` | Leaves out the server instructions that tell the client when to use iTerm workers (`src/mcp/instructions.ts`). |
 | `ITERM_MCP_DRY_RUN=1` | Tool calls run nothing and answer that they were skipped (used by the routing evals). |
 | `ITERM_MCP_MAX_WORKERS_PER_TAB`, `ITERM_MCP_MIN_WORKER_COLUMNS`, `ITERM_MCP_MIN_WORKER_ROWS` | Clutter limits for splitting workers in the orchestrator's tab (default 6, 60, 10); read in `src/mcp/handlers/panes.ts` and passed to `SessionManager`. |

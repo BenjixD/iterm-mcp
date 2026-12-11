@@ -5,38 +5,37 @@ import { projectIdProperty } from "./schemaProperties.js";
 
 type Tools = ListToolsResult["tools"];
 
-const taskProjectIdProperty = { type: "string", description: "Default: your project." };
-const taskIdProperty = { type: "string", description: "e.g. T-7." };
+const taskProjectIdProperty = { type: "string" };
+const taskIdProperty = { type: "string" };
 const memberProperty = { anyOf: [{ type: "string" }, { type: "array", items: { type: "string" } }] as { type: string; items?: { type: string } }[] };
 
 export const taskToolSchemas = (): Tools => [
   {
     name: "task_send",
-    description: "Gives work to members as tasks; use it for all assignments and questions between members. One text for all: `to` and `message` (or messageFile). Different text per member: `messages`. Returns one { taskId?, to, nudged, queued?, error?, warning?, reason?, exited?, delivered?, note? } per recipient; failures have error and no taskId. A worker's task is queued (queued: true, nudged: false) and the worker is pointed at it once its pane is idle. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"), not failed. A worker whose pane shows a shell gets nothing: the task is kept with exited: true; relaunch_agent it.",
+    description: "Gives work to members as tasks (projectId defaults to yours); use it for all assignments and questions between members. Same text for all: `to` and `message` (or messageFile); else `messages`. Returns { taskId, to, nudged, queued, error, ... } per recipient (failures: error, no taskId). A worker is pointed at its task once its pane is idle. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"). A worker pane showing a shell gets nothing (exited: true; task kept): relaunch_agent it.",
     inputSchema: {
       type: "object",
       properties: {
-        to: { ...memberProperty, description: "Label or list of labels (may include \"orchestrator\"); not yourself." },
-        message: { type: "string", description: "The brief or question. Say what done looks like." },
-        messageFile: { type: "string", description: "Instead of message: a file with its text. Use it for anything longer than a few lines." },
+        to: { ...memberProperty, description: "Label(s), may include \"orchestrator\"; not yourself." },
+        message: { type: "string", description: "Say what done looks like." },
+        messageFile: { type: "string", description: "Instead of message; for more than a few lines." },
         messages: {
           type: "array",
-          description: "Instead of to/message: one { to, message or messageFile } per recipient.",
-          items: { type: "object", properties: { to: memberProperty, message: { type: "string" }, messageFile: { type: "string" } }, required: ["to"] }
+          description: "One { to, message } per recipient.",
+          items: { type: "object", properties: { to: memberProperty, message: { type: "string" } }, required: ["to"] }
         },
-        contextId: { type: "string", description: "contextId of a related task, to group them." },
         projectId: taskProjectIdProperty
       }
     }
   },
   {
     name: "task_get",
-    description: "Reads a task: state, history and artifacts (sender, assignee, orchestrator).",
+    description: "Reads a task: state, history, artifacts.",
     inputSchema: {
       type: "object",
       properties: {
         taskId: taskIdProperty,
-        historyLength: { type: "integer", minimum: 0, description: `Last N messages (0 for none). Default ${TASK_GET_HISTORY}; a large N for all.` },
+        historyLength: { type: "integer", minimum: 0, description: `Last N messages. Default ${TASK_GET_HISTORY}.` },
         projectId: taskProjectIdProperty
       },
       required: ["taskId"]
@@ -44,46 +43,31 @@ export const taskToolSchemas = (): Tools => [
   },
   {
     name: "task_list",
-    description: "Lists tasks, newest first (the orchestrator sees all; others theirs). Returns { tasks, nextPageToken, pageSize, totalSize }; pass nextPageToken as pageToken.",
+    description: "Lists tasks, newest first (orchestrator: all; others: theirs). Returns { tasks, nextPageToken }; pass it as pageToken.",
     inputSchema: {
       type: "object",
       properties: {
-        contextId: { type: "string" },
-        state: { type: "string", enum: ["submitted", "working", "input-required", "auth-required", "completed", "failed", "canceled", "rejected"] },
+        state: { type: "string", description: "e.g. working, completed." },
         from: { type: "string", description: "Sent by this member." },
         to: { type: "string", description: "Assigned to this member." },
-        statusTimestampAfter: { type: "string", description: "ISO 8601." },
-        pageSize: { type: "integer", minimum: 1, maximum: 100, description: "Default 50." },
         pageToken: { type: "string" },
-        historyLength: { type: "integer", minimum: 0, description: "Messages per task. Default 1." },
-        includeArtifacts: { type: "boolean", description: "Default false." },
         projectId: taskProjectIdProperty
       }
     }
   },
   {
     name: "task_update",
-    description: "Assignee only. Sets your task's state, adds a message or artifacts. Set \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (the question, one-sentence result or reason); then end your turn.",
+    description: "Assignee only. Sets your task's state, message or artifacts; \"working\" when you start. input-required, auth-required, completed, failed and rejected need a message (question, one-sentence result or reason); then end your turn.",
     inputSchema: {
       type: "object",
       properties: {
         taskId: taskIdProperty,
         state: { type: "string", enum: [...UPDATE_STATES] },
-        message: { type: "string", description: "Question, result, reason or progress note." },
+        message: { type: "string", description: "Question, result or reason." },
         artifacts: {
           type: "array",
-          description: "Results, e.g. a branch or file paths.",
-          items: {
-            type: "object",
-            properties: {
-              name: { type: "string" },
-              description: { type: "string" },
-              text: { type: "string" },
-              url: { type: "string" },
-              data: { description: "Any JSON value." }
-            },
-            required: ["name"]
-          }
+          description: "e.g. a branch or file paths.",
+          items: { type: "object", properties: { name: { type: "string" }, text: { type: "string" }, url: { type: "string" } }, required: ["name"] }
         },
         projectId: taskProjectIdProperty
       },
@@ -92,7 +76,7 @@ export const taskToolSchemas = (): Tools => [
   },
   {
     name: "task_reply",
-    description: "Sender or orchestrator. Adds a message (answer or new instructions) to an open task; the assignee is pointed at it once idle. A task waiting for input goes back to working.",
+    description: "Sender or orchestrator. Adds a message (answer or new instructions) to an open task.",
     inputSchema: {
       type: "object",
       properties: { taskId: taskIdProperty, message: { type: "string" }, projectId: taskProjectIdProperty },
@@ -101,23 +85,23 @@ export const taskToolSchemas = (): Tools => [
   },
   {
     name: "task_cancel",
-    description: "Sender or orchestrator. Cancels an open task; the assignee is told to stop.",
+    description: "Sender or orchestrator. Cancels an open task.",
     inputSchema: {
       type: "object",
-      properties: { taskId: taskIdProperty, reason: { type: "string", description: "Shown to the assignee." }, projectId: taskProjectIdProperty },
+      properties: { taskId: taskIdProperty, reason: { type: "string", description: "Told to the assignee." }, projectId: taskProjectIdProperty },
       required: ["taskId"]
     }
   },
   {
     name: "task_wait",
-    description: `Waits up to ${MAX_WAIT_SECONDS} s for news on your open tasks (orchestrator: all): returns when one changes (returnWhen "all": when all are finished or need input), on timeout, or early with \`attention\` when an assignee needs someone (approval prompt, stalled). Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], attention?, pending?, timedOut?, cursor }; pass the cursor to the next call.`,
+    description: `Waits up to ${MAX_WAIT_SECONDS} s for news on your open tasks (orchestrator: all); returns when one changes, on timeout, or early with \`attention\` when an assignee needs someone (approval prompt, stalled). Returns { changed: [{ id, from, to, state, lastMessage, artifacts }], attention?, timedOut?, cursor }; pass the cursor to the next call.`,
     inputSchema: {
       type: "object",
       properties: {
-        taskIds: { type: "array", items: { type: "string" }, description: "Default: all your open tasks." },
-        returnWhen: { type: "string", enum: ["any", "all"], description: "\"any\" (default): the first change; \"all\": every task finished or needs input." },
+        taskIds: { type: "array", items: { type: "string" }, description: "Default: all open." },
+        returnWhen: { type: "string", enum: ["any", "all"], description: "Default \"any\": first change; \"all\": every task finished or needs input." },
         timeoutSeconds: { type: "number", minimum: 0, maximum: MAX_WAIT_SECONDS, description: "Default 50." },
-        cursor: { type: "string", description: "From the previous task_wait." },
+        cursor: { type: "string", description: "From the last call." },
         projectId: taskProjectIdProperty
       }
     }
