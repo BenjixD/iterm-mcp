@@ -11,6 +11,12 @@
 // Scenarios that expect "delegate" pass only if the orchestrator hands the work
 // off (a subagent, task_send or launch_agents) and never runs Read, Grep, Glob
 // or Bash on the repo itself, before or after (writing a brief file is fine).
+// Dry-run mode stops the run at the first iterm-mcp call. opencode must look up
+// its own pane (list_sessions) before launch_agents, so it can stop one call
+// short of the handoff; if the model then says it would call launch_agents or
+// task_send, that counts as the handoff (shown as `would:` in the steps).
+// Scenarios can only use files the clone has: evals/runs is gitignored, so a
+// scenario that scans it finds nothing.
 //
 // Writes evals/routing/results/<tag>-<stamp>.json and .md, and prints a table.
 //
@@ -174,9 +180,11 @@ function runOne(cli, scenario, n) {
     const tokens = { input: 0, cacheRead: 0, output: 0 };
     let resultUsage = null;
     const lines = [];
+    let stoppedAtItermCall = false;
     const record = (label, kind, tool, input) => {
       const work = isWork(tool, input);
       const handoff = handoffOf(tool, input);
+      if (tool.startsWith("mcp__iterm-mcp__") || (tool === "execute" && /iterm-mcp/.test(String(input?.code ?? "")))) stoppedAtItermCall = true;
       steps.push({ label, kind, work, handoff });
     };
     const finish = (why) => {
@@ -207,6 +215,10 @@ function runOne(cli, scenario, n) {
       } else if (scenario.expect === "delegate" && handoffAt >= 0) {
         decision = "delegate";
         detail = steps[handoffAt].label;
+      } else if (scenario.expect === "delegate" && stoppedAtItermCall && /\b(launch_agents|task_send)\b/.test(finalText)) {
+        decision = "delegate";
+        detail = "would: " + (finalText.match(/\b(launch_agents|task_send)\b/)?.[1] ?? "");
+        steps.push({ label: `would:${finalText.match(/\b(launch_agents|task_send)\b/)?.[1]}`, kind: "iterm", work: false, handoff: undefined });
       } else if (firstDecisive) {
         decision = firstDecisive.kind;
         detail = firstDecisive.label;
