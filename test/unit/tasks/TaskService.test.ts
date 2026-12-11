@@ -9,6 +9,8 @@ import MailBox from '../../../src/tasks/MailBox.js';
 import TaskService, { toArtifactInput } from '../../../src/tasks/TaskService.js';
 import type { RemoteGateway } from '../../../src/protocol/contracts.js';
 import { toTaskStateName } from '../../../src/protocol/types.js';
+import { buildCharter } from '../../../src/teams/charter.js';
+import { parseTemplate } from '../../../src/teams/format.js';
 import { TEAM_EXTENSION_URI } from '../../../src/protocol/itermMeta.js';
 
 /** A tool result: JSON of whatever shape the tool returns. */
@@ -1033,5 +1035,85 @@ describe('cancelling a wait', () => {
     service = new TaskService({ store, projects, events: log, now: () => clock, sleep: async ms => { clock += ms; ac.abort(); } });
     await expect(service.wait(service.caller('team', 'orchestrator'), { timeoutSeconds: 30 }, ac.signal)).rejects.toThrow(/cancelled/);
     expect(clock).toBeLessThan(5000);
+  });
+});
+
+describe('task_send between workers', () => {
+  const REFUSED = 'Send it to the orchestrator; it decides who does it.';
+  const members = ['coder-1', 'coder-2', 'reviewer', 'designer', 'scribe'];
+
+  /** A project with the members seated, and a charter when `charter` is true. */
+  const seat = (id: string, charter: boolean) => {
+    const text = `---\nformat: 1\nname: t\napproval: everywhere\n---\n## coder x2\nrole: Codes\n\n## reviewer\nrole: Reviews\nchecks: coder-1\n\n## designer\nrole: Designs\ntalks-to: coder-2\n\n## scribe\nrole: Writes\n`;
+    projects.create({ name: id, orchestratorSessionId: `${id}-ORCH`, ...(charter ? { charter: buildCharter(parseTemplate(text).template!) } : {}) });
+    for (const label of members) projects.addMember(id, { sessionId: `${id}-${label}`, label, kind: 'agent' });
+  };
+  const send = async (id: string, from: string, to: string) => {
+    as(from);
+    const [r] = await run(service, 'task_send', { projectId: id, to, message: 'x' });
+    return r;
+  };
+
+  beforeEach(() => { seat('crew', true); });
+
+  test('a worker may send to the orchestrator', async () => {
+    expect(await send('crew', 'scribe', 'orchestrator')).toMatchObject({ taskId: 'T-1', delivered: 'events' });
+  });
+
+  test('a reviewer and the members it checks may send to each other, in both directions', async () => {
+    expect(await send('crew', 'reviewer', 'coder-1')).toHaveProperty('taskId');
+    expect(await send('crew', 'coder-1', 'reviewer')).toHaveProperty('taskId');
+  });
+
+  test('a reviewer may not send to a member it does not check', async () => {
+    expect(await send('crew', 'reviewer', 'coder-2')).toMatchObject({ error: REFUSED });
+    expect(await send('crew', 'coder-2', 'reviewer')).toMatchObject({ error: REFUSED });
+  });
+
+  test('a talks-to pair may send to each other, in both directions', async () => {
+    expect(await send('crew', 'designer', 'coder-2')).toHaveProperty('taskId');
+    expect(await send('crew', 'coder-2', 'designer')).toHaveProperty('taskId');
+  });
+
+  test('any other worker-to-worker send is refused, with the exact message, and creates no task', async () => {
+    for (const [from, to] of [['coder-1', 'coder-2'], ['scribe', 'coder-1'], ['coder-1', 'scribe'], ['designer', 'scribe'], ['designer', 'coder-1']]) {
+      expect(await send('crew', from, to)).toMatchObject({ to, error: REFUSED });
+    }
+    expect(store.list('crew')).toEqual([]);
+  });
+
+  test('a refused recipient does not stop the others in the same call', async () => {
+    as('coder-1');
+    const results = await run(service, 'task_send', { projectId: 'crew', to: ['reviewer', 'scribe'], message: 'x' });
+    expect(results[0]).toHaveProperty('taskId');
+    expect(results[1]).toMatchObject({ to: 'scribe', error: REFUSED });
+  });
+
+  test('replying to and updating a task someone sent you is always allowed', async () => {
+    const [sent] = await run(service, 'task_send', { projectId: 'crew', to: 'scribe', message: 'do it' }); // as orchestrator
+    as('scribe');
+    await run(service, 'task_update', { projectId: 'crew', taskId: sent.taskId, state: 'input-required', message: 'which one?' });
+    as('orchestrator');
+    await run(service, 'task_reply', { projectId: 'crew', taskId: sent.taskId, message: 'this one' });
+    as('scribe');
+    const done = await run(service, 'task_update', { projectId: 'crew', taskId: sent.taskId, state: 'completed', message: 'done' });
+    expect(done).toMatchObject({ state: 'completed' });
+  });
+
+  test('the orchestrator may send to anyone', async () => {
+    for (const to of members) expect(await send('crew', 'orchestrator', to)).toHaveProperty('taskId');
+  });
+
+  test('a project without a charter has no links to check: any pair may send, as in a game or a debate', async () => {
+    seat('game', false);
+    expect(await send('game', 'coder-1', 'coder-2')).toHaveProperty('taskId');
+    expect(await send('game', 'scribe', 'reviewer')).toHaveProperty('taskId');
+  });
+
+  test('a remote sender is not restricted, and a worker reaches a remote member only when linked', async () => {
+    const card = { name: 'R', description: 'R', supportedInterfaces: [{ url: 'http://127.0.0.1:1/rpc', protocolBinding: 'JSONRPC', protocolVersion: '1.0' }], version: '1.0.0', capabilities: {}, defaultInputModes: ['text/plain'], defaultOutputModes: ['text/plain'], skills: [{ id: 'r', name: 'R', description: 'R', tags: ['r'] }] };
+    projects.addRemoteMember('crew', { label: 'helper', role: 'Researcher', cardUrl: 'http://remote.example/helper/.well-known/agent-card.json', card });
+    expect(await send('crew', 'scribe', 'helper')).toMatchObject({ to: 'helper', error: REFUSED });
+    expect(await send('crew', 'helper', 'coder-1')).not.toHaveProperty('error');
   });
 });

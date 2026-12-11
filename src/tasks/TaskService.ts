@@ -1,5 +1,5 @@
 import { EventLog } from '../events/index.js';
-import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
+import { findMemberByLabel, linksOf, type Member, type Project, ProjectStore } from '../projects/index.js';
 import { maybeRetire } from '../worktrees/index.js';
 import MailBox, { mailText } from './MailBox.js';
 import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
@@ -282,10 +282,24 @@ export default class TaskService {
     if (assignee === ORCHESTRATOR_LABEL) return undefined;
     const member = findMemberByLabel(caller.project, assignee);
     if (!member) return `${assignee} is not a member of project ${caller.project.id}.`;
-    if (member.kind === 'remote') return this.remoteProblem(member);
+    if (member.kind === 'remote') return this.linkProblem(caller, assignee) ?? this.remoteProblem(member);
     if (member.kind !== 'agent') return `${assignee} is a shell pane, not an agent; tasks go to agents.`;
     if (member.sessionId === this.paneOfCaller(caller)) return `You can't send a task to yourself (${assignee}).`;
-    return undefined;
+    return this.linkProblem(caller, assignee);
+  }
+
+  /**
+   * Workers don't hand work to each other. In a project with a charter, a
+   * worker may task_send only the orchestrator (checked before), the members it
+   * checks or that check it, and its `talks-to` pairs (`linksOf`). A project
+   * without a charter has no links to check against: unrestricted. Replies and
+   * updates on a task are not sends, so they never come here.
+   */
+  private linkProblem(caller: Caller, assignee: string): string | undefined {
+    const { charter } = caller.project;
+    if (!charter || caller.label === ORCHESTRATOR_LABEL) return undefined;
+    if (findMemberByLabel(caller.project, caller.label)?.kind !== 'agent') return undefined;
+    return linksOf(charter, caller.label).includes(assignee) ? undefined : 'Send it to the orchestrator; it decides who does it.';
   }
 
   /** task_get: the task as `taskView`, if `caller` may read it. */
