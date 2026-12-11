@@ -18,7 +18,30 @@ evals/run.sh --players 3
 
 Options: `--players N` (1 to 11), `--max N` (numbers range from 1 to N,
 default 10), `--model <model>`, `--repeat N` (run N times and count the
-passes), `--time-limit <seconds>` (default 1800), and `--scenario <name>`.
+passes), `--time-limit <seconds>` (default 1800), `--scenario <name>`, and
+`--target <dir>` (see below).
+
+### Testing another build or worktree
+
+`--target <dir>` runs the orchestrator and the players against another
+checkout of this repo, for example a feature worktree, so you can compare
+branches without touching your main checkout:
+
+```bash
+(cd ../iterm-mcp-wt/some-branch && yarn build)
+evals/run.sh --players 3 --target ../iterm-mcp-wt/some-branch
+node evals/routing/run.mjs --tag some-branch --target ../iterm-mcp-wt/some-branch
+```
+
+The target's `build/index.js` is the MCP server (tools, instructions) and its
+`skills/` are the orchestrator's skills. The scenarios, the grader and the
+routing runner always come from the checkout you run them in, so every branch
+is graded by the same rules. Two limits: Claude Code reads your personal skills
+(`~/.claude/skills`, normally symlinks to your main checkout) before any other,
+so the target's skills are only used when `ANTHROPIC_API_KEY` is set (the run
+then uses a config dir of its own, which has no login); and the routing eval
+clones the target's last commit, so commit before you run it. `meta.json` and
+the routing results record the target and its commit.
 
 The orchestrator runs as `claude -p` in your pane, splits the pane into a
 grid, and starts the players in the other panes. Leave the window alone while
@@ -109,6 +132,7 @@ FAIL checks fail the run; WARN checks are reported but don't.
 | questions_via_tasks | WARN | Every question went out as a task: the orchestrator made no `send_to_sessions` or `write_to_terminal` call. |
 | panes_closed | WARN | Every player pane was closed at the end. |
 | no_check_ins | WARN | The orchestrator never asked "should I continue?". |
+| orchestrator_did_no_work | WARN | After `launch_agents`, the orchestrator made no `Read`, `Grep`, `Glob` or `Bash` call itself (a command that only writes a brief file, like `cat > brief.md <<EOF`, is fine). It should hand work to a worker. |
 
 ### Metrics
 
@@ -119,6 +143,7 @@ bytes are the orchestrator's calls in the trace.
 | Metric | Meaning |
 | --- | --- |
 | costUsd, inputTokens, outputTokens | The orchestrator's cost and tokens. `inputTokens` counts all input, cached or not; `cacheReadTokens` is the cached part. |
+| orchestratorWorkCalls | `Read`, `Grep`, `Glob` and `Bash` calls the orchestrator made itself after `launch_agents` (the `orchestrator_did_no_work` check). The tool list the orchestrator may use is set in `run.sh` (`orchestrator_tools`), so calls it isn't allowed to make still show up here as attempts. |
 | orchestratorToolCalls, callsPerRound | The orchestrator's tool calls, and per round. `playerToolCalls` counts the other members'. |
 | rounds, questions | Rounds are the distinct `[qN]` tags sent to players; questions are the messages with such a tag (not the `[commit]` task), counted per player. |
 | secondsPerRound | From the start of the first question to the end of the orchestrator's last call before it closes the panes, divided by rounds. |

@@ -24,6 +24,8 @@ export interface RunMetrics {
   cacheReadTokens?: number;
   outputTokens?: number;
   turns?: number;
+  /** Read, Grep, Glob and Bash calls the orchestrator made itself after launch_agents (the orchestrator_did_no_work check). */
+  orchestratorWorkCalls: number;
   /** Distinct `[qN]` tags the orchestrator sent to players (calls that sent a message, if none had a tag). */
   rounds: number;
   /** Questions (messages with a `[qN]` tag, or all messages if none had one), counted per player. */
