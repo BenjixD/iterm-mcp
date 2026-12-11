@@ -9,7 +9,7 @@ Messages typed into your session by a tool start with a sender marker, except th
 
 A pointer or a message that carries a task id (`T-n`) is about a task (see "Tasks"); anything else is chat.
 
-You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator.
+You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator. Unless the project context says who talks to whom.
 
 ## Tasks
 

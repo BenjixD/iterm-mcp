@@ -95,6 +95,15 @@ describe('a worker pane', () => {
     }
   });
 
+  test('without a sessionId the writer takes the focused pane: refused when the worker\'s own pane is unknown, open when it is known', () => {
+    for (const tool of TYPING_TOOLS) {
+      const args = tool === 'send_to_sessions' ? { messages: [{ text: 'hi' }] } : {};
+      expect(refusal(tool, args, undefined, 'ses_coder')).toBe(workerMessage('type into the focused pane (name a shell pane with sessionId)'));
+      expect(refusal(tool, argsFor(tool, SHELL), undefined, 'ses_coder')).toBeUndefined();
+      expect(refusal(tool, args, CODER)).toBeUndefined();
+    }
+  });
+
   test('keeps the tools that read, list and create panes, and the task tools', () => {
     for (const tool of ['read_terminal_output', 'wait_for_sessions', 'list_sessions', 'list_projects', 'get_project', 'create_session', 'create_sessions', 'task_send', 'task_update', 'task_wait']) {
       expect(refusal(tool, { sessionId: PEER }, CODER)).toBeUndefined();
@@ -133,10 +142,10 @@ describe('callers that keep every tool', () => {
   });
 
   test('a session outside any project can run the tool, and so can the orchestrator through runTool', async () => {
-    await withCaller({ sessionId: STRANGER, agentSessionId: 'ses_stranger', source: 'registry' }, () => runTool('create_project', { name: 'Fresh' }));
-    expect(store.get('fresh')).toBeDefined();
-    await withCaller({ sessionId: ORCH, agentSessionId: 'ses_orch', source: 'registry' }, () => runTool('delete_project', { projectId: 'other' }));
+    await withCaller({ sessionId: STRANGER, agentSessionId: 'ses_stranger', source: 'registry' }, () => runTool('delete_project', { projectId: 'other' }));
     expect(store.get('other')).toBeUndefined();
+    await withCaller({ sessionId: ORCH, agentSessionId: 'ses_orch', source: 'registry' }, () => runTool('delete_project', { projectId: 'crew' }));
+    expect(store.get('crew')).toBeUndefined();
   });
 
   test('the orchestrator of a project that also has a member row in another is never a worker', () => {

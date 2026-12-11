@@ -29,7 +29,7 @@ const TYPES_INTO_PANE = ['write_to_terminal', 'send_control_character', 'send_ke
 const askOrchestrator = (what: string) => new Error(`Workers can't ${what}; ask the orchestrator with task_send.`);
 
 /** Who is calling, as far as the server is sure: its pane (never one guessed from focus) and its opencode session. */
-export interface Caller {
+interface Caller {
   pane?: string;
   agentSessionId?: string;
 }
@@ -51,15 +51,14 @@ function isWorker({ pane, agentSessionId }: Caller, projects: Project[]): boolea
   return projects.some(p => p.sessions.some(m => m.kind === 'agent' && is(m.sessionId, m.agentSessionId)));
 }
 
-/** The panes a call to a pane-typing tool names (not the default, its own pane). */
-function targetPanes(name: string, args: Args): string[] {
+/** The panes a call to a pane-typing tool names; undefined is the default pane, which the writer takes from the focus when the caller's own is unknown. */
+function targetPanes(name: string, args: Args): Array<string | undefined> {
   const raw = name === 'send_to_sessions' ? (Array.isArray(args.messages) ? args.messages.map((m: any) => m?.sessionId) : []) : [args.sessionId];
-  return raw.flatMap(value => {
+  return raw.map(value => {
     try {
-      const id = normalizeSessionId(value);
-      return id ? [id] : [];
+      return normalizeSessionId(value);
     } catch {
-      return []; // the handler reports an invalid id
+      return undefined; // the handler reports an invalid id
     }
   });
 }
@@ -68,7 +67,7 @@ function targetPanes(name: string, args: Args): string[] {
  * Throws if `name` is a tool a worker may not use and the caller is a worker
  * of a project. The orchestrator, and callers that are no known worker pane,
  * keep every tool. Pane-typing tools are refused only for the pane of another
- * agent or of an orchestrator, never for a shell pane or the worker's own.
+ * agent or of an orchestrator, never for a shell pane or the worker's own. Without a sessionId the writer takes the focused pane, so a worker whose own pane is unknown must name one.
  */
 export function refuseWorker(name: string, args: Args, caller?: Caller, store: ProjectStore = new ProjectStore()): void {
   const refused = REFUSED[name];
@@ -78,5 +77,7 @@ export function refuseWorker(name: string, args: Args, caller?: Caller, store: P
   if (!isWorker(who, projects)) return;
   if (refused) throw askOrchestrator(refused);
   const agentPanes = new Set(projects.flatMap(p => [...(p.orchestratorSessionId ? [p.orchestratorSessionId] : []), ...p.sessions.filter(m => m.kind === 'agent').map(m => m.sessionId)]));
-  if (targetPanes(name, args).some(id => id !== who.pane && agentPanes.has(id))) throw askOrchestrator("type into another agent's pane");
+  const targets = targetPanes(name, args);
+  if (targets.some(id => id !== undefined && id !== who.pane && agentPanes.has(id))) throw askOrchestrator("type into another agent's pane");
+  if (!who.pane && targets.some(id => id === undefined)) throw askOrchestrator('type into the focused pane (name a shell pane with sessionId)');
 }

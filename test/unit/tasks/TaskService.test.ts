@@ -1104,6 +1104,19 @@ describe('task_send between workers', () => {
     for (const to of members) expect(await send('crew', 'orchestrator', to)).toHaveProperty('taskId');
   });
 
+  test('a worker seated but not in the charter has only the orchestrator', async () => {
+    projects.addMember('crew', { sessionId: 'crew-extra', label: 'extra', kind: 'agent' });
+    expect(await send('crew', 'extra', 'coder-1')).toMatchObject({ error: REFUSED });
+    expect(await send('crew', 'extra', 'orchestrator')).toHaveProperty('taskId');
+  });
+
+  test('a charter project with no orchestrator session has no one to route through: workers may send to each other', async () => {
+    projects.create({ name: 'Headless', charter: buildCharter(parseTemplate('---\nformat: 1\nname: t\napproval: everywhere\n---\n## a\nrole: A\n\n## b\nrole: B\n').template!) });
+    projects.addMember('headless', { sessionId: 'h-a', label: 'a', kind: 'agent' });
+    projects.addMember('headless', { sessionId: 'h-b', label: 'b', kind: 'agent' });
+    expect(await send('headless', 'a', 'b')).toHaveProperty('taskId');
+  });
+
   test('a project without a charter has no links to check: any pair may send, as in a game or a debate', async () => {
     seat('game', false);
     expect(await send('game', 'coder-1', 'coder-2')).toHaveProperty('taskId');

@@ -292,12 +292,13 @@ export default class TaskService {
    * Workers don't hand work to each other. In a project with a charter, a
    * worker may task_send only the orchestrator (checked before), the members it
    * checks or that check it, and its `talks-to` pairs (`linksOf`). A project
-   * without a charter has no links to check against: unrestricted. Replies and
+   * without a charter has no links to check against: unrestricted, and so is
+   * one without an orchestrator session, which has no one to send it to. Replies and
    * updates on a task are not sends, so they never come here.
    */
   private linkProblem(caller: Caller, assignee: string): string | undefined {
     const { charter } = caller.project;
-    if (!charter || caller.label === ORCHESTRATOR_LABEL) return undefined;
+    if (!charter || !caller.project.orchestratorSessionId || caller.label === ORCHESTRATOR_LABEL) return undefined;
     if (findMemberByLabel(caller.project, caller.label)?.kind !== 'agent') return undefined;
     return linksOf(charter, caller.label).includes(assignee) ? undefined : 'Send it to the orchestrator; it decides who does it.';
   }
