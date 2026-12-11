@@ -124,7 +124,9 @@ unless the user explicitly asks or the approved team's approval mode says so).
 The brief plus the team file is the worker's whole starting context; it can't
 see this conversation. The team file already covers who is talking to it, how to
 take and report tasks, how to send you a task, and the working conventions, so
-don't repeat those. Put what all workers need in the project `context` once, and
+don't repeat those. Workers do their task and don't hand work to each other: a
+team's roster lists who may `task_send` whom; in a project without a team (a
+game, a debate) any pair may, so name in `context` who talks to whom. Put what all workers need in the project `context` once, and
 only worker-specific material in its brief (`{{role}}` and `{{teamFile}}` are
 filled in too). Shape:
 

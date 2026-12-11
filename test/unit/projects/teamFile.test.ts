@@ -166,3 +166,20 @@ describe('team file safety rules', () => {
     expect(text).toMatch(/\.yarnrc\.yml/);
   });
 });
+
+describe('team file wording', () => {
+  const withOrch = { id: 'p', name: 'P', createdAt: '', sessions: [], orchestratorSessionId: 'ORCH-1' } as any;
+  const rules = (text: string) => text.slice(text.indexOf('## Who is talking to you'));
+
+  test('tells a worker to do its task and take anything else to the orchestrator', () => {
+    const text = rules(renderTeamFile(withOrch, '/t/TEAM.md'));
+    expect(text).toContain("You do your task. You don't hand work to other agents; if you need something from another member, tell the orchestrator.");
+    expect(text).not.toContain('At a shared interface');
+    expect(text).not.toContain('Talks to');
+  });
+
+  test('with a charter, points at the Talks to column', () => {
+    const project = { ...withOrch, charter: { template: 't', approval: 'everywhere', retire: 'close', external: 'ask', externalTools: [], externalRead: [], members: [] } };
+    expect(rules(renderTeamFile(project, '/t/TEAM.md'))).toContain('The roster\'s "Talks to" column is who you may `task_send` directly');
+  });
+});

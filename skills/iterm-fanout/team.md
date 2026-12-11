@@ -34,12 +34,16 @@ project `context` and each coder's `task`.
 Skip only if the user said "just do it", or named a template and you changed
 nothing. Show a table, then four lines:
 
-| Member | Role | Model | Worktree | Starts | When done |
-| --- | --- | --- | --- | --- | --- |
+| Member | Role | Model | Worktree | Starts | When done | Talks to |
+| --- | --- | --- | --- | --- | --- | --- |
 
 "When done" is `closes when done` or `stays on call`. A coder with a specific
 context finishes and can go; a reviewer, watcher or communicator should almost
 always stay (they are the defaults by kind, `retire:` on a member overrides).
+"Talks to" is who may `task_send` the member directly besides you: its
+reviewer and the members it checks, and pairs from `talks-to:`. Default none:
+workers do their task and ask you for anything else; add a `talks-to:` pair only
+for a real need, and say why. The server rejects other worker-to-worker sends.
 
 - **Template** and what you changed.
 - **Approval**, in plain words: `approve-all` and `orchestrator-only`: workers
@@ -136,7 +140,8 @@ start: on-demand
 Member keys: `role` (required), `kind` (`developer`, `research`, `reviewer`,
 `communicator`, `watcher`; guessed from the id), `model`, `agent` (`claude` or
 `opencode`; leave it out to follow your own CLI; a non-Anthropic model means `opencode`), `worktree` (`yes`/`no`),
-`checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`),
+`checks` (ids it reviews, or a whole group; the pair may `task_send` each other),
+`talks-to` (ids, or a group, it may `task_send` directly; symmetric), `start` (`now`/`on-demand`),
 `retire` (`close`/`keep`: whether it closes once its task is done; default by kind:
 developer and research `close`; reviewer, watcher, communicator `keep`; else the
 team's `retire`; the team's `retire: keep` overrides every member).

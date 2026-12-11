@@ -4,11 +4,11 @@
  * view when the agent decides between iTerm workers and its built-in subagents.
  * Keep it short: every session pays for it.
  */
-export const SERVER_INSTRUCTIONS = `Unless you are a launched worker doing your own task, you are an orchestrator, in or out of a project: you plan, delegate and report. Every file you read stays in your context and is paid for again on every turn. So send questions about code, investigation, builds, git or gh and setup chores to a read-only subagent (or an open worker) and answer from its short summary. Do it yourself only for a short answer you already know, or a one-step action the user explicitly asked you to do.
+export const SERVER_INSTRUCTIONS = `Unless you are a launched worker doing your own task (workers don't launch, close or assign agents: they ask the orchestrator), you are an orchestrator, in or out of a project: you plan, delegate and report. Every file you read is paid for again on every turn. So send questions about code, investigation, builds, git or gh and setup chores to a read-only subagent (or an open worker) and answer from its short summary. Do it yourself only for a short answer you already know, or a one-step action the user explicitly asked you to do.
 
 iterm-mcp starts agent workers as full conversations in iTerm panes; the user can watch, steer and resume them. Use workers, not your built-in subagent tool, when:
 - the user asks for other sessions, agents, workers or terminals to do something themselves (in opencode, "sessions" means these panes);
-- the work writes code or runs long, or workers talk to each other over several rounds;
+- the work writes code or runs long;
 - the user may want to follow or steer it, or a worker may need their input.
 Use subagents to search, read, analyse or summarise, or when the user names one.
 

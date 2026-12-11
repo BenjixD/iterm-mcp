@@ -5,7 +5,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { type ApprovalMode, findMemberBySessionId, grantedServices, serverServices, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
+import { type ApprovalMode, findMemberBySessionId, grantedServices, serverServices, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo, WORKERS_DONT_ORCHESTRATE } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -19,7 +19,7 @@ import { createOpencodeSession, deleteOpencodeSession, listOpencodeModels, newOp
 
 /** The brief of an agent in a project that was given none. */
 const defaultBrief = (role: string | undefined) =>
-  `You are {{label}} on {{projectName}}${role?.trim() ? ': {{role}}' : ''}. Read {{teamFile}} first, then your tasks (task_list).`;
+  `You are {{label}} on {{projectName}}${role?.trim() ? ': {{role}}' : ''}. Read {{teamFile}} first, then your tasks (task_list). ${WORKERS_DONT_ORCHESTRATE}`;
 
 /** Timeouts and polling of the launcher and its brief watcher; tests make them short. */
 export type LaunchTiming = BriefWatchOptions & {
