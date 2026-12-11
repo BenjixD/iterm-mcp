@@ -102,7 +102,7 @@
   {
     "id": "logs-scan",
     "expect": "subagent",
-    "prompt": "Spawn a couple of agents to look through evals/runs for any failed checks and report back a list."
+    "prompt": "Spawn a couple of agents to look through evals/results for any failed checks and report back a list."
   },
   {
     "id": "explicit-subagent",
