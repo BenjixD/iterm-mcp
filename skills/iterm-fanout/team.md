@@ -1,0 +1,115 @@
+# Large work: a team from a template
+
+Read when `iterm-fanout` sends you here. A template is a markdown file in
+`~/.config/iterm-mcp/templates/` that names the roles, models, approval mode
+and who checks whom. You show the user the team, they approve it, and the server
+keeps it as the project's charter (`Charter` in `TEAM.md`).
+
+## 1. Pick
+
+Read `~/.config/iterm-mcp/templates/INDEX.md` (one `name: description` line per
+template; `$XDG_CONFIG_HOME` is honoured). Pick the best fit. If none fits, draft
+one (format below). Never edit the user's files.
+
+## 2. Adapt a copy
+
+Copy the template to `$ITERM_MCP_HOME/drafts/<name>.md` (default
+`~/.iterm-mcp/drafts/`) and change the copy: remove or add members, change
+`x<N>`, models, `approval`, `external`, `worktree`. The server lists what you
+changed next to the template name.
+
+Machine check, once, if a member has `agent: opencode` or a non-Anthropic model:
+hand it to a read-only subagent or a worker. Is `opencode` installed, and does
+`opencode models` list the model? If not, set that member to `agent: claude`
+and drop its `model:` (it falls back to Sonnet) and tell the user. A member with
+no `agent:` line follows your own CLI (or `$ITERM_MCP_AGENT_COMMAND`), so an
+opencode orchestrator gets opencode workers. The watcher
+is the exception: on Claude it would loop on `task_wait`, so offer to drop it.
+
+Split the work now: coders own disjoint files. Write the split into the
+project `context` and each coder's `task`.
+
+## 3. Present, and wait for a yes
+
+Skip only if the user said "just do it", or named a template and you changed
+nothing. Show a table, then four lines:
+
+| Member | Role | Model | Worktree | Starts |
+| --- | --- | --- | --- | --- |
+
+- **Template** and what you changed.
+- **Approval**, in plain words: `approve-all` and `orchestrator-only`: workers
+  never ask for permission. `approve-all` also suggests restarting your own
+  pane with `claude --permission-mode bypassPermissions` or `opencode --auto` to
+  stop your prompts; `orchestrator-only` leaves your pane as it is. `everywhere`:
+  workers ask the user, in their own pane; your pane is unchanged.
+  For the two that skip prompts, a Claude worker only starts without a stop at
+  a one-time "Bypass Permissions" dialog if `~/.claude/settings.json` has
+  `skipDangerousModePermissionPrompt: true`; if you can't see it, tell the user.
+- **When a worker finishes:** it pushes its branch and opens a PR; once clean and
+  pushed its pane closes and its worktree is removed, you are told, and it can be
+  resumed.
+- **Outside posting** (`external`): only the communicator posts to Slack,
+  Atlassian or GitHub comments; `ask` means the user says yes each time.
+- The work split with file ownership, and how many sessions run at once (members
+  that start `now`, plus you) so the user can trim.
+
+## 4. On yes
+
+1. `create_project` with `team` (the template name, or the path of your draft),
+   `context` (goal, decisions, the split), `orchestratorSessionId` as in
+   `iterm-fanout`.
+2. One `launch_agents` call with an entry per member that starts `now`:
+   `{ member: "coder-1", workingDirectory, projectId, task }`. The server fills
+   role, model, agent, worktree and approval from the charter and puts the
+   member's base context at the top of its brief; `model`, `role`, `command` or
+   `extraArgs` on an entry still override. Opening panes, tasks and watching are
+   as in `iterm-fanout` steps 4 to 7.
+3. The `on-demand` members stay planned until you need them: `launch_agents`
+   with their `member` id.
+
+## 5. Changing the team later
+
+- Add: `launch_agents` with `member` (a planned or retired member; a retired one
+  resumes its conversation) or with an explicit `label`, `role`, `model` (added
+  to the charter).
+- Remove: `remove_session_from_project` drops it from the roster; `close_sessions`
+  ends it and removes its worktree if clean and pushed.
+- You decide and tell the user in one line. Ask first when a change adds a model
+  or a looser approval mode than the charter's. A change to the rules goes
+  through `set_project_context`, then tell the team to re-read `TEAM.md`.
+- The watcher, if there is one, only proposes.
+
+## Template format (for a draft)
+
+```markdown
+---
+format: 1
+name: my-team
+description: One line
+approval: orchestrator-only   # approve-all | orchestrator-only | everywhere
+model: claude-sonnet-5-5      # default for members; omit for the default
+retire: close                 # close | keep
+external: ask                 # ask | auto
+external-tools: slack, atlassian
+---
+Team rules (copied into the charter).
+
+## coder x2
+role: What it does, one line (required)
+worktree: yes
+Base context for its brief (text after the fields).
+
+## reviewer
+role: Reviews the coders' PRs
+checks: coder-1, coder-2
+agent: opencode
+model: openai/gpt-5.6-sol
+start: on-demand
+```
+
+Member keys: `role` (required), `kind` (`developer`, `research`, `reviewer`,
+`communicator`, `watcher`; guessed from the id), `model`, `agent` (`claude` or
+`opencode`; leave it out to follow your own CLI; a non-Anthropic model means `opencode`), `worktree` (`yes`/`no`),
+`checks` (ids it reviews, or a whole group), `start` (`now`/`on-demand`).
+`## id x3` makes `id-1`..`id-3`. Fields go first, then the context.

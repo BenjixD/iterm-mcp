@@ -54,18 +54,21 @@ export interface WorktreeInfo {
 }
 
 /** One member of the approved team, from its template. */
-interface CharterMember {
+export interface CharterMember {
   /** The label the member launches under (`coder-1`). */
   id: string;
   role: string;
   kind?: RoleKind;
   /** Absent: the default worker model. */
   model?: string;
-  agent: AgentCommand;
+  /** Absent: launch_agents' default (`$ITERM_MCP_AGENT_COMMAND`, else the orchestrator's own CLI). */
+  agent?: AgentCommand;
   worktree: boolean;
   /** Ids this member reviews or challenges. */
   checks: string[];
   start: 'now' | 'on-demand';
+  /** The template's text for this member: placed at the top of its brief. */
+  context?: string;
   state: CharterMemberState;
   /** Set once retired. */
   resume?: ResumeInfo;
