@@ -35,5 +35,14 @@ even if you started this skill yourself because the work looked finished.
 5. **Do it.**
    - Everything: `delete_project` with `closeSessions: true`.
    - Record only: `delete_project` with `closeSessions: false`.
-6. **Report** what was closed, and any repos left with uncommitted or unpushed
-   work.
+   Both `close_sessions` and `delete_project` answer with `worktrees`: for each
+   member's git worktree, `removed` or `kept` and why. The server removes only a
+   clean, pushed worktree nobody else works in, and never forces it.
+6. **Report** what was closed, which worktrees were `kept` (label and reason, e.g.
+   "coder-2: unpushed commits") and any repos left with uncommitted
+   or unpushed work. A kept worktree is not lost: ask the worker (if it is
+   still open) or the user to commit and push, then remove it with
+   `git worktree remove`. A branch merged with a merge commit or a
+   rebase counts as pushed. If it was squash-merged and deleted on origin, the
+   check can't see it: once the user confirms the work is merged, they remove it
+   by hand (`git worktree remove <path>`).

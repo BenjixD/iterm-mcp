@@ -5,7 +5,7 @@ The server implements the [MCP Events extension](https://modelcontextprotocol.io
 | Event | When | `data` |
 | --- | --- | --- |
 | `task.updated` | A task is created or changed: new task, state change, reply, artifact, or flagged stalled. | `projectId`, `taskId`, `contextId`, `status`, `from`, `to`, `by`, `summary?`, `artifacts?`, `stalled?`, `prompt` |
-| `worker.attention` | A worker needs someone: a permission or trust prompt, an unusable model, an exited or stopped agent, a stalled task (`kind: "stalled"`), or tasks the worker has left unread after two pointers or ten minutes (`kind: "unread"`, `taskIds` lists them). | `projectId`, `label`, `sessionId`, `kind`, `state`, `reason?`, `taskIds?`, `confidence`, `prompt` |
+| `worker.attention` | A worker needs someone: a permission or trust prompt, an unusable model, an exited or stopped agent, a stalled task (`kind: "stalled"`), tasks the worker has left unread after two pointers or ten minutes (`kind: "unread"`, `taskIds` lists them), or a finished worker the server retired (`kind: "retired"`: `branch`, `pr?`, how to resume) or could not (`kind: "retire-blocked"`: `reason` says what to fix, e.g. unpushed work). | `projectId`, `label`, `sessionId`, `kind`, `state`, `reason?`, `taskIds?`, `branch?`, `pr?`, `confidence`, `prompt` |
 
 Types: `src/events/types.ts`; the schemas the server advertises: `src/events/EventHub.ts`.
 

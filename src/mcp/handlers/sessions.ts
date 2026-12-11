@@ -52,7 +52,8 @@ export const closeSession: Handler = async (args) => {
   const sessionId = requireSessionId(args);
   await new SessionManager().closeSession(sessionId);
   forgetClosedPanes([sessionId]);
-  return text("Closed.");
+  const worktrees = await cleanupWorktrees(membersInPanes([sessionId]));
+  return text(`Closed.${worktrees.length ? `\nworktrees: ${JSON.stringify(worktrees)}` : ""}`);
 };
 
 export const createSessions: Handler = async (args) => {

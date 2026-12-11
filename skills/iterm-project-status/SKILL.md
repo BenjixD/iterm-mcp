@@ -97,6 +97,11 @@ then end your turn again. When the work is over (or the user says stop), delete
 the project's automations with `tools.automation.delete`; keep the health timer
 if other projects still use iterm-mcp events.
 
+Teams with a `watcher` member (see `watcher.md`, next to this file) have it
+host the mechanical automations and the history; if you are the orchestrator in
+opencode, keep one `worker.attention` automation with `labels: ["watcher"]` so a
+dead watcher is noticed, and drop your own per-worker ones.
+
 ### Handling news
 
 Handle every change in the same turn, by task `state`, then attention `kind`.
@@ -104,7 +109,15 @@ Handle every change in the same turn, by task `state`, then attention `kind`.
 - **`input-required` / `auth-required`:** if the design doc or user's
   instructions answer it, `task_reply` and keep watching; else ask the user.
 - **`completed`:** note the result and artifacts (`task_get`). The worker stays
-  idle until you `task_send` the next task.
+  idle until you `task_send` the next task. In a team that retires finished
+  workers it closes by itself after 60 s idle (below), so send follow-up work
+  at once.
+- **`retired`:** the worker's pane is closed and its worktree removed; the
+  branch, PR and how to resume it are in the message. Report it in one line.
+  To continue its work, `launch_agents` with `member: "<label>"`.
+- **`retire-blocked`:** a finished worker stays open because its work is
+  unpushed or uncommitted (the reason says which). `task_send` it to commit and
+  push; it retires on its own after. Never push for it.
 - **`failed` / `rejected`:** read the reason, then re-send a clearer task,
   reassign, or report to the user. `task_cancel` stops an open task.
 - **Next phase for a finished worker:** if the rules change for everyone,
