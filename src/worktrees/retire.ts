@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { dropMemberToken } from '../auth/index.js';
 import { EventLog, type WorkerEventData } from '../events/index.js';
-import { type Member, type Project, ProjectStore, type ResumeInfo, workerSessionName } from '../projects/index.js';
+import { type Member, type Project, ProjectStore, type ResumeInfo } from '../projects/index.js';
 import { withProjectLock, writeFileAtomic } from '../shared/index.js';
 import { SessionManager } from '../terminal/index.js';
 import { type CleanupOptions, removeWorktree, worktreeBlocker } from './cleanup.js';
@@ -158,10 +158,8 @@ export async function retireIfDue(project: Project, member: Member, getContext: 
   }
 
   const agent = launchedAgent(member, charterMember.agent);
-  const agentSessionId = agent === 'opencode'
-    ? member.agentSessionId
-    : (member as Member & { claudeSessionId?: string }).claudeSessionId ?? workerSessionName({ kind: member.roleKind, label: member.label, projectName: project.name });
-  if (!agentSessionId) return block('its opencode session id was not recorded, so it could not be resumed');
+  const agentSessionId = agent === 'opencode' ? member.agentSessionId : member.claudeSessionId;
+  if (!agentSessionId) return block(`its ${agent} session id was not recorded, so it could not be resumed`);
   const summary = oneSentence(context.summary);
   const resume: ResumeInfo = {
     agent,

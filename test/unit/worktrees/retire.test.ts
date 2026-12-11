@@ -36,7 +36,7 @@ afterEach(() => {
 
 const member = (id: string, extra: Partial<CharterMember> = {}): CharterMember => ({ id, role: 'r', agent: 'claude', worktree: true, checks: [], start: 'now', state: 'active', ...extra });
 
-function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string; claudeSessionId?: string; command?: string } = {}): { project: Project; member: Member } {
+function setup(options: { retire?: Charter['retire']; members?: CharterMember[]; worktree?: boolean; agentSessionId?: string; claudeSessionId?: string | false; command?: string } = {}): { project: Project; member: Member } {
   const created = store.create({ name: 'Demo' });
   const file = join(home, 'projects.json');
   const data = JSON.parse(readFileSync(file, 'utf8'));
@@ -49,7 +49,7 @@ function setup(options: { retire?: Charter['retire']; members?: CharterMember[];
   store.addMember(created.id, {
     sessionId: 'PANE-1', label: 'coder-1', kind: 'agent', roleKind: 'developer', workingDirectory: worktree?.path ?? repo.repo,
     ...(worktree ? { worktree } : {}), ...(options.agentSessionId ? { agentSessionId: options.agentSessionId } : {}),
-    ...(options.claudeSessionId ? { claudeSessionId: options.claudeSessionId } : {}), ...(options.command ? { command: options.command } : {}),
+    ...(options.claudeSessionId === false ? {} : { claudeSessionId: options.claudeSessionId ?? 'claude-conv-1' }), ...(options.command ? { command: options.command } : {}),
   });
   const project = store.get(created.id)!;
   return { project, member: project.sessions[0] };
@@ -139,13 +139,13 @@ describe('retireIfDue', () => {
     })]);
   });
 
-  test('a Claude worker without a recorded session id is resumed by its session name', async () => {
-    const { project, member: m } = setup({ worktree: false });
+  test('a Claude worker without a recorded session id is blocked: it could not be resumed', async () => {
+    const { project, member: m } = setup({ worktree: false, claudeSessionId: false });
     noteCompleted(project, 'coder-1', store, () => clock);
     clock += RETIRE_IDLE_MS;
-    expect(await retireIfDue(project, m, idle(), deps())).toBe('retired');
-    expect(store.get(project.id)!.charter!.members[0].resume).toMatchObject({ agent: 'claude', sessionId: 'Developer: coder-1 · Demo' });
-    expect(attention(project.id)[0]).toMatchObject({ reason: expect.stringContaining("claude --resume 'Developer: coder-1 · Demo'") });
+    expect(await retireIfDue(project, m, idle(), deps())).toBe('blocked');
+    expect(closed).toEqual([]);
+    expect(attention(project.id)[0]).toMatchObject({ kind: 'retire-blocked', reason: expect.stringContaining('its claude session id was not recorded') });
   });
 
   describe('a charter member that leaves the agent to the default', () => {
@@ -174,8 +174,8 @@ describe('retireIfDue', () => {
       expect((await retire({ ...open, agentSessionId: 'ses_x' })).resume).toMatchObject({ agent: 'opencode' });
     });
 
-    test('with nothing recorded it is Claude, resumed by its session name', async () => {
-      expect((await retire({ ...open })).resume).toMatchObject({ agent: 'claude', sessionId: 'Developer: coder-1 · Demo' });
+    test('with nothing recorded it is Claude, with the id the launcher recorded', async () => {
+      expect((await retire({ ...open })).resume).toMatchObject({ agent: 'claude', sessionId: 'claude-conv-1' });
     });
 
     test('the recorded command wins over the charter', async () => {
