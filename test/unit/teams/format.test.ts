@@ -55,6 +55,12 @@ describe('parseTemplate', () => {
     expect('retire' in template!.members[3]).toBe(false);
   });
 
+  test('a member retire: close in a team that keeps warns that it is ignored', () => {
+    const { template, warnings } = parseTemplate(`${head('retire: keep\n')}## a\nrole: x\nretire: close\n\n## b\nrole: y\nretire: keep\n`);
+    expect(template!.members.map(m => m.retire)).toEqual(['close', 'keep']);
+    expect(warnings).toEqual(['line 10: retire: close on a is ignored: the team keeps everyone (retire: keep)']);
+  });
+
   test('a member retire other than close or keep is an error with its line', () => {
     const { errors, template } = parseTemplate(`${head()}## a\nrole: x\nretire: never\n`);
     expect(template).toBeUndefined();

@@ -101,6 +101,12 @@ describe('noteCompleted', () => {
     expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: clock } });
   });
 
+  test('the charter\'s kind decides over the kind it was launched with', () => {
+    const { project } = setup({ members: [member('coder-1', { kind: 'developer' })], roleKind: 'reviewer' });
+    noteCompleted(project, 'coder-1', store, () => clock);
+    expect(pending(project.id)).toEqual({ 'coder-1': { completedAt: clock } });
+  });
+
   test('notes nothing for a project without a charter', () => {
     const project = store.create({ name: 'plain' });
     store.addMember(project.id, { sessionId: 'P', label: 'coder-1', kind: 'agent' });

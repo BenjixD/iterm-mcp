@@ -200,6 +200,7 @@ export function parseTemplate(source: string): ParseResult {
     if (retireField?.value) {
       if (retireField.value !== 'close' && retireField.value !== 'keep') fail(retireField.line, `retire must be close or keep (not "${retireField.value}")`);
       else memberRetire = retireField.value;
+      if (memberRetire === 'close' && retire === 'keep') warnings.push(`line ${retireField.line}: retire: close on ${id} is ignored: the team keeps everyone (retire: keep)`);
     }
     const checksField = section.fields.get('checks');
 
