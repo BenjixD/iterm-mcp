@@ -60,7 +60,13 @@ nothing. Show a table, then four lines:
   communicator only drafts and posts nothing. The rules can't check a channel
   name, so the communicator's brief states the destinations and the charter
   forbids anything else; under `external: ask` the user also sees every post, and
-  `auto` only counts once destinations are set.
+  `auto` is per service: it covers only a service you granted a place for
+  (`atlassian` is one server, so a Jira grant opens Confluence too, and the
+  reverse), and under `auto` the brief is the only limit on channel or epic (the
+  user can read the communicator's pane). Destinations are fixed when you create
+  the project: to widen them later, tell the user and ask. `create_project` says
+  when the communicator has none. Launch the communicator with `member:` so its
+  brief carries them.
 - The work split with file ownership, and how many sessions run at once (members
   that start `now`, plus you) so the user can trim.
 
