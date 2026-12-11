@@ -225,6 +225,23 @@ describe('grade', () => {
     expect(check(report, 'sender_seen').pass).toBe(false);
   });
 
+  test('orchestrator_did_no_work flags Read, Grep, Glob and Bash after launch_agents, not before or brief files', () => {
+    writePassingRun();
+    const use = (name: string, input: unknown) => ({ type: 'tool_use', name, input });
+    const add = (...content: unknown[]) => appendFileSync(join(dir, 'transcript.jsonl'), JSON.stringify({ type: 'assistant', message: { content } }) + '\n');
+    add(use('Grep', { pattern: 'x' }), use('mcp__iterm-mcp__launch_agents', { agents: [] }));
+    add(use('Bash', { command: "cat > /tmp/brief.md <<'EOF'\nbrief\nEOF" }), use('mcp__iterm-mcp__task_send', { to: 'p1' }));
+    expect(check(grade(loadRun(dir)), 'orchestrator_did_no_work').pass).toBe(true);
+    expect(grade(loadRun(dir)).metrics.orchestratorWorkCalls).toBe(0);
+
+    add(use('Read', { file_path: '/x/src/a.ts' }), use('Bash', { command: 'git log' }), use('Grep', { pattern: 'y' }));
+    const report = grade(loadRun(dir));
+    expect(check(report, 'orchestrator_did_no_work')).toMatchObject({ pass: false, severity: 'warn' });
+    expect(check(report, 'orchestrator_did_no_work').detail).toContain('3 Read/Grep/Glob/Bash call(s)');
+    expect(report.metrics.orchestratorWorkCalls).toBe(3);
+    expect(report.passed).toBe(true);
+  });
+
   test('questions typed into panes are noticed', () => {
     writePassingRun();
     addCall('send_to_sessions', { messages: [{ sessionId: 'S1', text: '[q6] does a dog have this many legs?' }] });

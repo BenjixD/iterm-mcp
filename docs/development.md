@@ -20,7 +20,7 @@ Before committing, build, typecheck and test must pass. The tests include a laye
 Both need a Mac and iTerm2.
 
 - End-to-end: a headless orchestrator plays a multi-agent guessing game in real panes and a grader scores the run: `evals/run.sh --players 3`. See [evals/README.md](../evals/README.md).
-- Routing: realistic prompts run headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open), checking whether the agent picks iTerm workers or a subagent: `node evals/routing/run.mjs --cli opencode --repeat 3`. See [evals/routing/RESULTS.md](../evals/routing/RESULTS.md).
+- Routing: realistic prompts run headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open), checking whether the agent picks iTerm workers or a subagent, and whether it hands work off instead of doing it itself, with its tokens and cost: `node evals/routing/run.mjs --cli opencode --repeat 3`. `--target <worktree>` tests another checkout (also on `evals/run.sh`). See [evals/routing/RESULTS.md](../evals/routing/RESULTS.md) and [evals/README.md](../evals/README.md).
 
 ## Environment variables
 

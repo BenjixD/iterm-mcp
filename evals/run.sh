@@ -16,6 +16,12 @@
 #
 # Usage: evals/run.sh [--scenario guess-game] [--players 3] [--max 10]
 #                     [--model <model>] [--repeat 1] [--time-limit 1800]
+#                     [--target <checkout>]
+# --target tests another checkout or worktree of this repo (default: this one):
+# its build/index.js is the orchestrator's and the players' server, and, if
+# ANTHROPIC_API_KEY is set, its skills/ are the orchestrator's skills. The
+# scenario files and the grader always come from this checkout. Build both
+# first (yarn build).
 set -euo pipefail
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -25,6 +31,7 @@ max=10
 model=""
 repeat=1
 time_limit=1800
+TARGET="$ROOT"
 
 die() { echo "error: $*" >&2; exit 2; }
 
@@ -36,6 +43,7 @@ while [ $# -gt 0 ]; do
     --model) model="$2"; shift 2 ;;
     --repeat) repeat="$2"; shift 2 ;;
     --time-limit) time_limit="$2"; shift 2 ;;
+    --target) TARGET=$(cd "$2" 2>/dev/null && pwd) || die "no such directory $2"; shift 2 ;;
     -h|--help) awk 'NR > 1 && /^#/ { print; next } NR > 1 { exit }' "$0"; exit 0 ;;
     *) die "unknown option $1" ;;
   esac
@@ -45,7 +53,7 @@ SCEN="$ROOT/evals/scenarios/$scenario"
 [ -d "$SCEN" ] || die "no scenario at $SCEN"
 [ -f "$SCEN/prompt.md" ] && [ -f "$SCEN/worker-brief.md" ] || die "scenario $scenario has no prompt.md and worker-brief.md"
 [ -n "${ITERM_SESSION_ID:-}" ] || die "run this from an iTerm2 pane (ITERM_SESSION_ID is not set)"
-[ -f "$ROOT/build/index.js" ] && [ -f "$ROOT/build/eval/cli.js" ] || die "run 'npm run build' first"
+[ -f "$TARGET/build/index.js" ] && [ -f "$ROOT/build/eval/cli.js" ] || die "run 'yarn build' first (in $TARGET and in $ROOT)"
 command -v claude >/dev/null || die "claude is not on PATH"
 [ "$players" -ge 1 ] && [ "$players" -le 11 ] || die "--players must be 1 to 11 (12 panes per window, one is yours)"
 
@@ -102,7 +110,7 @@ for run in $(seq 1 "$repeat"); do
   # The players need the task tools, from the same build and home as the
   # orchestrator's server, so they talk to the same daemon.
   cat > "$EVAL_DIR/player-mcp.json" <<JSON
-{ "mcpServers": { "iterm-mcp": { "command": "node", "args": ["$ROOT/build/index.js"], "env": { "ITERM_MCP_HOME": "$EVAL_DIR/home" } } } }
+{ "mcpServers": { "iterm-mcp": { "command": "node", "args": ["$TARGET/build/index.js"], "env": { "ITERM_MCP_HOME": "$EVAL_DIR/home" } } } }
 JSON
   WORKER_ARGS="--permission-mode acceptEdits --allowedTools 'Bash($PICK:*)' 'mcp__iterm-mcp__task_get' 'mcp__iterm-mcp__task_update' --mcp-config $EVAL_DIR/player-mcp.json --strict-mcp-config"
   orchestrator_tools=(mcp__iterm-mcp Skill Read)
@@ -119,7 +127,7 @@ JSON
   "mcpServers": {
     "iterm-mcp": {
       "command": "node",
-      "args": ["$ROOT/build/index.js"],
+      "args": ["$TARGET/build/index.js"],
       "env": {
         "ITERM_MCP_HOME": "$EVAL_DIR/home",
         "ITERM_MCP_TRACE": "$EVAL_DIR/trace.jsonl"
@@ -129,7 +137,7 @@ JSON
 }
 JSON
   cat > "$EVAL_DIR/meta.json" <<JSON
-{ "scenario": "$scenario", "players": $players, "max": $max, "model": "${model:-default}", "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
+{ "scenario": "$scenario", "target": "$TARGET", "commit": "$(git -C "$TARGET" rev-parse --short HEAD 2>/dev/null || echo unknown)", "players": $players, "max": $max, "model": "${model:-default}", "timeLimitSeconds": $time_limit, "startedAt": "$(date -u +%Y-%m-%dT%H:%M:%SZ)" }
 JSON
 
   echo "== run $run/$repeat: $EVAL_DIR"
@@ -139,8 +147,19 @@ JSON
         --output-format stream-json --verbose)
   [ -n "$model" ] && args+=(--model "$model")
 
+  # Claude Code reads personal skills (~/.claude/skills, usually symlinks to the main checkout) first, so the target's
+  # skills need a config dir of their own. It has no login, so this only works with an API key.
+  claude_env=()
+  if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    mkdir -p "$EVAL_DIR/claude-config/skills"
+    for d in "$TARGET"/skills/*/; do ln -sfn "${d%/}" "$EVAL_DIR/claude-config/skills/$(basename "$d")"; done
+    claude_env=(CLAUDE_CONFIG_DIR="$EVAL_DIR/claude-config")
+  else
+    echo "   note: no ANTHROPIC_API_KEY, so the orchestrator uses your personal skills (~/.claude/skills), not $TARGET/skills" >&2
+  fi
+
   start=$(date +%s)
-  ( cd "$EVAL_DIR" && exec claude "${args[@]}" > transcript.jsonl 2> claude.stderr ) &
+  ( cd "$EVAL_DIR" && exec env ${claude_env[@]+"${claude_env[@]}"} claude "${args[@]}" > transcript.jsonl 2> claude.stderr ) &
   pid=$!
   # The watchdog must not hold this script's output open, or a pipe reading it waits for the full time limit.
   ( sleep "$time_limit"; kill "$pid" 2>/dev/null && echo "timed out after ${time_limit}s" > "$EVAL_DIR/TIMED_OUT" ) </dev/null >/dev/null 2>&1 &

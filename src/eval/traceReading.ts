@@ -1,5 +1,6 @@
 // Reads what the orchestrator did from the tool-call trace and the transcript.
 import type { TraceEntry } from '../mcp/index.js';
+import { handoffOf, isWork } from './work.js';
 
 export function assistantTexts(transcript: any[]): string[] {
   return transcript
@@ -11,6 +12,14 @@ export function assistantToolUses(transcript: any[]): Array<{ name: string; inpu
   return transcript
     .filter(e => e?.type === 'assistant')
     .flatMap(e => (e.message?.content ?? []).filter((c: any) => c?.type === 'tool_use'));
+}
+
+/** The orchestrator's own calls that read, search or run commands after its first launch_agents call (a command that only writes a brief file doesn't count). Subagent calls are left out. */
+export function workAfterLaunch(transcript: any[]): Array<{ name: string; input: any }> {
+  const own = transcript.filter(e => !e?.parent_tool_use_id);
+  const uses = assistantToolUses(own);
+  const launched = uses.findIndex(u => handoffOf(u.name, u.input) === 'launch');
+  return launched < 0 ? [] : uses.slice(launched + 1).filter(u => isWork(u.name, u.input));
 }
 
 /** A message from the orchestrator to a player, sent as a task. `to` is the player's label. */

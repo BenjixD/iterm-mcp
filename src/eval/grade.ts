@@ -7,7 +7,7 @@ import type { Check, Report, RunMetrics, Severity } from './report.js';
 import { RunData, pickProject } from './runData.js';
 import { CHECK_IN, UNSENT, classifyQuestion, commitmentFor, normalise } from './rules.js';
 import {
-  SentMessage, assistantTexts, assistantToolUses, count, messagesSent, round1, tagOf, taskRecipients, taskSendEntries,
+  SentMessage, assistantTexts, assistantToolUses, count, messagesSent, round1, tagOf, taskRecipients, taskSendEntries, workAfterLaunch,
 } from './traceReading.js';
 
 type TranscriptResult = { subtype?: string; is_error?: boolean; total_cost_usd?: number; num_turns?: number; duration_ms?: number; usage?: any };
@@ -184,6 +184,15 @@ function checkWorkingStyle({ run, agents, expectedPlayers, orchestratorCalls }: 
   ];
 }
 
+function checkDelegation({ run }: GradeContext): Check[] {
+  const work = workAfterLaunch(run.transcript);
+  const summary = [...new Set(work.map(w => w.name))].join(', ');
+  return [
+    check('orchestrator_did_no_work', work.length === 0, 'warn',
+      work.length ? `${work.length} Read/Grep/Glob/Bash call(s) after launch_agents (${summary}); the orchestrator should hand work to a worker` : 'no Read, Grep, Glob or Bash after launch_agents'),
+  ];
+}
+
 function computeMetrics({ run, expectedPlayers, orchestratorCalls, sent, final }: GradeContext): RunMetrics {
   const tags = new Set(sent.flatMap(m => tagOf(m.text) ?? []));
   const questions = tags.size ? sent.filter(m => tagOf(m.text)) : sent;
@@ -208,6 +217,7 @@ function computeMetrics({ run, expectedPlayers, orchestratorCalls, sent, final }
     cacheReadTokens: usage?.cache_read_input_tokens,
     outputTokens: usage?.output_tokens,
     turns: final?.num_turns,
+    orchestratorWorkCalls: workAfterLaunch(run.transcript).length,
     rounds,
     questions: questionCounts.reduce((a, b) => a + b, 0),
     maxQuestionsForOnePlayer: questionCounts.length ? Math.max(...questionCounts) : 0,
@@ -240,6 +250,7 @@ export function grade(run: RunData): Report {
     ...checkPlayerAnswers(context),
     ...checkToolHealth(context),
     ...checkWorkingStyle(context),
+    ...checkDelegation(context),
   ];
   return { dir: run.dir, passed: checks.every(c => c.pass || c.severity === 'warn'), checks, metrics: computeMetrics(context) };
 }
