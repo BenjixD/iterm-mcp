@@ -126,6 +126,38 @@ describe('AgentLauncher', () => {
     });
   });
 
+  describe('an agent of a project that was given no brief', () => {
+    const launchIn = async (extra: Record<string, unknown>) => {
+      const project = store.create({ name: 'Backlog' });
+      const result = await new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, { createSession: async () => {} })
+        .launch({ sessionId: 'D1', workingDirectory: home, label: 'dev-launch', projectId: project.id, ...extra });
+      return { project, result };
+    };
+
+    test('gets a default brief naming it, its role, the team file and its tasks, so it never starts at an empty input box', async () => {
+      const { project, result } = await launchIn({ command: 'opencode', role: 'Fixes launch bugs' });
+      const brief = readFileSync(result.briefPath!, 'utf8');
+      expect(brief).toBe(`You are dev-launch on Backlog: Fixes launch bugs. Read ${store.teamFilePath(project.id)} first, then your tasks (task_list).\n`);
+      expect(result.commandLine).toContain(`--prompt "$(cat '${result.briefPath}')"`);
+      expect(store.get(project.id)!.sessions[0].briefPath).toBe(result.briefPath);
+    });
+
+    test('leaves the role out when there is none', async () => {
+      const { result } = await launchIn({ command: 'opencode' });
+      expect(readFileSync(result.briefPath!, 'utf8')).toMatch(/^You are dev-launch on Backlog\. Read /);
+    });
+
+    test('keeps the brief it was given, and gets none outside a project or for an unknown command', async () => {
+      const { result } = await launchIn({ command: 'opencode', brief: 'Do x.' });
+      expect(readFileSync(result.briefPath!, 'utf8')).toBe('Do x.\n');
+      const alone = await new AgentLauncher(store, jest.fn<RunAppleScript>().mockResolvedValue(''), FAST, { createSession: async () => {} })
+        .launch({ sessionId: 'D2', workingDirectory: home, command: 'opencode' });
+      expect(alone.briefPath).toBeUndefined();
+      const { result: other } = await launchIn({ command: 'bash' });
+      expect(other.briefPath).toBeUndefined();
+    });
+  });
+
   test('gives each pane its own brief file, even with the same default label', async () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const launcher = new AgentLauncher(store, runner, FAST);
