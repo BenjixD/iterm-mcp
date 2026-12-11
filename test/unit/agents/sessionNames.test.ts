@@ -80,8 +80,8 @@ describe('worker names at launch', () => {
     const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
     const createSession = jest.fn(async (_id: string, _dir: string, model?: object, _title?: string) => { if (model) throw new Error('unknown model'); });
     const launcher = new AgentLauncher(store, runner, FAST, { createSession, listModels: async () => [] });
-    const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, command: 'opencode', label: 'coder-x', model: 'nope/x' });
-    expect(result.warning).toMatch(/Could not set the model to nope\/x/);
+    const result = await launcher.launch({ sessionId: 'A', workingDirectory: home, command: 'opencode', label: 'coder-x', model: 'claude-sonnet-5-5' });
+    expect(result.warning).toMatch(/Could not set the model to claude-sonnet-5-5/);
     expect(createSession.mock.calls.map(c => [c[2] !== undefined, c[3]])).toEqual([[true, 'Developer: coder-x'], [false, 'Developer: coder-x']]);
   });
 

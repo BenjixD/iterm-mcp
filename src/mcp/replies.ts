@@ -13,7 +13,7 @@ export function projectView(project: Project, sessions: Array<Member & { alive: 
   const { context, orchestratorAgentSessionId, sessions: _all, ...head } = project;
   return {
     ...head,
-    sessions: sessions.map(({ addedAt, agentSessionId, briefPath, skills, alive, ...s }) => ({
+    sessions: sessions.map(({ addedAt, agentSessionId, claudeSessionId, briefPath, skills, alive, ...s }) => ({
       ...s,
       ...(alive ? {} : { alive: false }),
     })),

@@ -107,6 +107,8 @@ export interface Member {
   notes?: string;
   /** The agent's own session id, for opencode workers (passed as --session). */
   agentSessionId?: string;
+  /** Claude workers: the conversation id given at launch (`--session-id`), so `claude --resume <id>` can bring it back. */
+  claudeSessionId?: string;
   /** What the member can do, set at launch; shown in its Agent Card and the roster. */
   skills?: ProjectSkill[];
   /** What was applied at launch, so a relaunch starts the same way: the model, the agent CLI, the approval mode and the worktree. */
