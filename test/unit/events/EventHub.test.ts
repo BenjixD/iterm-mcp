@@ -304,8 +304,8 @@ describe('events/stream', () => {
 
   test('task.updated has a payload schema for TaskEventData and takes projectId and labels', () => {
     const t = eventTypeList().find(e => e.name === 'task.updated') as Json;
-    expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels', 'states', 'withMessage']);
-    expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled']);
+    expect(Object.keys(t.inputSchema.properties)).toEqual(['projectId', 'labels', 'states', 'forOrchestrator', 'withMessage']);
+    expect(Object.keys(t.payloadSchema.properties)).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by', 'summary', 'artifacts', 'stalled', 'prompt']);
     expect(t.payloadSchema.required).toEqual(['projectId', 'taskId', 'contextId', 'status', 'from', 'to', 'by']);
     expect(t.payloadSchema.properties.status.properties.state.enum).toContain('TASK_STATE_WORKING');
     const attention = (eventTypeList().find(e => e.name === 'worker.attention') as Json).payloadSchema.properties;
@@ -376,6 +376,65 @@ describe('events/stream', () => {
     };
     expect(await ids({}, 1)).toEqual(['T-9']);
     expect(await ids({ states: ['input-required', 'completed', 'failed'] }, 0)).toEqual([]);
+  });
+
+  test('forOrchestrator delivers only what the orchestrator must act on, and every event carries a prompt', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    const change = (taskId: string, state: string, extra: Json = {}) => ({ projectId: 'team', taskId, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00.000Z' }, from: 'orchestrator', to: 'api', by: 'api', ...extra });
+    const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', forOrchestrator: true }, cursor: null });
+    await until(() => s.got.length >= 1);
+    log.append('team', 'task.updated', change('T-1', 'TASK_STATE_WORKING')); // a ping
+    log.append('team', 'task.updated', change('T-2', 'TASK_STATE_SUBMITTED', { from: 'api', to: 'web' })); // between workers
+    log.append('team', 'task.updated', change('T-3', 'TASK_STATE_COMPLETED', { summary: 'done' }));
+    log.append('team', 'task.updated', change('T-4', 'TASK_STATE_COMPLETED', { by: 'orchestrator' })); // its own change
+    log.append('team', 'task.updated', change('T-5', 'TASK_STATE_SUBMITTED', { from: 'api', to: 'orchestrator', summary: 'blocked on the schema' }));
+    log.append('team', 'task.updated', change('T-6', 'TASK_STATE_WORKING', { stalled: true }));
+    log.append('team', 'task.updated', change('T-7', 'TASK_STATE_REJECTED'));
+    await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= 4);
+    await new Promise(r => setTimeout(r, 60));
+    await s.stop();
+    const ev = s.got.filter(n => n.method === 'notifications/events/event');
+    expect(ev.map(n => n.params.data.taskId)).toEqual(['T-3', 'T-5', 'T-6', 'T-7']);
+    expect(ev.map(n => n.params.data.prompt)).toEqual([
+      '[iterm-mcp task] T-3 orchestrator → api: completed\ndone\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp task] T-5 api → orchestrator: submitted\nblocked on the schema\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp task] T-6 orchestrator → api: working (stalled)\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp task] T-7 orchestrator → api: rejected\nHandle it as iterm-project-status says (Handling news).',
+    ]);
+    expect(log.entries('team')[2].data).not.toHaveProperty('prompt');
+  });
+
+  test('worker.attention events carry a prompt with the label, pane, kind and reason, with or without forOrchestrator', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    const attention = async (args: Json) => {
+      const s = run(hub, { name: 'worker.attention', arguments: { projectId: 'team', ...args }, cursor: null });
+      await until(() => s.got.length >= 1);
+      log.append('team', 'worker.attention', { projectId: 'team', label: 'api', sessionId: 'W1', kind: 'approval', state: 'approval', reason: 'Permission required', confidence: 'confirmed' });
+      log.append('team', 'worker.attention', { projectId: 'team', label: 'web', sessionId: 'W2', kind: 'exited', state: 'shell', confidence: 'confirmed' });
+      await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= 2);
+      await s.stop();
+      return s.got.filter(n => n.method === 'notifications/events/event').map(n => n.params.data.prompt);
+    };
+    const expected = [
+      '[iterm-mcp attention] api (team, pane W1): approval\nPermission required\nHandle it as iterm-project-status says (Handling news).',
+      '[iterm-mcp attention] web (team, pane W2): exited\nHandle it as iterm-project-status says (Handling news).',
+    ];
+    expect(await attention({})).toEqual(expected);
+    expect(await attention({ forOrchestrator: true })).toEqual(expected);
+  });
+
+  test('forOrchestrator combines with labels and states', async () => {
+    const hub = new EventHub({ store, log }, { tailMs: 10 });
+    const change = (taskId: string, state: string, to: string) => ({ projectId: 'team', taskId, contextId: 'c', status: { state, timestamp: '2026-12-05T10:00:00.000Z' }, from: 'orchestrator', to, by: 'api' });
+    const s = run(hub, { name: 'task.updated', arguments: { projectId: 'team', forOrchestrator: true, labels: ['api'], states: ['completed'] }, cursor: null });
+    await until(() => s.got.length >= 1);
+    log.append('team', 'task.updated', change('T-1', 'TASK_STATE_COMPLETED', 'api'));
+    log.append('team', 'task.updated', change('T-2', 'TASK_STATE_COMPLETED', 'web')); // other label
+    log.append('team', 'task.updated', change('T-3', 'TASK_STATE_FAILED', 'api')); // not in states
+    await until(() => s.got.filter(n => n.method === 'notifications/events/event').length >= 1);
+    await new Promise(r => setTimeout(r, 60));
+    await s.stop();
+    expect(s.got.filter(n => n.method === 'notifications/events/event').map(n => n.params.data.taskId)).toEqual(['T-1']);
   });
 
   test('an unknown state in states is rejected', async () => {
