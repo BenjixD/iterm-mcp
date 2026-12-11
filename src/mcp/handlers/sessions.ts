@@ -5,7 +5,7 @@ import { paneRow } from "../replies.js";
 import { parseLayout, requireSessionId, toCreateOptions } from "./args.js";
 import { optionalString } from '../../shared/index.js';
 import { orchestratorPane, ownPane } from "./orchestratorPane.js";
-import { forgetClosedPanes, planningNote, workerPaneSettings } from "./panes.js";
+import { cleanupWorktrees, forgetClosedPanes, membersInPanes, planningNote, workerPaneSettings } from "./panes.js";
 import { Handler, text } from "./shared.js";
 
 export const createSession: Handler = async (args) => {
@@ -68,5 +68,6 @@ export const closeSessions: Handler = async (args) => {
   const closed = results.filter(r => r.ok);
   forgetClosedPanes(closed.map(r => r.sessionId));
   const notable = results.filter(r => !r.ok || r.alreadyClosed);
-  return text(`Closed ${closed.length} of ${results.length} session(s).${notable.length ? `\n${JSON.stringify(notable)}` : ""}`);
+  const worktrees = await cleanupWorktrees(membersInPanes(closed.map(r => r.sessionId)));
+  return text(`Closed ${closed.length} of ${results.length} session(s).${notable.length ? `\n${JSON.stringify(notable)}` : ""}${worktrees.length ? `\nworktrees: ${JSON.stringify(worktrees)}` : ""}`);
 };

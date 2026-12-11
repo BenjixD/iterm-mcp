@@ -2,6 +2,8 @@
 import { AgentPanes, normalizeSessionId, SessionIO, SessionManager } from '../../terminal/index.js';
 import { AgentLauncher, cancelScheduledSwitch, type FanoutEntry, type FanoutResult, launchFanout, ModelSwitcher, nameOrchestrator, type TaskSendOutcome } from '../../agents/index.js';
 import { parseSkills, ProjectStore } from '../../projects/index.js';
+import { expandMember, markCharterMember } from '../../teams/index.js';
+import { prepareWorktree } from '../../worktrees/index.js';
 import TaskTools from "../TaskTools.js";
 import { addRemoteAgent, stopHookCommand } from '../../a2a/index.js';
 import { parseLayout, requireSessionId, toLaunchOptions } from "./args.js";
@@ -43,10 +45,28 @@ async function nameOrchestrators(projectIds: Array<string | undefined>): Promise
   }));
 }
 
-export const launchAgents: Handler = async (args) => {
-  const entries: FanoutEntry[] = Array.isArray(args.agents)
-    ? args.agents.map((entry: any, i: number) => ({ ...toLaunchOptions(entry), sessionId: normalizeSessionId(entry?.sessionId), task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }) }))
+/** A launch_agents entry as the caller wrote it, before the team and the worktree are applied. */
+type EntrySpec = Omit<FanoutEntry, 'worktree'> & { member?: string; worktree?: boolean };
+
+/** entry → expandMember (the team's values) → prepareWorktree → a launch request. */
+async function resolveEntries(args: { agents?: unknown }, store: ProjectStore): Promise<FanoutEntry[]> {
+  const specs: EntrySpec[] = Array.isArray(args.agents)
+    ? args.agents.map((entry: any, i: number) => ({
+      ...toLaunchOptions(entry),
+      sessionId: normalizeSessionId(entry?.sessionId),
+      task: textOrFile(entry, 'task', { prefix: `agents[${i}].` }),
+      member: optionalString(entry?.member),
+      worktree: typeof entry?.worktree === 'boolean' ? entry.worktree : undefined,
+    }))
     : [];
+  const expanded = specs.map(spec => expandMember(spec, spec.projectId ? store.get(spec.projectId) : undefined));
+  const prepared = await Promise.all(expanded.map(prepareWorktree));
+  return prepared.map(({ member: _member, ...entry }) => entry);
+}
+
+export const launchAgents: Handler = async (args) => {
+  const store = new ProjectStore();
+  const entries = await resolveEntries(args, store);
   const launcher = newLauncher();
   const naming = nameOrchestrators(entries.map(entry => entry.projectId));
   const flow = await launchFanout(entries, {
@@ -76,6 +96,12 @@ export const launchAgents: Handler = async (args) => {
     sendTasks: async (projectId, messages) => (await new TaskTools().call("task_send", { projectId, messages })) as TaskSendOutcome[],
   });
   await naming;
+  flow.entries.forEach((e, i) => {
+    const projectId = entries[i].projectId;
+    if (!projectId) return;
+    if (e.launch.ok) markCharterMember(projectId, e.launch.result.label, 'active', store, undefined, e.launch.result.member);
+    else if (e.launch.launched && e.launch.label) markCharterMember(projectId, e.launch.label, 'active', store);
+  });
   return text(fanoutReply(flow, entries.some(entry => entry.projectId)));
 };
 

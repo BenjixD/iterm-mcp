@@ -4,15 +4,29 @@ import { AgentCard, messageText } from '../protocol/index.js';
 import { buildAgentCards, buildContextMessage } from './agentCard.js';
 import { ORCHESTRATOR_LABEL } from '../shared/index.js';
 import { membersOf } from './members.js';
-import type { Member, Project } from './types.js';
+import { charterMemberOf, renderCharter } from './charterView.js';
+import type { Charter, Member, Project } from './types.js';
 
 const cell = (v?: string) => (v ?? '').replace(/\|/g, '\\|').replace(/\s*\n\s*/g, ' ') || '—';
 
-function rosterRow(member: Member, card: AgentCard): string {
+/** Where a member works: its worktree and branch, else its directory. */
+const worksIn = (member: Member) => member.worktree ? `${member.worktree.path} (branch ${member.worktree.branch})` : member.workingDirectory;
+
+/** A roster row; with a charter the row also has the member's model and state. */
+function rosterRow(member: Member, card: AgentCard, charter?: Charter): string {
   const skills = cell(card.skills.map(skill => skill.name).join(', '));
-  if (member.label === ORCHESTRATOR_LABEL) return `| ${cell(card.name)} | ${cell(card.description)} | ${skills} | — | ${cell(member.sessionId)} |`;
-  if (member.kind === 'remote') return `| ${cell(member.label)} | ${cell(member.role || card.description)} | ${skills} | ${cell(member.remote?.cardUrl)} | remote |`;
-  return `| ${cell(card.name)} | ${cell(card.description)} | ${skills} | ${cell(member.workingDirectory)} | ${cell(member.sessionId)} |`;
+  const planned = charterMemberOf(charter, member.label);
+  const team = charter ? ` ${cell(member.model ?? planned?.model)} | ${member.label === ORCHESTRATOR_LABEL ? 'active' : planned?.state ?? 'active'} |` : '';
+  if (member.label === ORCHESTRATOR_LABEL) return `| ${cell(card.name)} | ${cell(card.description)} |${team} ${skills} | — | ${cell(member.sessionId)} |`;
+  if (member.kind === 'remote') return `| ${cell(member.label)} | ${cell(member.role || card.description)} |${team} ${skills} | ${cell(member.remote?.cardUrl)} | remote |`;
+  return `| ${cell(card.name)} | ${cell(card.description)} |${team} ${skills} | ${cell(worksIn(member))} | ${cell(member.sessionId)} |`;
+}
+
+/** Charter members with no pane in the project: not started yet, or retired. */
+function unseatedRows(project: Project): string[] {
+  const seated = new Set(project.sessions.map(member => member.label));
+  return (project.charter?.members ?? []).filter(member => !seated.has(member.id)).map(member =>
+    `| ${cell(member.id)} | ${cell(member.role)} | ${cell(member.model)} | ${member.state} | — | — | — |`);
 }
 
 function peerRules(hasOrchestrator: boolean): string {
@@ -53,12 +67,16 @@ const WHO_IS_TALKING = [
   '',
 ];
 
-const HOW_EVERYONE_WORKS = [
+const CODE_CHANGES = '- Code changes: read what you\'ll change first, work on a branch `<project id>/<your label>`, commit in small steps, test what you change, and don\'t push or open a PR unless the user asks. Read-only tasks (plan, review, research): no branch or commit.';
+
+const CODE_CHANGES_IN_TEAM = '- Code changes: read what you\'ll change first, commit in small steps, test what you change. If you have a worktree (the roster\'s "Works in" shows it with its branch) you are already on that branch: stay in it; otherwise work on a branch `<project id>/<your label>`. Push your branch and open a PR before you report done; a worktree is removed only once it is clean and pushed. Read-only tasks (plan, review, research): no branch or commit.';
+
+const howEveryoneWorks = (charter?: Charter) => [
   '## How everyone works',
   '',
   '- The user watches your pane and may type to you any time; their instructions come first.',
   '- Stay within your task and the places your brief names; don\'t edit what other members own (see the roster).',
-  '- Code changes: read what you\'ll change first, work on a branch `<project id>/<your label>`, commit in small steps, test what you change, and don\'t push or open a PR unless the user asks. Read-only tasks (plan, review, research): no branch or commit.',
+  charter ? CODE_CHANGES_IN_TEAM : CODE_CHANGES,
   '- Revising your output on new evidence is expected; say briefly what changed.',
   '- Never print secrets: don\'t `cat` or dump credential files (`.npmrc`, `.yarnrc.yml`, `.env`, `~/.aws/*`, kubeconfigs, `~/.config/gh/hosts.yml`) or token values. Grep for the one non-secret key you need, or check a value is set without printing it.',
   '- Keep replies and task messages short; don\'t repeat your brief or paste long logs, point to files.',
@@ -73,7 +91,8 @@ export function renderTeamFile(project: Project, path: string, cards: Array<{ la
   const teamDir = dirname(path);
   const hasOrchestrator = !!project.orchestratorSessionId;
   const cardOf = new Map(cards.map(entry => [entry.label, entry.card]));
-  const rows = membersOf(project).map(member => rosterRow(member, cardOf.get(member.label)!));
+  const charter = project.charter;
+  const rows = [...membersOf(project).map(member => rosterRow(member, cardOf.get(member.label)!, charter)), ...unseatedRows(project)];
   return [
     `# ${project.name} — team`,
     '',
@@ -87,10 +106,12 @@ export function renderTeamFile(project: Project, path: string, cards: Array<{ la
     '',
     messageText(buildContextMessage(project, cards)) || '_The orchestrator has not written any shared context yet._',
     '',
+    ...(charter ? renderCharter(charter) : []),
     '## Team',
     '',
-    '| Member | Role | Skills | Works in | Session |',
-    '| --- | --- | --- | --- | --- |',
+    ...(charter
+      ? ['| Member | Role | Model | State | Skills | Works in | Session |', '| --- | --- | --- | --- | --- | --- | --- |']
+      : ['| Member | Role | Skills | Works in | Session |', '| --- | --- | --- | --- | --- |']),
     ...rows,
     '',
     '## A2A',
@@ -104,6 +125,6 @@ export function renderTeamFile(project: Project, path: string, cards: Array<{ la
     peerRules(hasOrchestrator),
     '',
     ...taskRules(hasOrchestrator),
-    ...HOW_EVERYONE_WORKS,
+    ...howEveryoneWorks(charter),
   ].join('\n');
 }

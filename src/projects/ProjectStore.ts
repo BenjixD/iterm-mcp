@@ -8,7 +8,7 @@ import { defaultHome, ORCHESTRATOR_LABEL, slugify, writeFileAtomic } from '../sh
 import { findMemberBySessionId } from './members.js';
 import { buildAgentCards, writeRemoteCard, writeTeamArtifacts } from './agentCard.js';
 import { renderTeamFile } from './teamFile.js';
-import type { AgentRecord, Project, Member, RemoteInfo, MemberKind } from './types.js';
+import type { AgentRecord, Charter, Project, Member, RemoteInfo, MemberKind } from './types.js';
 
 const MAX_AGENT_RECORDS = 500;
 
@@ -59,7 +59,7 @@ export default class ProjectStore {
     return project;
   }
 
-  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string; orchestratorAgentSessionId?: string }): Project {
+  create(input: { name: string; description?: string; designDoc?: string; context?: string; orchestratorSessionId?: string; orchestratorAgentSessionId?: string; charter?: Charter }): Project {
     const name = input.name?.trim();
     if (!name) throw new Error('Project name is required');
 
@@ -78,6 +78,7 @@ export default class ProjectStore {
         context: input.context || undefined,
         orchestratorSessionId: input.orchestratorSessionId || undefined,
         orchestratorAgentSessionId: input.orchestratorAgentSessionId || undefined,
+        charter: input.charter,
         contextId: randomUUID(),
         createdAt: new Date().toISOString(),
         sessions: [],
@@ -187,6 +188,16 @@ export default class ProjectStore {
       project.context = context.trim() || undefined;
       touch(project.id);
       return project;
+    });
+  }
+
+  /** Changes the project's charter in place (and its team file); does nothing for a project without one. */
+  updateCharter(projectId: string, change: (charter: Charter) => void): void {
+    this.mutate((data, touch) => {
+      const charter = projectIn(data, projectId).charter;
+      if (!charter) return;
+      change(charter);
+      touch(projectId);
     });
   }
 

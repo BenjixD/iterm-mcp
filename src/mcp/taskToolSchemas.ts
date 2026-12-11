@@ -12,7 +12,7 @@ const memberProperty = { anyOf: [{ type: "string" }, { type: "array", items: { t
 export const taskToolSchemas = (): Tools => [
   {
     name: "task_send",
-    description: "Gives work to members as tasks (projectId defaults to yours); use it for all assignments and questions between members. Same text for all: `to` and `message` (or messageFile); else `messages`. Returns { taskId, to, nudged, queued, error, ... } per recipient (failures: error, no taskId). A worker is pointed at its task once its pane is idle. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"). A worker pane showing a shell gets nothing (exited: true; task kept): relaunch_agent it.",
+    description: "Gives work to members as tasks (projectId defaults to yours); use it for all assignments and questions between members. Same text for all: `to` and `message` (or messageFile); else `messages`. Returns { taskId, to, nudged, queued, error, ... } per recipient. A worker is pointed at its task once its pane is idle. The orchestrator's pane is never typed into: its task is stored (delivered: \"events\"). A worker pane showing a shell gets nothing (exited: true; task kept): relaunch_agent it.",
     inputSchema: {
       type: "object",
       properties: {

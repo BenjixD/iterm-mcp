@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { callerSessionId, conciseError, contentLines, ControlCharacterSender, detectApprovalPrompt, detectUi, hasAgentReply, RunAppleScript, SessionIO, SessionManager } from '../terminal/index.js';
 import { expandHome, readTextFile, sleep, slugify } from '../shared/index.js';
-import { findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type RoleKind, workerSessionName } from '../projects/index.js';
+import { type ApprovalMode, findMemberBySessionId, type Member, membersOf, type Project, type ProjectSkill, ProjectStore, resolveRoleKind, type ResumeInfo, type RoleKind, workerSessionName, type WorktreeInfo } from '../projects/index.js';
 import { dropMemberToken, rotateMemberToken } from '../auth/index.js';
 import {
   AgentKind, agentKindOf, allowedOpencodeModel, choosesModel, type OpencodeModelRef, opencodeModelRef, paneRunsAgent, resolveAgentCommand, resolveWorkerModel,
@@ -57,6 +57,12 @@ export interface LaunchRequest {
    * agent this server runs under (claude or opencode), then to "claude".
    */
   command?: string;
+  /** How the agent's permission prompts are handled (the team's approval mode). Applied by the launcher. */
+  approval?: ApprovalMode;
+  /** Bring a retired member back: `claude --resume` / `opencode --session`, no brief typed. */
+  resume?: ResumeInfo;
+  /** The worktree the entry's workingDirectory is in, if the server made one; recorded on the member. */
+  worktree?: WorktreeInfo;
 }
 
 export interface LaunchResult {

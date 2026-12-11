@@ -18,7 +18,7 @@ const roleKindProperty = { type: "string", enum: [...ROLE_KINDS], description: "
 const launchAgentProperties = {
   sessionId: { type: "string", description: "Pane at a shell prompt. Omit for a new one." },
   workingDirectory: { type: "string", description: "Usually the repo root." },
-  prompt: { type: "string", description: "Starting brief; {{label}} {{role}} {{teamFile}} {{sessionId}} {{projectId}} {{projectName}} {{workingDirectory}} are filled per agent. Over a few lines: promptFile." },
+  prompt: { type: "string", description: "Starting brief; {{label}} {{role}} {{teamFile}} {{sessionId}} {{projectId}} {{projectName}} {{workingDirectory}} are filled per agent." },
   promptFile: { type: "string", description: "Instead of prompt: a file." },
   label: { type: "string", description: "Short name." },
   role: { type: "string", description: "One line on what it owns." },
@@ -26,6 +26,8 @@ const launchAgentProperties = {
   task: { type: "string", description: "Sent as a task once it is up (needs projectId)." },
   taskFile: { type: "string", description: "Instead of task: a file." },
   projectId: { type: "string", description: "Project to register it in." },
+  member: { type: "string", description: "Team member id; fills role, model, agent." },
+  worktree: { type: "boolean", description: "Own git worktree." },
   extraArgs: { type: "string", description: "Extra CLI flags." },
   model: { type: "string", description: "Default: claude-sonnet-5-5. opencode: 'provider/model'. 'default': the CLI's own." }
 };
@@ -87,7 +89,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "create_session",
-    description: `Opens panes. Workers: workers: N. Otherwise splits a pane into a grid (max ${MAX_ROWS} x ${MAX_COLUMNS}); with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands in your own pane.`,
+    description: `Opens panes: workers: N for workers, else a grid split (max ${MAX_ROWS} x ${MAX_COLUMNS}); with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands in your own pane.`,
     inputSchema: { type: "object", properties: { ...workerPaneProperties, ...createSessionProperties } }
   },
   {
@@ -97,7 +99,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "send_to_sessions",
-    description: "Types a message into several panes and presses Return, without waiting; flags panes where it may sit unsent. Newlines become spaces unless collapseNewlines is false.",
+    description: "Types a message into several panes and presses Return, without waiting; flags panes where it may sit unsent.",
     inputSchema: {
       type: "object",
       properties: {
@@ -106,7 +108,7 @@ const allToolSchemas = (): Tools => [
           description: "One per pane.",
           items: { type: "object", properties: { sessionId: { type: "string" }, text: { type: "string" } }, required: ["sessionId", "text"] }
         },
-        collapseNewlines: { type: "boolean", description: "Default true; false for shell panes taking several lines." }
+        collapseNewlines: { type: "boolean", description: "Default true (newlines become spaces); false for shell panes taking several lines." }
       },
       required: ["messages"]
     }
@@ -122,7 +124,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "wait_for_sessions",
-    description: "Pane health check; returns when panes settle. Agent panes get a state (working, starting, idle, approval, unsent, model-unavailable, exited) and a reason. Text only with outputLines > 0 or when a pane needs a person. A permission or trust prompt ends the wait (needsApproval, approvalPrompt): tell the user which pane and what it asks, never answer it, then call again with waitThroughApprovals: true. Whether a worker finished: task_wait.",
+    description: "Pane health check; returns when panes settle. Agent panes get a state (working, starting, idle, approval, unsent, model-unavailable, exited) and a reason. A permission or trust prompt ends the wait (needsApproval, approvalPrompt): tell the user which pane and what it asks, never answer it, then call again with waitThroughApprovals: true. Whether a worker finished: task_wait.",
     inputSchema: {
       type: "object",
       properties: {
@@ -137,14 +139,14 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "watch_project",
-    description: "wait_for_sessions over every live agent pane of projects (plus extra panes); returns on the first news: new output, permission or trust prompt, model-unavailable, unsent, or exited. Health only: results come from task_wait. Keep calls short.",
+    description: "wait_for_sessions over every live agent pane of projects (plus extra panes); returns on the first news: new output, permission or trust prompt, model-unavailable, unsent, or exited. Health only: results come from task_wait.",
     inputSchema: {
       type: "object",
       properties: {
         projectId: { type: "string" },
         projectIds: { type: "array", items: { type: "string" }, description: "Instead of projectId." },
         sessionIds: { type: "array", items: { type: "string" }, description: "Extra panes." },
-        timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 60. Keep it short." },
+        timeoutSeconds: { type: "integer", minimum: 1, maximum: 600, description: "Default 60." },
         outputLines: { type: "integer", minimum: 1, maximum: 200, description: "Per agent with news. Default 15." },
         waitThroughApprovals: { type: "boolean", description: "Keep watching prompting agents; use after telling the user." },
         maxApprovalWaitSeconds: { type: "integer", minimum: 10, maximum: 3600, description: "Default 180." }
@@ -162,7 +164,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "launch_agents",
-    description: "Starts agents concurrently, one per entry: your own CLI in workingDirectory with the prompt as brief, registered in projectId if given. No sessionId: a new worker pane. Entries succeed or fail alone. With a task, waits up to 60 s for the agent to come up, then task_sends it (taskId); one on a permission or trust prompt gets no task and has health.needsApproval.",
+    description: "Starts agents concurrently, one per entry: your own CLI in workingDirectory with the prompt as brief, registered in projectId if given. No sessionId: a new pane. Entries succeed or fail alone. With a task, waits up to 60 s for the agent to come up, then task_sends it (taskId); one on a permission or trust prompt gets no task and has health.needsApproval.",
     inputSchema: {
       type: "object",
       properties: {
@@ -174,7 +176,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "close_sessions",
-    description: "Closes panes and what runs in them. Only after the user confirmed.",
+    description: "Closes panes and what runs in them, and removes a clean pushed worktree. Only after the user confirmed.",
     inputSchema: {
       type: "object",
       properties: { sessionIds: { type: "array", items: { type: "string" } } },
@@ -188,6 +190,7 @@ const allToolSchemas = (): Tools => [
       type: "object",
       properties: {
         name: { type: "string", description: "The id is derived from it." },
+        team: { type: "string", description: "Template name or draft path." },
         context: { type: "string", description: "Team file markdown: goal, decisions, conventions." },
         orchestratorSessionId: { type: "string", description: "Your pane ($ITERM_SESSION_ID); always pass it." }
       },
@@ -205,12 +208,12 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "list_projects",
-    description: "Lists all projects with their session counts.",
+    description: "Lists projects with session counts.",
     inputSchema: { type: "object", properties: {} }
   },
   {
     name: "get_project",
-    description: "Shows a project and each session (label, kind, directory, brief file, pane open or not), optionally recent output; pending model switches: scheduledModelSwitches.",
+    description: "Shows a project and each session (label, kind, directory, pane open or not), optionally recent output, and scheduledModelSwitches.",
     inputSchema: {
       type: "object",
       properties: { projectId: projectIdProperty, outputLines: { type: "integer", minimum: 0, maximum: 200, description: "Text lines per open pane. Default 0." } },
@@ -227,7 +230,7 @@ const allToolSchemas = (): Tools => [
         sessionId: { type: "string" },
         label: { type: "string", description: "Short name." },
         kind: { type: "string", enum: ["agent", "shell"], description: "Default 'shell'." },
-        role: { type: "string", description: "One line; listed in the team file." },
+        role: { type: "string", description: "One line." },
         roleKind: { type: "string", description: "As launch_agents." },
       },
       required: ["projectId", "sessionId", "label"]
@@ -244,7 +247,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "delete_project",
-    description: "Deletes a project (its folder is archived). Panes stay open unless closeSessions is true; only after the user confirmed.",
+    description: "Deletes a project (folder archived). Panes stay open unless closeSessions is true; only after the user confirmed.",
     inputSchema: {
       type: "object",
       properties: { projectId: projectIdProperty, closeSessions: { type: "boolean", description: "Also close its open panes." } },
@@ -253,7 +256,7 @@ const allToolSchemas = (): Tools => [
   },
   {
     name: "relaunch_agent",
-    description: "Restarts the agent in a pane from the same brief (conversation lost; project entry kept), optionally on another model. For an unavailable model, a brief that never went in, or a fresh start. Returns as launch_agents.",
+    description: "Restarts the agent in a pane from the same brief (conversation lost; project entry kept), optionally on another model: for an unavailable model, a brief that never went in, or a fresh start.",
     inputSchema: {
       type: "object",
       properties: {

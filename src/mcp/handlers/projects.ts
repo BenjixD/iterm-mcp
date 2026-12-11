@@ -1,11 +1,14 @@
 // Handlers for creating, describing and deleting projects and for their members.
+import { join } from 'node:path';
 import { callerAgentSessionId, callerSessionId, callerSource, paneFromItermSessionId, SessionManager, TerminalReader } from '../../terminal/index.js';
 import { checkClaimedPane, nameOrchestrator, scheduledSwitches } from '../../agents/index.js';
 import { parseRoleKind, type Project, ProjectStore, resolveRoleKind, workerSessionName } from '../../projects/index.js';
 import { projectView, tidyPaneText } from "../replies.js";
 import { dropMemberToken, ensureMemberToken } from '../../auth/index.js';
+import { buildCharter, loadTemplate, markCharterMember } from '../../teams/index.js';
 import { requireSessionId } from "./args.js";
-import { optionalString, ORCHESTRATOR_LABEL } from '../../shared/index.js';
+import { cleanupWorktrees } from "./panes.js";
+import { optionalString, ORCHESTRATOR_LABEL, writeFileAtomic } from '../../shared/index.js';
 import { Handler, text, toolError } from "./shared.js";
 
 /** Adds live status (and optionally recent output) to each session in a project. */
@@ -77,7 +80,16 @@ async function orchestratorFor(claimedRaw?: string): Promise<{ pane?: string; ag
   };
 }
 
+/** Which team members `launch_agents` starts now and which wait. */
+function teamNote(project: Project): string {
+  const charter = project.charter!;
+  const ids = (start: "now" | "on-demand") => charter.members.filter(m => m.start === start).map(m => m.id).join(", ");
+  return ` Team ${charter.template}: launch_agents member: ${ids("now")}${ids("on-demand") ? `; on demand: ${ids("on-demand")}` : ""}.`;
+}
+
 export const createProject: Handler = async (args) => {
+  const teamName = optionalString(args.team);
+  const team = teamName ? loadTemplate(teamName) : undefined;
   const orchestrator = await orchestratorFor(optionalString(args.orchestratorSessionId));
   const projects = new ProjectStore();
   const project = projects.create({
@@ -87,11 +99,13 @@ export const createProject: Handler = async (args) => {
     context: optionalString(args.context),
     orchestratorSessionId: orchestrator.pane,
     orchestratorAgentSessionId: orchestrator.agentSessionId,
+    ...(team ? { charter: buildCharter(team.template, team.base) } : {}),
   });
+  if (team) writeFileAtomic(join(projects.projectDir(project.id), 'template.md'), team.text);
   ensureMemberToken(project.id, ORCHESTRATOR_LABEL, projects.home);
   const named = await nameOrchestrator(project, projects);
   const claudeNote = named?.pane && !named.session && !orchestrator.agentSessionId ? `\nYour pane is named "${named.name}". Claude Code's session name can't be set from outside: the user can /rename it to match.` : "";
-  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${orchestrator.note ? `\n${orchestrator.note}` : ""}${claudeNote}`);
+  return text(`Created project "${project.name}" with id ${project.id}. Team file: ${projects.teamFilePath(project.id)}.${team ? teamNote(project) : ""}${orchestrator.note ? `\n${orchestrator.note}` : ""}${claudeNote}`);
 };
 
 export const setProjectContext: Handler = async (args) => {
@@ -144,7 +158,10 @@ export const addMemberToProject: Handler = async (args) => {
     notes: optionalString(args.notes),
   });
   if (before?.kind === "agent" && (before.label !== entry.label || entry.kind !== "agent")) dropMemberToken(project.id, before.label, store.home);
-  if (entry.kind === "agent") ensureMemberToken(project.id, entry.label, store.home);
+  if (entry.kind === "agent") {
+    ensureMemberToken(project.id, entry.label, store.home);
+    markCharterMember(project.id, entry.label, "active", store, undefined, entry);
+  }
   try {
     const name = entry.kind === "agent" ? workerSessionName({ kind: entry.roleKind, label: entry.label, projectName: project.name }) : `${project.name} · ${entry.label}`;
     await new SessionManager().renamePane(sessionId, name);
@@ -160,7 +177,10 @@ export const removeMemberFromProject: Handler = async (args) => {
   const projectId = String(args.projectId ?? "");
   const leaving = store.get(projectId)?.sessions.find(s => s.sessionId === sessionId);
   const removed = store.removeMember(projectId, sessionId);
-  if (removed && leaving?.kind === "agent") dropMemberToken(projectId, leaving.label, store.home);
+  if (removed && leaving?.kind === "agent") {
+    dropMemberToken(projectId, leaving.label, store.home);
+    markCharterMember(projectId, leaving.label, "retired", store);
+  }
   return text(removed ? `Removed session ${sessionId} from project ${args.projectId}.` : `Session ${sessionId} was not in project ${args.projectId}.`);
 };
 
@@ -182,6 +202,7 @@ export const deleteProject: Handler = async (args) => {
       }
     }
   }
+  const worktrees = args.closeSessions === true ? await cleanupWorktrees(project.sessions) : [];
   const { archivedTo } = store.delete(project.id);
-  return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}`);
+  return text(`Deleted project ${project.id}.${closed ? ` Closed ${closed} pane(s).` : ""}${archivedTo ? ` Its files, tokens included, were moved to ${archivedTo}.` : ""}${worktrees.length ? `\nworktrees: ${JSON.stringify(worktrees)}` : ""}`);
 };

@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 // A folder may import only from itself and the folders before it in this list.
-const LAYERS = ['shared', 'protocol', 'terminal', 'projects', 'events', 'auth', 'tasks', 'agents', 'a2a', 'mcp', 'eval'];
+const LAYERS = ['shared', 'protocol', 'terminal', 'projects', 'teams', 'events', 'auth', 'worktrees', 'tasks', 'agents', 'a2a', 'mcp', 'eval'];
 
 const srcDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'src');
 

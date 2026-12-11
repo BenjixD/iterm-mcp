@@ -2,7 +2,7 @@
 name: iterm-fanout
 description: Start several agent workers (Claude Code or opencode, matching yours) in iTerm panes the user can watch, steer and resume, grouped into one project. Use when the user wants several other sessions, agents or workers to do work themselves, in parallel or interacting (a plan's action items, parallel features, a game or debate between agents), or says fan out, parallelize or split up. Prefer over built-in subagents when the user may follow or steer the workers; not for agents that only search/read and report back. One worker: iterm-spawn.
 argument-hint: "[path to design doc] [max workers]"
-allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get
+allowed-tools: mcp__iterm-mcp__create_project mcp__iterm-mcp__set_project_context mcp__iterm-mcp__list_projects mcp__iterm-mcp__get_project mcp__iterm-mcp__list_sessions mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__add_session_to_project mcp__iterm-mcp__task_send mcp__iterm-mcp__task_wait mcp__iterm-mcp__task_reply mcp__iterm-mcp__task_get Read(~/.config/iterm-mcp/templates/**) Read(~/.iterm-mcp/drafts/**) Write(~/.iterm-mcp/drafts/**) Edit(~/.iterm-mcp/drafts/**)
 ---
 
 # Fan out a plan into parallel iTerm workers
@@ -22,6 +22,10 @@ You plan, assign, answer and report. You don't investigate, build, run git/gh
 or read code yourself: hand that to a worker (or a read-only subagent, if you
 have one) and take a short summary. Every turn re-reads your whole
 conversation, so keep it short.
+
+**Large work** (three or more work items, several repos, or the user says
+"team"): read `team.md` in this folder first. It picks a team template, shows
+the team for approval, and creates the project; then continue with step 4 here.
 
 ## When to stop and ask
 
@@ -73,7 +77,7 @@ Show a table of workers only (not your pane) and wait for a yes:
 
 Also list deferred items and the permission mode workers start in (default: the
 user's normal mode; never `bypassPermissions` / `--dangerously-skip-permissions`
-unless the user explicitly asks).
+unless the user explicitly asks or the approved team's approval mode says so).
 
 ## 4. Create the project and the panes
 

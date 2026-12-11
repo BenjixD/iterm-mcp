@@ -1,5 +1,6 @@
 import { EventLog } from '../events/index.js';
 import { findMemberByLabel, type Member, type Project, ProjectStore } from '../projects/index.js';
+import { maybeRetire } from '../worktrees/index.js';
 import MailBox, { mailText } from './MailBox.js';
 import { forPane, markReminded, OPEN_STATES } from './paneTasks.js';
 import { TaskWaiter } from './TaskWaiter.js';
@@ -402,6 +403,7 @@ export default class TaskService {
     const short = toTaskStateName(updated.status.state);
     // A task the assignee just finished has nothing left for it to read.
     if (isTerminalState(updated.status.state)) this.markRead(caller, [taskId]);
+    if (state === 'completed') maybeRetire(caller.project, caller.label);
     const result: Record<string, unknown> = { taskId, state: short };
     if (state && MESSAGE_STATES.includes(state)) {
       Object.assign(result, await this.queue(caller, meta.from, taskId));

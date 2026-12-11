@@ -1,7 +1,8 @@
 // Handler helpers that combine live panes with the project registry: agent panes, wrong opencode tabs, closed panes.
 import { checkOpencodeTab, type TabCheck } from '../../agents/index.js';
 import { dropMemberToken } from '../../auth/index.js';
-import { ProjectStore, workersOf } from '../../projects/index.js';
+import { type Member, ProjectStore, workersOf } from '../../projects/index.js';
+import { cleanupWorktree, type WorktreeReport } from '../../worktrees/index.js';
 import { DEFAULT_LAYOUT_LIMITS, type LayoutLimits, SessionManager, type WaitResult } from '../../terminal/index.js';
 
 /** The panes of every project's workers, to check whether an agent has quit. */
@@ -56,6 +57,18 @@ export function forgetClosedPanes(paneIds: string[]): void {
       if (closed.has(worker.sessionId)) dropMemberToken(project.id, worker.label, store.home);
     }
   }
+}
+
+/** Removes the worktrees of members whose agent is gone (kept, with the reason, unless clean and pushed); one report each. */
+export async function cleanupWorktrees(members: Member[]): Promise<WorktreeReport[]> {
+  const reports = await Promise.all(members.filter(member => member.worktree).map(member => cleanupWorktree(member)));
+  return reports.filter((report): report is WorktreeReport => Boolean(report));
+}
+
+/** The project members in these panes. */
+export function membersInPanes(paneIds: string[], store = new ProjectStore()): Member[] {
+  const gone = new Set(paneIds);
+  return store.list().flatMap(project => project.sessions.filter(member => gone.has(member.sessionId)));
 }
 
 /** A positive integer from an environment variable, else the default. */

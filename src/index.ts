@@ -7,6 +7,7 @@ import { EventHub, registerEvents } from './events/index.js';
 import { withCaller } from './terminal/index.js';
 import { opencodeSessionIdOf, resolveOpencodeCaller } from './agents/index.js';
 import { packageVersion } from './projects/index.js';
+import { setUpTemplates } from './teams/index.js';
 import { listTools, runTool, SERVER_INSTRUCTIONS, text, toolError, traceToolCall } from './mcp/index.js';
 import { countSpawns, SpawnCounts } from './shared/index.js';
 
@@ -59,4 +60,5 @@ function createServer(): Server {
   return server;
 }
 
+setUpTemplates();
 serveStdio(createServer, { onerror: (error) => console.error("iterm-mcp:", error.message) });
