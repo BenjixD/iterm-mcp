@@ -3,7 +3,7 @@
  * Pure text in, text out: nothing here runs a script.
  */
 
-import { LOOKUP_DETAIL_HANDLER, escapeAppleScriptLiteral, findSessionLines, notFoundLine } from './applescript.js';
+import { LOOKUP_DETAIL_HANDLER, escapeAppleScriptLiteral, findSessionLines, notFoundLine, textExpression, withSession } from './applescript.js';
 import type { LayoutPlan } from './layout.js';
 
 /** Pause after splitting, before reading the new panes' sizes: iTerm resizes them a moment later. */
@@ -38,13 +38,29 @@ function profileClause(profile?: string): string {
   return profile && profile.trim() !== '' ? `with profile "${escapeAppleScriptLiteral(profile)}"` : 'with default profile';
 }
 
+/** The iTerm user variable that holds a pane's group (see PaneGroups). Survives an iterm-mcp restart, goes when the pane does. */
+export const GROUP_VARIABLE = 'user.itermMcpGroup';
+
+/** Lines that leave the pane's group, "" when it has none, in `grp`. */
+const readGroupLines = (pane: string) => [
+  `set grp to ""`,
+  `try`,
+  `  tell ${pane} to set grp to (variable named "${GROUP_VARIABLE}")`,
+  `end try`,
+  `if grp is missing value then set grp to ""`,
+];
+
 /**
- * Lists every pane as "ROW<tab>window<tab>tab<tab>id<tab>name<tab>tty<tab>isCurrent" lines, and
- * every window, tab or pane it fails to read as an "ERR<tab>message" line, so one broken window
- * doesn't hide the rest. Windows are read by unique id, tabs and panes by position inside each
- * window (see findSessionLines).
+ * Lists every pane as "ROW<tab>window<tab>tab<tab>id<tab>name<tab>tty<tab>isCurrent" lines
+ * (with `groups`, plus "<tab>group", empty for a pane in none; reading it costs one more Apple
+ * event per pane), and every window, tab or pane it fails to read as an "ERR<tab>message" line,
+ * so one broken window doesn't hide the rest. Windows are read by unique id, tabs and panes by
+ * position inside each window (see findSessionLines).
  */
-export const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
+export function listSessionsScript(groups = false): string {
+  const row = (id: string, name: string, tty: string) =>
+    `set out to out & "ROW" & sep & wid & sep & ti & sep & ${id} & sep & ${name} & sep & ${tty} & sep & isCur${groups ? ' & sep & grp' : ''} & linefeed`;
+  return `tell application "iTerm2"
   set sep to (ASCII character 9)
   set currentId to ""
   try
@@ -74,7 +90,8 @@ export const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
               set sid to item si of sessionIds
               set isCur to "false"
               if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (item si of paneNames) & sep & (item si of paneTtys) & sep & isCur & linefeed
+              ${groups ? readGroupLines('(session si of tab ti of w)').join('\n              ') : ''}
+              ${row('sid', '(item si of paneNames)', '(item si of paneTtys)')}
             on error errMsg number errNum
               set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
             end try
@@ -86,7 +103,8 @@ export const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
               set sid to id of s
               set isCur to "false"
               if sid is currentId then set isCur to "true"
-              set out to out & "ROW" & sep & wid & sep & ti & sep & sid & sep & (name of s) & sep & (tty of s) & sep & isCur & linefeed
+              ${groups ? readGroupLines('s').join('\n              ') : ''}
+              ${row('sid', '(name of s)', '(tty of s)')}
             on error errMsg number errNum
               set out to out & "ERR" & sep & "window " & wid & " tab " & ti & " pane " & si & ": " & errMsg & " (" & errNum & ")" & linefeed
             end try
@@ -99,6 +117,9 @@ export const LIST_SESSIONS_SCRIPT = `tell application "iTerm2"
   end repeat
   return out
 end tell`;
+}
+
+export const LIST_SESSIONS_SCRIPT = listSessionsScript();
 
 /** Name of the AppleScript variable holding the pane at (row, column) of a grid. */
 const gridPane = (row: number, column: number) => `s_${row}_${column}`;
@@ -309,3 +330,24 @@ tell application "iTerm2"
 end tell`;
 }
 
+
+/**
+ * Puts a new pane to use: sets its group variable, and its title (a shell has none until
+ * a program sets one, so with a command the title goes in front of it as an escape
+ * sequence), then types `commandLine` (one line for the pane's shell) and presses Return.
+ */
+export function startPaneScript(sessionId: string, options: { group?: string; title?: string; commandLine?: string }): string {
+  const lines: string[] = [];
+  if (options.group) lines.push(`set variable named "${GROUP_VARIABLE}" to "${escapeAppleScriptLiteral(options.group)}"`);
+  if (options.title && !options.commandLine) lines.push(`set name to "${escapeAppleScriptLiteral(options.title)}"`);
+  if (options.commandLine) lines.push(`write text ${textExpression(options.commandLine)}`);
+  return withSession(sessionId, lines.join('\n    '));
+}
+
+/** Closes a window and every pane in it. `windowId` is the number list_sessions shows. */
+export function closeWindowScript(windowId: string): string {
+  if (!/^\d+$/.test(windowId)) throw new Error(`Invalid window id: ${windowId}`);
+  return `tell application "iTerm2"
+  close window id ${windowId}
+end tell`;
+}

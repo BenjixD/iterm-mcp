@@ -73,9 +73,22 @@ The full glossary is in [docs/architecture.md](docs/architecture.md).
 | `ITERM_MCP_HIDDEN_REMINDERS=0` | Type every reminder into the pane, instead of giving Claude workers a Stop hook and opencode workers a hidden message. |
 | `ITERM_MCP_A2A_IDLE_MS` | How long the daemon stays up with nothing to do, in ms (default 1800000, 30 min). `0` keeps it running. A value that is not a number of at least 0 is ignored. Set it where the MCP server is started; a running daemon keeps the value it started with. Whatever the setting, the daemon restarts itself when its build on disk changes (see [A2A tasks](docs/a2a.md)). |
 
+## Command line
+
+The same `build/index.js` is also a small CLI over the pane code, for scripts and other programs that open and close panes without a model in the loop. With no arguments it is the MCP server, as before.
+
+```sh
+iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId
+iterm-mcp pane list --group my-project --json
+iterm-mcp pane close <sessionId>
+iterm-mcp window close --group my-project
+```
+
+A *group* is a name (a project's) that its panes carry, so they can be found and closed together. Run `iterm-mcp --help`, or see [Command line](docs/tools.md#command-line).
+
 ## Learn more
 
-* [Tools](docs/tools.md): every tool, and how agents are launched.
+* [Tools](docs/tools.md): every tool, the command line, and how agents are launched.
 * [Client setup](docs/clients.md) · [A2A tasks](docs/a2a.md) · [Events](docs/events.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Evals](evals/README.md)
 
 ## Security

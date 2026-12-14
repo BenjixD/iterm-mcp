@@ -12,6 +12,7 @@ const REFUSED: Readonly<Record<string, string>> = {
   set_agent_model: "switch an agent's model",
   close_session: 'close panes',
   close_sessions: 'close panes',
+  close_window: 'close windows',
   create_project: 'create projects',
   set_project_context: 'change the project context',
   delete_project: 'delete projects',

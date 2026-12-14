@@ -19,12 +19,14 @@ Text and Return are typed 300 ms apart (`ITERM_MCP_SUBMIT_DELAY_MS`), because Cl
 
 | Tool | Use |
 | --- | --- |
-| `create_session` | With `workers: N`, open N grouped worker panes in your tab: beside or below your pane, or, when the tab already holds worker panes, added to that group (`addTo` picks a group pane). Splitting is the default; a new window opens only if the tab would get too cluttered (more than 6 workers, a worker under 60x10, or your pane under 80x20; see below) or with `layout: "window"`, and the reply says why. Without it, split a pane into a `rows` x `columns` grid, or open a window or tab. |
+| `create_window` | Open a window with one pane; replies `{ windowId, sessionId, group? }`. `group` puts the pane in a [group](#pane-groups). |
+| `close_window` | Close a window by `windowId` (from `list_sessions`) with all its panes, or a `group`'s panes. A window whose panes are all the group's closes whole; where other panes share the window (yours, say) only the group's panes close. Checked by the panes that are left, not by the window list: after a close iTerm can keep listing the window id, empty, for a while. Workers can't use it. |
+| `create_session` | With `workers: N`, open N grouped worker panes in your tab: beside or below your pane, or, when the tab already holds worker panes, added to that group (`addTo` picks a group pane). Splitting is the default; a new window opens only if the tab would get too cluttered (more than 6 workers, a worker under 60x10, or your pane under 80x20; see below) or with `layout: "window"`, and the reply says why. Without it, split a pane into a `rows` x `columns` grid, or open a window or tab. `group` puts the new panes (not the pane that was split) in a [group](#pane-groups). |
 | `create_sessions` | Several of those in one call. Listed only with `ITERM_MCP_ALL_TOOLS=1`. |
-| `list_sessions` | All panes with window, tab, tty, project and label; your own pane is marked `isSelf` when the server knows it (`selfGuessed` when it only guessed from focus; under opencode an unknown pane is never marked). |
+| `list_sessions` | All panes with window, tab, tty, project and label (`group`: only that group's panes, each shown with its group; reading groups costs one more Apple event per pane, so it is read only then); your own pane is marked `isSelf` when the server knows it (`selfGuessed` when it only guessed from focus; under opencode an unknown pane is never marked). |
 | `close_sessions` | Close panes. A member's worktree is removed only if it is clean, pushed (or already merged) and unused (never forced; branches stay); the reply (also `close_session`'s) lists `worktrees: [{ label, status: "removed" \| "kept", reason? }]`. `delete_project` lists them too. |
 
-Clutter limits (read once by the server): `ITERM_MCP_MAX_WORKERS_PER_TAB` (6), `ITERM_MCP_MIN_WORKER_COLUMNS` (60), `ITERM_MCP_MIN_WORKER_ROWS` (10). 80x12 stays the preferred worker size that ranks the splits, not a reason to leave the tab.
+Clutter limits (read once by the server, and by each CLI run): `ITERM_MCP_MAX_WORKERS_PER_TAB` (6), `ITERM_MCP_MIN_WORKER_COLUMNS` (60), `ITERM_MCP_MIN_WORKER_ROWS` (10). 80x12 stays the preferred worker size that ranks the splits, not a reason to leave the tab.
 
 iTerm halves a pane on every split: grids of 1, 2 or 4 columns come out even, 3 come out 1/4, 1/4, 1/2 (*Window → Arrange Split Panes Evenly* fixes it).
 
