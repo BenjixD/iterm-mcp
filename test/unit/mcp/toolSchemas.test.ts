@@ -2,11 +2,12 @@ import { afterEach, describe, expect, test } from '@jest/globals';
 import { RARE_TOOLS, listTools } from '../../../src/mcp/toolSchemas.js';
 
 // The tools/list payload is sent to every client on every turn. Baseline was
-// 38,771 bytes, then 20,700 (27 tools); the default list is now about 13,800 and
-// the full list (with ITERM_MCP_ALL_TOOLS) about 18,000. If you add a tool or a parameter, keep its
-// text short; raise a budget only if the addition earns it.
-const BUDGET_BYTES = 13_900;
-const BUDGET_ALL_BYTES = 18_200;
+// 38,771 bytes, then 20,700 (27 tools); the default list is now about 14,500 and
+// the full list (with ITERM_MCP_ALL_TOOLS) about 18,700. If you add a tool or a parameter, keep its
+// text short; raise a budget only if the addition earns it. (create_window, close_window and the
+// group parameters added 656 bytes.)
+const BUDGET_BYTES = 14_600;
+const BUDGET_ALL_BYTES = 18_800;
 const MAX_DESCRIPTION_CHARS = 600;
 
 const saved = process.env.ITERM_MCP_ALL_TOOLS;
@@ -71,7 +72,7 @@ describe('tools/list payload', () => {
   test('the tools skills rely on stay in the default list', async () => {
     delete process.env.ITERM_MCP_ALL_TOOLS;
     const base = await names();
-    for (const n of ['create_session', 'launch_agents', 'wait_for_sessions', 'task_send', 'task_wait', 'task_update', 'set_agent_model', 'send_keys', 'relaunch_agent']) {
+    for (const n of ['create_session', 'create_window', 'close_window', 'launch_agents', 'wait_for_sessions', 'task_send', 'task_wait', 'task_update', 'set_agent_model', 'send_keys', 'relaunch_agent']) {
       expect(base).toContain(n);
     }
   });

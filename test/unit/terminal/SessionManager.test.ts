@@ -260,3 +260,59 @@ describe('SessionManager batch operations', () => {
     expect(results[2]).toEqual({ ok: false, error: 'rows must be an integer between 1 and 3 (got 9)' });
   });
 });
+
+describe('pane groups in SessionManager', () => {
+  test('listSessions reads each pane\'s group only when asked', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue(
+      'ROW\t1\t1\tA\tzsh\t/dev/ttys001\tfalse\tproj\nROW\t1\t1\tB\tzsh\t/dev/ttys002\tfalse\t\n'
+    );
+    const manager = new SessionManager(runner);
+    const sessions = await manager.listSessions({ groups: true });
+    expect(runner.mock.calls[0][0]).toContain('variable named "user.itermMcpGroup"');
+    expect(sessions[0]).toMatchObject({ sessionId: 'A', group: 'proj' });
+    expect(sessions[1]).not.toHaveProperty('group');
+
+    await manager.listSessions();
+    expect(runner.mock.calls[1][0]).not.toContain('itermMcpGroup');
+  });
+
+  test('startPane sets the group, the title and types the command', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    await new SessionManager(runner).startPane('ABC-1', { group: 'my "proj"', title: 'coder', commandLine: 'sleep 300' });
+    const script = runner.mock.calls[0][0];
+    expect(script).toContain('set variable named "user.itermMcpGroup" to "my \\"proj\\""');
+    expect(script).toContain('write text "sleep 300"');
+    expect(script).not.toContain('set name to');
+  });
+
+  test('startPane with nothing to do runs nothing, and checks the id first', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    const manager = new SessionManager(runner);
+    await manager.startPane('ABC-1', {});
+    expect(runner).not.toHaveBeenCalled();
+    await expect(manager.startPane('a"b', { group: 'g' })).rejects.toThrow('Invalid session id');
+  });
+
+  test('closeWindow closes the window, then waits until its panes are gone from the list', async () => {
+    let closed = false;
+    let listsAfterClose = 0;
+    const runner = jest.fn<RunAppleScript>(async script => {
+      if (script.includes('close window id 42')) { closed = true; return ''; }
+      if (closed) listsAfterClose++;
+      // The window id stays listed, empty, for a while after the close: only its panes count.
+      return closed && listsAfterClose > 2 ? '' : 'ROW\t42\t1\tA\tzsh\t/dev/ttys001\tfalse\nROW\t43\t1\tB\tzsh\t/dev/ttys002\tfalse\n';
+    });
+    const manager = new SessionManager(runner);
+    manager.closeCheckMs = 5000;
+    expect(await manager.closeWindow('42')).toEqual(['A']);
+    expect(listsAfterClose).toBeGreaterThan(2);
+  });
+
+  test('closeWindow fails when panes are still listed after the check time', async () => {
+    const runner = jest.fn<RunAppleScript>(async script =>
+      script.includes('close window') ? '' : 'ROW\t42\t1\tA\tzsh\t/dev/ttys001\tfalse\n');
+    const manager = new SessionManager(runner);
+    manager.closeCheckMs = 0;
+    await expect(manager.closeWindow('42')).rejects.toThrow('Window 42 did not close: 1 pane(s) still open (A)');
+  });
+});

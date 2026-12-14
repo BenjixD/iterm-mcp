@@ -1,12 +1,13 @@
 /**
  * The project lock: a mkdir lock under the project folder that serializes
  * writers (task ids, task files, event-log appends, token files) across
- * processes.
+ * processes; and withNamedLock, the same for async work (opening panes).
  */
 
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { sleep } from './sleep.js';
 
 interface LockOptions {
   /** How long to wait for the lock before throwing. Default 15 s, longer than the 10 s after which a lock is stale, so a stale lock is recovered. Tests shorten it. */
@@ -82,5 +83,44 @@ export function withProjectLock<T>(projectDir: string, fn: () => T, options: Loc
     } catch {
       // Already gone.
     }
+  }
+}
+
+/** A lock directory older than this is taken as left by a crashed process (held across a whole pane open, so longer than LOCK_STALE_MS). */
+const NAMED_LOCK_STALE_MS = 60_000;
+const NAMED_LOCK_TIMEOUT_MS = 70_000;
+
+/**
+ * Runs the async `fn` while holding the lock directory `lock`, so that processes (several CLI
+ * calls at once) take turns. Same mkdir technique as withProjectLock, which cannot be used
+ * here: it releases when `fn` returns, and this `fn` returns a promise. Not reentrant.
+ */
+export async function withNamedLock<T>(lock: string, fn: () => Promise<T>, options: LockOptions = {}): Promise<T> {
+  const deadline = Date.now() + (options.timeoutMs ?? NAMED_LOCK_TIMEOUT_MS);
+  mkdirSync(dirname(lock), { recursive: true });
+  for (let wait = 5; ; wait = Math.min(wait * 2, 100)) {
+    try {
+      mkdirSync(lock);
+      break;
+    } catch (e: any) {
+      if (e?.code !== 'EEXIST') throw e;
+    }
+    try {
+      if (Date.now() - statSync(lock).mtimeMs > NAMED_LOCK_STALE_MS) {
+        const dead = `${lock}.stale-${process.pid}-${randomUUID()}`;
+        renameSync(lock, dead);
+        rmSync(dead, { recursive: true, force: true });
+        continue;
+      }
+    } catch {
+      continue; // released or taken over while we looked
+    }
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for the lock ${lock}`);
+    await sleep(wait + Math.floor(Math.random() * wait));
+  }
+  try {
+    return await fn();
+  } finally {
+    rmSync(lock, { recursive: true, force: true });
   }
 }

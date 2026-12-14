@@ -45,6 +45,8 @@ const createSessionProperties = {
   columns: { type: "integer", maximum: MAX_COLUMNS, description: "Default 1." }
 };
 
+const groupProperty = { type: "string", description: "Group (a project's name) the new panes join." };
+
 const layoutItemProperties = Object.fromEntries(Object.entries(createSessionProperties).map(([k, v]) => [k, (({ description: _d, ...rest }) => rest)(v)]));
 
 /**
@@ -90,12 +92,25 @@ const allToolSchemas = (): Tools => [
   {
     name: "create_session",
     description: `Opens panes: workers: N for workers, else a grid split (max ${MAX_ROWS} x ${MAX_COLUMNS}); with location "current" the split pane stays top-left (isOriginal: true). Never launch an agent or type commands in your own pane.`,
-    inputSchema: { type: "object", properties: { ...workerPaneProperties, ...createSessionProperties } }
+    inputSchema: { type: "object", properties: { ...workerPaneProperties, ...createSessionProperties, group: groupProperty } }
+  },
+  {
+    name: "create_window",
+    description: "Opens a window with one pane; returns windowId and sessionId.",
+    inputSchema: { type: "object", properties: { group: groupProperty } }
+  },
+  {
+    name: "close_window",
+    description: "Closes a window and its panes, or a group's panes (the window too, if only they are in it). Only after the user confirmed.",
+    inputSchema: {
+      type: "object",
+      properties: { windowId: { type: "string", description: "From list_sessions." }, group: { type: "string" } }
+    }
   },
   {
     name: "list_sessions",
-    description: "Lists iTerm panes (isSelf marks yours; project panes have projectId and label). projectId: only that project's.",
-    inputSchema: { type: "object", properties: { projectId: { type: "string" } } }
+    description: "Lists iTerm panes (isSelf marks yours; project panes have projectId and label). projectId or group: only that one's.",
+    inputSchema: { type: "object", properties: { projectId: { type: "string" }, group: { type: "string" } } }
   },
   {
     name: "send_to_sessions",

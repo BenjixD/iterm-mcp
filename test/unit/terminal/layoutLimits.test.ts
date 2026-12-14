@@ -1,5 +1,5 @@
 import { describe, expect, test } from '@jest/globals';
-import { layoutLimitsFromEnv } from '../../../src/mcp/handlers/panes.js';
+import { layoutLimitsFromEnv } from '../../../src/terminal/layout.js';
 
 describe('layoutLimitsFromEnv', () => {
   test('defaults to 6 workers per tab and a 60x10 floor', () => {

@@ -67,15 +67,15 @@ Opencode sessions are mapped to panes twice on purpose: `AgentRecord` covers eve
 
 Layers, lowest first; a folder imports only from itself and earlier folders:
 
-`shared` → `protocol` → `terminal` → `projects` → `teams` → `events` → `auth` → `worktrees` → `tasks` → `agents` → `a2a` → `mcp` → `eval`
+`shared` → `protocol` → `terminal` → `projects` → `teams` → `events` → `auth` → `worktrees` → `tasks` → `agents` → `a2a` → `mcp` → `cli` → `eval`
 
-A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts`, `a2a/daemon.ts` and `a2a/stopHook.ts` (run as scripts, so not in the `a2a` barrel; the second is the Stop hook of Claude workers, see [a2a](a2a.md)), `eval/cli.ts`.
+A folder's public interface is its `index.ts`. Other folders import only that, and files inside a folder import their siblings directly, never their own `index.ts`. `test/unit/layers.test.ts` checks both rules, the layer order and that there are no cycles. Tests may import internals. Entry points: `src/index.ts` (the bin: the CLI for `pane` and `window` commands, else `src/server.ts`, the MCP server), `a2a/daemon.ts` and `a2a/stopHook.ts` (run as scripts, so not in the `a2a` barrel; the second is the Stop hook of Claude workers, see [a2a](a2a.md)), `eval/cli.ts`.
 
 | Folder | Purpose | Main exports of its `index.ts` |
 | --- | --- | --- |
 | `shared/` | Utilities that know nothing of iTerm or projects. | argument parsing, ids, paths, atomic writes, project lock, spawn counts |
 | `protocol/` | The vocabulary of A2A and of the daemon: wire types, iterm metadata, daemon and executor contracts. No behavior to speak of. | `Task`, `AgentCard`, `itermMeta`, `DaemonInfo`, `ExecutorMethod` |
-| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane state, layout. | `SessionIO`, `SessionManager`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, caller and pane-state functions |
+| `terminal/` | Everything that touches iTerm: AppleScript, reading and writing panes, sessions, pane groups, pane state, layout. | `SessionIO`, `SessionManager`, `PaneGroups`, `AgentPanes`, `TerminalWriter`, `TerminalReader`, `ControlCharacterSender`, caller and pane-state functions |
 | `projects/` | Projects and members, and the files derived from them (team file, Agent Cards). | `ProjectStore`, `Project`, `Member`, member and card helpers |
 | `teams/` | Team templates and the charter: the template file format, installing the shipped samples into `~/.config/iterm-mcp/templates/`, the `INDEX.md`, building a project's charter, filling a `launch_agents` entry from the charter member it names. | `parseTemplate` (in `format.ts`), `loadTemplate`, `setUpTemplates`, `buildCharter`, `markCharterMember`, `expandMember` |
 | `worktrees/` | A member's git worktree: prepare at launch, clean up and retire at close. | `prepareWorktree`, `cleanupWorktree`, `maybeRetire` |
@@ -86,13 +86,14 @@ A folder's public interface is its `index.ts`. Other folders import only that, a
 | `agents/` | Launching and managing agent CLIs: command lines, models, briefs. | `AgentLauncher`, `launchFanout`, `ModelSwitcher`, the opencode caller functions |
 | `a2a/` | The A2A server and client and the daemon. | `ensureDaemon`, `addRemoteAgent`, `errorNameFor`, `stopHookCommand` |
 | `mcp/` | The MCP tool surface: tool list, handlers, task and token tools, instructions. | `runTool`, `listTools`, `SERVER_INSTRUCTIONS`, tool errors, tracing |
+| `cli/` | The command line (`pane open\|close\|list`, `window close`) over `terminal/`. | `runCli`, `isCliInvocation` |
 | `eval/` | The eval grader. | none: nothing imports it, `cli.ts` is a bin |
 
 ## 5. How a request flows
 
 ### `launch_agents`
 
-`src/index.ts` receives the call. Under opencode it first works out which pane the call came from and runs it as that caller. `runTool` finds `launchAgents`, which turns the `agents[]` argument into launch requests and passes them to `launchFanout`.
+`src/server.ts` receives the call. Under opencode it first works out which pane the call came from and runs it as that caller. `runTool` finds `launchAgents`, which turns the `agents[]` argument into launch requests and passes them to `launchFanout`.
 
 `launchFanout` opens a worker pane for each request without a `sessionId` (`SessionManager` plans the layout from the orchestrator pane's size). Then `AgentLauncher` launches each agent: it writes the brief, picks the model, types the command line into the pane, registers the agent as a member in `ProjectStore` (which re-renders the team file and Agent Cards) and rotates its member token. A pane whose agent never started is closed again.
 

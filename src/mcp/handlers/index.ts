@@ -5,7 +5,7 @@ import { isTokenTool, runTokenTool } from "../tokenTools.js";
 import { addRemoteAgentTool, launchAgent, launchAgents, relaunchAgent, setAgentModel } from "./agents.js";
 import { readTerminalOutput, sendControlCharacter, sendKeys, sendToSessions, waitForSessions, watchProject, writeToTerminal } from "./io.js";
 import { addMemberToProject, createProject, deleteProject, getProject, listProjects, removeMemberFromProject, setProjectContext } from "./projects.js";
-import { closeSession, closeSessions, createSession, createSessions, listSessions } from "./sessions.js";
+import { closeSession, closeSessions, closeWindow, createSession, createSessions, createWindow, listSessions } from "./sessions.js";
 import { Args, Handler, text } from "./shared.js";
 import { refuseWorker } from "./workerGuard.js";
 
@@ -26,6 +26,8 @@ export const handlers = new Map<string, Handler>([
   ["list_sessions", listSessions],
   ["close_session", closeSession],
   ["create_sessions", createSessions],
+  ["create_window", createWindow],
+  ["close_window", closeWindow],
   ["close_sessions", closeSessions],
   ["create_project", createProject],
   ["set_project_context", setProjectContext],

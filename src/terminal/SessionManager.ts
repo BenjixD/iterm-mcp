@@ -8,12 +8,15 @@ import { sleep } from '../shared/index.js';
 import { callerSessionId } from './caller.js';
 import { DEFAULT_LAYOUT_LIMITS, LayoutLimits, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, LayoutPlan, PaneSize, WorkerLayout, planJoin, planLayout } from './layout.js';
 import {
-  LIST_SESSIONS_SCRIPT, SessionLocation, WorkerCell, addWorkersScript, closePaneScript, createGridScript, createWorkersScript,
-  newWindowScript, outputLines, paneSizeScript, parseWorkerCells,
+  SessionLocation, WorkerCell, addWorkersScript, closePaneScript, closeWindowScript, createGridScript, createWorkersScript,
+  listSessionsScript, newWindowScript, outputLines, paneSizeScript, parseWorkerCells, startPaneScript,
 } from './sessionScripts.js';
 
 /** How often a new window's size is read before giving up on it settling. */
 const MAX_WINDOW_SIZE_CHECKS = 8;
+
+/** How often a close is checked, and for how long (`closeCheckMs`) before the panes still listed are reported. */
+const CLOSE_CHECK_POLL_MS = 200;
 
 /** Worker panes this process opened, so later launches join their group even when no project lists them. */
 const openedWorkerPanes = new Set<string>();
@@ -83,6 +86,8 @@ export interface SessionInfo {
   name: string;
   tty: string;
   isCurrent: boolean;
+  /** Only when listed `groups: true`, and only for a pane in a group (see PaneGroups). */
+  group?: string;
 }
 
 /** Which pane a "current" grid split, from the script's note ("fallback:<lookup errors>" when it split the focused pane instead). */
@@ -109,6 +114,8 @@ export default class SessionManager {
   lastListErrors: string[] = [];
   /** Delay between size checks while a new window settles (tests set it to 0). */
   settlePollMs = 250;
+  /** How long a close is checked for before the panes still listed are reported (tests set it to 0). */
+  closeCheckMs = 5000;
 
   constructor(runner?: RunAppleScript) {
     this.run = runner || defaultRunner;
@@ -282,9 +289,9 @@ export default class SessionManager {
     };
   }
 
-  /** Lists every session in every iTerm2 window. */
-  async listSessions(): Promise<SessionInfo[]> {
-    const stdout = await retryTransient(() => this.run(LIST_SESSIONS_SCRIPT));
+  /** Lists every session in every iTerm2 window; with `groups`, each pane's group too (slower: one more Apple event per pane). */
+  async listSessions(options: { groups?: boolean } = {}): Promise<SessionInfo[]> {
+    const stdout = await retryTransient(() => this.run(listSessionsScript(options.groups)));
     const all = stdout.split(/\r?\n/).filter(line => line.trim() !== '');
     const errors = all.filter(l => l.startsWith('ERR\t')).map(l => l.slice(4));
     const rows = all.filter(l => l.startsWith('ROW\t')).map(l => l.slice(4));
@@ -295,7 +302,7 @@ export default class SessionManager {
     this.lastListErrors = errors;
     return rows
       .map(line => {
-        const [windowId, tabIndex, sessionId, name, tty, isCurrent] = line.split('\t');
+        const [windowId, tabIndex, sessionId, name, tty, isCurrent, group] = line.split('\t');
         return {
           windowId,
           tabIndex: Number(tabIndex),
@@ -303,6 +310,7 @@ export default class SessionManager {
           name: name ?? '',
           tty: tty ?? '',
           isCurrent: isCurrent?.trim() === 'true',
+          ...(group?.trim() ? { group: group.trim() } : {}),
         };
       });
   }
@@ -346,6 +354,47 @@ export default class SessionManager {
     const script = closePaneScript(validateSessionId(sessionId));
     await retryTransient(() => this.run(script));
     openedWorkerPanes.delete(sessionId);
+  }
+
+  /** Opens a window with one pane; returns the window's id and the pane's. */
+  async createWindow(profile?: string): Promise<{ windowId: string; sessionId: string }> {
+    const { windowId, sessions } = await this.createSession({ location: 'window', profile });
+    return { windowId, sessionId: sessions[0].sessionId };
+  }
+
+  /** Gives a pane its group, title and first command (see startPaneScript). */
+  async startPane(sessionId: string, options: { group?: string; title?: string; commandLine?: string }): Promise<void> {
+    if (!options.group && !options.title && !options.commandLine) return;
+    const script = startPaneScript(validateSessionId(sessionId), options);
+    await retryTransient(() => this.run(script));
+  }
+
+  /**
+   * Closes a window and every pane in it, then checks by its panes that it is gone: iTerm's
+   * window list can keep the id of a closed window, empty, for a while. Returns the panes
+   * that were in it. Throws if any is still there after a few seconds; a window with no panes
+   * counts as closed.
+   */
+  async closeWindow(windowId: string): Promise<string[]> {
+    const script = closeWindowScript(windowId);
+    const panes = (await this.listSessions()).filter(s => s.windowId === windowId).map(s => s.sessionId);
+    if (panes.length === 0) return [];
+    await retryTransient(() => this.run(script));
+    panes.forEach(id => openedWorkerPanes.delete(id));
+    const left = await this.waitUntilGone(panes);
+    if (left.length > 0) throw new Error(`Window ${windowId} did not close: ${left.length} pane(s) still open (${left.join(', ')})`);
+    return panes;
+  }
+
+  /** Waits until none of the panes is listed any more; returns the ones that still are after `closeCheckMs`. */
+  async waitUntilGone(sessionIds: string[]): Promise<string[]> {
+    const wanted = new Set(sessionIds);
+    const deadline = Date.now() + this.closeCheckMs;
+    while (true) {
+      const left = (await this.listSessions()).filter(s => wanted.has(s.sessionId)).map(s => s.sessionId);
+      if (left.length === 0 || Date.now() >= deadline) return left;
+      await sleep(CLOSE_CHECK_POLL_MS);
+    }
   }
 
   /** Sets the title shown in a pane's title bar and tab. */

@@ -39,6 +39,21 @@ export interface LayoutLimits {
 
 export const DEFAULT_LAYOUT_LIMITS: LayoutLimits = { maxWorkersPerTab: 6, minWorkerColumns: 60, minWorkerRows: 10 };
 
+/** A positive integer from an environment variable, else the default. */
+function positiveInt(value: string | undefined, fallback: number): number {
+  const n = Number(value);
+  return value !== undefined && Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
+/** When a tab is too cluttered to split further: ITERM_MCP_MAX_WORKERS_PER_TAB (6), ITERM_MCP_MIN_WORKER_COLUMNS (60) and _ROWS (10). */
+export function layoutLimitsFromEnv(env: NodeJS.ProcessEnv = process.env): LayoutLimits {
+  return {
+    maxWorkersPerTab: positiveInt(env.ITERM_MCP_MAX_WORKERS_PER_TAB, DEFAULT_LAYOUT_LIMITS.maxWorkersPerTab),
+    minWorkerColumns: positiveInt(env.ITERM_MCP_MIN_WORKER_COLUMNS, DEFAULT_LAYOUT_LIMITS.minWorkerColumns),
+    minWorkerRows: positiveInt(env.ITERM_MCP_MIN_WORKER_ROWS, DEFAULT_LAYOUT_LIMITS.minWorkerRows),
+  };
+}
+
 /** The preferred worker pane: comfortable to read for an agent UI. Ranks splits; the limits' floor decides whether to split at all. */
 export const MIN_WORKER_COLUMNS = 80;
 export const MIN_WORKER_ROWS = 12;
