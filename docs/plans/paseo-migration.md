@@ -1,6 +1,6 @@
 # Migrating orchestration onto Paseo: design
 
-Status: proposal, no code changed. Branch: `claude/gracious-feynman-aavuep`. Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file.
+Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5). Branch: `claude/gracious-feynman-aavuep`. Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file.
 
 ## 1. Goal
 
@@ -117,7 +117,7 @@ Keep the A2A data model: Task, states, messages, artifacts, Agent Cards. Change 
 | Assignee told by typing into its pane, or by opencode's API | `paseo.agents.ref(id)` → send a prompt (spike S4: queued if the agent is busy?) |
 | Waiting: `task_wait`, Stop hook, pane monitor | `task_wait` as a plugin tool; `agent.turn.after` instead of the Stop hook and pane monitor |
 | Agent Card per member, on disk | Built from charter member + Paseo agent, served by a plugin tool; same shape |
-| Remote agents over A2A HTTP with expiring tokens | **Deferred** (decision D3) |
+| Remote agents over A2A HTTP with expiring tokens | Paseo agents on other machines: section 6.5. Agents outside Paseo that speak A2A: **deferred** (decision D3) |
 
 ### 6.3 Approvals and external posting
 
@@ -126,6 +126,43 @@ The three approval modes (`approve-all`, `orchestrator-only`, `everywhere`) and 
 ### 6.4 Retire and resume
 
 Paseo has archive and resume. The plugin keeps the policy: on a completed task with the worktree clean and pushed, archive the agent (its pane closes via 5.2), mark the charter member `retired` with the Paseo agent id as resume info. Resume = unarchive and reopen the pane.
+
+### 6.5 Remote members
+
+"Remote agent" means two things, and only one of them survives the move:
+
+| | On Paseo |
+| --- | --- |
+| A Paseo agent on another machine (build box, cloud VM) | **Supported**, through connected hosts (below) |
+| An agent outside Paseo that speaks A2A (today's `add_remote_agent`) | **Not supported**: Paseo has no A2A. Needs the A2A HTTP server; deferred (D3) |
+
+**What Paseo gives.** Paseo daemons link as *connected hosts* (`docs/connected-hosts.md`; `public-docs/sdk/reference.md`, `client.hosts`):
+
+- The Mac's daemon (A) saves another daemon (B) as a host, reached directly, over SSH or through Paseo's relay. Credentials stay on A.
+- Paseo's agent tools (`create_agent`, `send_agent_prompt`, `get_agent_status`, `list_agents`, …) take a `serverId`, and finish notifications cross hosts. A keeps watching a remote child across reconnects; after three failed attempts it reports the child's status as unknown, never as finished.
+- A plugin's server code gets B's whole API with `context.paseo.hosts.client("<serverId>")`: create agents and workspaces on B, send prompts, observe them (`public-docs/plugins/reference.md`, "Connected hosts").
+
+**Limits.**
+
+1. **One direction, one hop.** Saving B on A grants "no reverse access", and routing "supports one hop".
+2. **B's hooks stay on B.** "Calling B does not forward B's plugin lifecycle hooks to A." A's plugin attaches the charter prompt and task tools in `agent.open.before` for agents opening on A, not on B.
+3. **So a remote worker has no task tools by default.** Three ways to give them:
+
+| Option | How | Cost |
+| --- | --- | --- |
+| **a. Prompts only** | A's plugin sends tasks to the remote worker as prompts through `hosts.client`, and turns its finish notification and last message into the task result | Works today. The remote worker can only answer: no `task_update` mid-task, no tasks to other members |
+| **b. Team plugin on B too** | B's plugin attaches the same tools and forwards each call to A, which stays the only writer of tasks | Needs B to save A as a host as well, and a way for a plugin on B to call a plugin on A (not found in the docs: spike S8) |
+| **c. A's MCP endpoint, with a token** | When A creates the agent on B, it passes an `mcpServers` entry that points back to A, with an expiring token | Works whatever Paseo adds, but keeps a small part of today's A2A HTTP server and its token store (`auth/`), and B must be able to reach A over the network |
+
+4. **Panes.** The remote opencode server listens on B's loopback. For a host reached over SSH, the pane runs `ssh <B> opencode --server http://127.0.0.1:<port> --session <id>`; otherwise a remote worker has no live pane, only Paseo's view of it.
+
+**Design rules from day one**, so remote members need no redesign later:
+
+- A member is identified by `serverId` plus `agentId`, never `agentId` alone. Store both in the charter member and in tasks' `from` and `to`.
+- Tasks have one writer: the plugin on the machine where the orchestrator runs.
+- The window manager (5.2) opens a pane for a remote member only when its host is reached over SSH.
+
+Start with option **a**: enough for remote workers that research or review and report back. Add **b** or **c** when a remote worker must send tasks itself.
 
 ## 7. Module mapping
 
@@ -136,13 +173,13 @@ From the file list; not every file has been read, so treat the last column as a 
 | `terminal/` (2.9k) | **Stays** | Drop `AgentPanes`, `opencodeScreen`, `paneState` (agent states from the screen: Paseo knows them) and `caller` (identity from Paseo) |
 | `mcp/` (2.0k) | **Stays, slimmed** | Keep the `io`, `panes`, `sessions` handlers; drop `agents`, `projects`, `orchestratorPane`, `workerGuard`, task and token tools; rewrite `instructions.ts` |
 | `agents/` (2.1k) | **Replaced by Paseo** | `AgentLauncher`, `commandLine`, `opencodeApi`, `opencodeCaller`, `ModelSwitcher`, `BriefWatcher`, `agentSessions`. `brief.ts` and `approval.ts` move, rewritten |
-| `a2a/` (2.8k) | **Mostly replaced** | HTTP server, JSON-RPC, SSE, daemon, client, keychain go unless remote A2A stays (D3). `stopHook*` → `agent.turn.after` |
+| `a2a/` (2.8k) | **Mostly replaced** | HTTP server, JSON-RPC, SSE, daemon, client, keychain go unless A2A agents outside Paseo come back (D3), or remote members use option c (6.5). `stopHook*` → `agent.turn.after` |
 | `tasks/` (2.0k) | **Moves** | `TaskService`, `TaskStore`, `TaskWaiter`, `MailBox`, `views`. `WorkerMonitor`, `paneTasks` → Paseo status and hooks |
 | `projects/` (1.3k) | **Moves** | `Member.sessionId` becomes `paseoAgentId` plus an optional `paneSessionId` |
 | `teams/` (0.6k) | **Moves as is** | Pure code |
 | `worktrees/` (0.6k) | **Moves, smaller** | `prepare` → Paseo worktrees; retire checks and `history` stay |
 | `events/` (0.7k) | **Moves** | Push to the user via Paseo notifications |
-| `auth/` (0.4k) | **Replaced** | Member tokens → Paseo agent identity |
+| `auth/` (0.4k) | **Replaced** | Member tokens → Paseo agent identity. Expiring remote tokens stay only for option c (6.5) |
 | `protocol/` (0.4k) | **Moves** | Drop `itermMeta` |
 | `eval/` (0.7k) | **Moves** | |
 | `skills/` | `iterm-spawn` stays; `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` move, rewritten | |
@@ -160,6 +197,8 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | S4 | Does sending a prompt to a busy agent queue it? | Queued in order |
 | S5 | Can `agent.permission.before` answer opencode permission requests? | Allow and deny both work |
 | S6 | Can the plugin's server process run the iterm-mcp CLI (Paseo daemon on the Mac, as the user, with Automation permission for iTerm)? | Pane opens from a hook |
+| S7 | An agent A's plugin creates on B through `hosts.client`: which plugins' `agent.open.before` run for it (B's only, as the docs imply)? Does A see its turns end? | B's hooks run; A gets the finish notification and can read the last message |
+| S8 | Can a plugin on B call a plugin RPC on A, through B's own connected host? (Decides option b in 6.5) | A typed call round-trips, with B's agent identity carried along |
 
 ## 9. Phases
 
@@ -169,7 +208,8 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo.
 4. **Approvals and external rules** via `agent.permission.before`.
 5. **Retire and resume, worktrees.**
-6. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
+6. **Remote members, option a** (6.5), after S7. Options b or c when a remote worker needs to send tasks.
+7. **iterm-mcp 2.0:** delete the moved and replaced code; slim the docs, skills and instructions.
 
 ## 10. Decisions for the user
 
@@ -177,7 +217,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 | --- | --- | --- |
 | D1 | Shape of the orchestration layer | A Paseo plugin in a new repo (name to choose), over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
 | D2 | Who opens panes | Plugin hooks, deterministic (5.2); the orchestrator keeps the pane tools for ad-hoc layout |
-| D3 | Remote A2A over HTTP (agents outside Paseo) | Defer; keep the A2A types so it can come back |
+| D3 | Remote members | Paseo agents on other machines: design for them now (6.5: members identified by `serverId` plus `agentId`, one task writer) and build option a first. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
 | D5 | Claude workers | No pane until needed; then the stream pane (5.1) |
 | D6 | Existing iterm-mcp users | Tag and freeze `1.x`; `2.0` is the shim |
