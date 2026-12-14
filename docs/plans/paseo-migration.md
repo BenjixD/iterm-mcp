@@ -7,7 +7,7 @@ Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5)
 iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents, reading their screens to tell their state, a task daemon, tokens, charters, approvals, worktrees. Paseo already does the bottom half of that with structured events instead of screen reading, on every platform. The user's direction (2026-12-12):
 
 1. **iterm-mcp becomes the iTerm shim again.** Keep the pane tools; above all, creating and closing panes and windows.
-2. **The orchestration layer moves out**, probably to its own repo, and is built on Paseo.
+2. **The orchestration layer moves out**, to its own repo, [`BenjixD/agent-teams`](https://github.com/BenjixD/agent-teams), and is built on Paseo.
 3. **opencode first.** Paseo also runs Claude Code, with its own harness, but without a terminal view.
 4. **The team layer sits on the orchestration layer:** starting the orchestrator, making a team from a template, roles, approvals and A2A tasks.
 5. **iTerm is how the user manages it:** every worker gets a pane, so the user can follow the conversations they care about, review alongside the orchestrator, and type into a worker directly.
@@ -20,7 +20,7 @@ iterm-mcp grew from an iTerm driver into an agent orchestrator: launching agents
 └───────────────▲──────────────────────────────▲───────────────┘
                 │ open/close panes, windows     │ same opencode session
         ┌───────┴────────┐               ┌──────┴───────────────────┐
-        │ iterm-mcp      │◄── CLI ───────│ team plugin (new repo)   │
+        │ iterm-mcp      │◄── CLI ───────│ agent-teams (plugin)     │
         │ (shim, MCP+CLI)│               │ charter, roles, approvals│
         └────────────────┘               │ tasks/A2A, window manager│
                                          └──────┬───────────────────┘
@@ -41,7 +41,7 @@ Three pieces, each knowing only the one below it:
 | Piece | Knows about | Does not know about |
 | --- | --- | --- |
 | **iterm-mcp** | iTerm | Paseo, agents, teams |
-| **Team plugin** | Paseo, iterm-mcp's CLI, opencode's attach command | iTerm's AppleScript |
+| **agent-teams** | Paseo, iterm-mcp's CLI, opencode's attach command | iTerm's AppleScript |
 | **Paseo** | providers (opencode, Claude, Codex) | teams, iTerm |
 
 ## 3. Why a Paseo plugin
@@ -204,7 +204,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 
 0. **Spikes** S1 to S6, on a throwaway plugin.
 1. **iterm-mcp, additive:** `create_window`, `close_window`, pane groups, the CLI. Tag the last full release (`1.x`) before anything is removed.
-2. **New repo, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane.
+2. **agent-teams, skeleton:** plugin with `teams/`, charter and TEAM.md ported; `team start`; the window-manager hooks. Proves: orchestrator plus manually created opencode workers, each with a live pane.
 3. **Tasks:** port `tasks/` and `protocol/`; task tools via `defineAgentTool`; delivery and completion through Paseo.
 4. **Approvals and external rules** via `agent.permission.before`.
 5. **Retire and resume, worktrees.**
@@ -215,7 +215,7 @@ About 3.5k lines stay in iterm-mcp, about 6k move, and about 6k are replaced by 
 
 | # | Decision | Recommendation |
 | --- | --- | --- |
-| D1 | Shape of the orchestration layer | A Paseo plugin in a new repo (name to choose), over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
+| D1 | Shape of the orchestration layer | A Paseo plugin in `BenjixD/agent-teams`, over a separate service using `@getpaseo/client`: hooks and agent tools come with identity and lifecycle built in |
 | D2 | Who opens panes | Plugin hooks, deterministic (5.2); the orchestrator keeps the pane tools for ad-hoc layout |
 | D3 | Remote members | Paseo agents on other machines: design for them now (6.5: members identified by `serverId` plus `agentId`, one task writer) and build option a first. Agents outside Paseo over A2A HTTP: defer, keeping the A2A types so it can come back |
 | D4 | Does iterm-mcp know about Paseo? | No: it stays a generic iTerm shim with a CLI |
