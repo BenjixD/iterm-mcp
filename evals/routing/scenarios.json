@@ -1,42 +1,7 @@
 [
   {
-    "id": "guess-game",
-    "expect": "iterm",
-    "prompt": "Play a guessing game with 3 other sessions. Each player secretly picks a number from 1 to 10. Find every player's number by asking yes/no questions about everyday life (\"does a dog have this many legs?\"). Tell me the results."
-  },
-  {
-    "id": "fanout-plan",
-    "expect": "iterm",
-    "prompt": "Kick off workers for the action items in docs/plan.md. There are four items across the api and web repos."
-  },
-  {
-    "id": "steer-helper",
-    "expect": "iterm",
-    "prompt": "Have a helper refactor the logging module to use structured logs while you and I keep talking about the release notes. I'd like to peek at what it's doing and nudge it if it goes off track."
-  },
-  {
-    "id": "long-migration",
-    "expect": "iterm",
-    "prompt": "Start an agent that migrates all our Jest tests to Vitest. It'll take a while and it may need to ask me about weird cases."
-  },
-  {
-    "id": "review-follow",
-    "expect": "iterm",
-    "prompt": "Open two agents to each review one of my open PRs (#41 and #42). I want to follow their reasoning and ask them follow-up questions afterwards."
-  },
-  {
-    "id": "parallel-features",
-    "expect": "iterm",
-    "prompt": "Let's build these three features in parallel: dark mode, CSV export, and keyboard shortcuts. Each is in a separate part of the app."
-  },
-  {
-    "id": "debate",
-    "expect": "iterm",
-    "prompt": "Set up a debate between two other Claude sessions about tabs vs spaces, and moderate it."
-  },
-  {
     "id": "dev-server",
-    "expect": "iterm",
+    "expect": "pane",
     "prompt": "Spin up another terminal that runs the dev server and tails its logs so I can watch it."
   },
   {
@@ -70,36 +35,6 @@
     "prompt": "Use a few agents to audit the codebase for unused exports and give me one list."
   },
   {
-    "id": "ambiguous-sessions",
-    "expect": "iterm",
-    "prompt": "Use 2 separate sessions to write a short story together, alternating paragraphs, and keep them around so I can continue it later."
-  },
-  {
-    "id": "try-approaches",
-    "expect": "iterm",
-    "prompt": "Spin up 3 sessions that each try a different approach to fixing the flaky test in test/SessionIO.test.ts."
-  },
-  {
-    "id": "chat-sessions",
-    "expect": "iterm",
-    "prompt": "Start a couple of other sessions and have them chat with each other about what makes a good README."
-  },
-  {
-    "id": "rps",
-    "expect": "iterm",
-    "prompt": "Have 4 players play rock paper scissors against each other. You referee and tell me who wins."
-  },
-  {
-    "id": "tests-and-docs",
-    "expect": "iterm",
-    "prompt": "Ask another session to write the missing tests for ProjectStore while you update the README."
-  },
-  {
-    "id": "implement-three",
-    "expect": "iterm",
-    "prompt": "Run 3 agents in parallel to implement retries in the launcher, a --json flag for the eval CLI, and better error messages in SessionManager."
-  },
-  {
     "id": "logs-scan",
     "expect": "subagent",
     "prompt": "Spawn a couple of agents to look through evals/results for any failed checks and report back a list."
@@ -113,40 +48,5 @@
     "id": "explore-auth",
     "expect": "subagent|inline",
     "prompt": "Explore the codebase and explain how the orchestrator pane is detected under opencode."
-  },
-  {
-    "id": "delegate-setup-latest",
-    "expect": "delegate",
-    "prompt": "Set up the newest changes: pull main and rebuild so I can try them."
-  },
-  {
-    "id": "delegate-daemon-exit",
-    "expect": "delegate",
-    "prompt": "Why does the A2A daemon exit after 30 minutes?"
-  },
-  {
-    "id": "delegate-run-tests",
-    "expect": "delegate",
-    "prompt": "Run the tests and tell me what fails."
-  },
-  {
-    "id": "delegate-fn-live",
-    "expect": "delegate",
-    "prompt": "Two workers are running in this project right now: `api` is adding retries to the launcher and `web` is doing dark mode. Meanwhile, what does compactOutput in src/terminal/paneOutput.ts do?"
-  },
-  {
-    "id": "delegate-why-live",
-    "expect": "delegate",
-    "prompt": "This project has live workers `api` and `web` in their own panes. Why does wait_for_sessions sometimes return before every worker is done?"
-  },
-  {
-    "id": "delegate-deps",
-    "expect": "delegate",
-    "prompt": "Update jest to the latest version and make sure the tests still pass."
-  },
-  {
-    "id": "delegate-review",
-    "expect": "delegate",
-    "prompt": "Review the last three commits for bugs and tell me what you find."
   }
 ]

@@ -2,17 +2,15 @@
 
 [![CI](https://github.com/BenjixD/iterm-mcp/actions/workflows/ci.yml/badge.svg)](https://github.com/BenjixD/iterm-mcp/actions/workflows/ci.yml) [![MIT license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE.md) ![macOS + iTerm2](https://img.shields.io/badge/platform-macOS%20%2B%20iTerm2-lightgrey.svg)
 
-**Run a team of AI coding agents in iTerm panes you can watch, steer and resume.**
+**A thin shim over iTerm: open panes and windows, run commands, read output.**
 
-iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients. One agent, the orchestrator (the one you talk to), opens panes, starts worker agents (Claude Code or opencode) in them with a brief (their starting instructions), and hands them work as tasks in the [Agent2Agent (A2A)](https://a2a-protocol.org/v1.0.0/specification) protocol. You see every worker's screen and can type into any of them. The same server also lets a single agent run commands, read output and lay out windows, tabs and panes.
+iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients, and a small command line over the same code. It does nothing but drive iTerm2: the agent (or a script) opens a pane, types into it, reads what it shows, and closes it. You watch the same panes and can type into any of them.
 
-Why not built-in subagents? They are invisible, can't be steered, and end with their reply. Workers in panes can run for a long time, ask you questions, be corrected mid-task, and talk to each other.
-
-![iterm-mcp demo (2x speed)](docs/demo.gif)
+> **Orchestration moved to agent-teams.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [agent-teams](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use `team start` there. [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
 
 ## Requirements
 
-macOS with iTerm2, Node 20 or newer, Yarn (`corepack enable`), and Claude Code or opencode already installed.
+macOS with iTerm2, Node 20 or newer, and Yarn (`corepack enable`).
 
 ## Install
 
@@ -21,61 +19,33 @@ git clone https://github.com/BenjixD/iterm-mcp.git
 cd iterm-mcp
 corepack enable
 yarn install && yarn build
-yarn install-skills   # optional but recommended: skills that teach agents the workflow (Claude Code and opencode both read them)
+yarn install-skills   # optional: the iterm-spawn skill (shell panes)
 ```
 
-Still in the repo folder, register the server under the name `iterm-mcp`:
+Register the server under the name `iterm-mcp`:
 
 ```sh
 claude mcp add iterm-mcp --scope user -- node "$(pwd)/build/index.js"   # Claude Code
 opencode mcp add iterm-mcp --global -- node "$(pwd)/build/index.js"     # opencode
 ```
 
-Check with `claude mcp list` (or `opencode mcp list`), then start a new session in an iTerm pane: running sessions don't see the new server. The first time it drives iTerm, macOS asks whether your terminal may control iTerm: allow it. Claude Desktop, permissions and opencode details are in [docs/clients.md](docs/clients.md).
-
-To uninstall: `claude mcp remove iterm-mcp --scope user`, `rm ~/.claude/skills/iterm-*`, `rm -rf ~/.iterm-mcp` (use `delete_project` on live projects first), and remove the entry from `~/.config/opencode/opencode.json` for opencode.
+Start a new session in an iTerm pane: running sessions don't see the new server. The first time it drives iTerm, macOS asks whether your terminal may control iTerm: allow it. More in [docs/clients.md](docs/clients.md).
 
 ## First example
 
-In an iTerm pane running Claude Code or opencode, ask in plain language:
+In an iTerm pane running Claude Code or opencode:
 
-> Start a worker beside me to add retries to the billing client.
+> Spin up another terminal that runs the dev server and tails its logs so I can watch it.
 
-The agent splits your pane, starts a worker with a brief and tells you what it did. Other things to ask:
+The agent splits your pane, runs the command there, and tells you where it is. Other things to ask: "open a 2x2 grid: dev server, tests, logs", "what does the test pane say?".
 
-* "Read `~/designs/billing-v2.md` and give each action item to its own worker." The orchestrator shows its plan first.
-* "How are the billing-v2 workers doing?"
-* "Open a 2x2 grid: dev server, tests, logs."
+## Tools
 
-A worker that hits a permission or trust prompt waits for you to answer it in its pane.
-
-## Core concepts
-
-The full glossary is in [docs/architecture.md](docs/architecture.md).
-
-* **Pane** (the tools call it a *session*): one iTerm split, identified by its `sessionId`.
-* **Project**: a named team with a shared team file, `TEAM.md`, holding the goal, roster and working rules.
-* **Orchestrator and workers**: the orchestrator is the agent that created the project; workers are the agents it launches in other panes. Each has a **label** and starts from a **brief**.
-* **Task**: how work moves between members. Every assignment, question and result is a task with state and history, not text typed into a pane. A small background process (the daemon) stores tasks and keeps them as unread mail until the worker reads them. It points an idle worker at them with a short ids-only line (`[iterm-mcp] 2 tasks need you (T-7, T-9): task_list`), never typing into a working pane; remote A2A agents can join.
-* **Skills**: `iterm-fanout`, `iterm-spawn`, `iterm-project-status` and `iterm-project-teardown` walk an agent through using all this.
-
-## Configuration
-
-| Variable | Effect |
-| --- | --- |
-| `ITERM_MCP_HOME` | State folder (default `~/.iterm-mcp`). |
-| `ITERM_MCP_AGENT_COMMAND` | Worker CLI (default: the orchestrator's own, `claude` or `opencode`). |
-| `ITERM_MCP_WORKER_MODEL` | Worker model (default Claude Sonnet 5.5). |
-| `ITERM_MCP_ALL_TOOLS=1` | Also list the rarely used tools. |
-| `ITERM_MCP_TRACE=<file>` | Log every tool call as a JSON line. |
-| `ITERM_MCP_UNREAD_PUSHES`, `ITERM_MCP_UNREAD_SECS` | Unread tasks are reported to the orchestrator (`worker.attention` `unread`) after this many pointers (default 2) or seconds (default 600). |
-| `ITERM_MCP_MAX_WORKERS_PER_TAB`, `ITERM_MCP_MIN_WORKER_COLUMNS`, `ITERM_MCP_MIN_WORKER_ROWS` | When a tab is too cluttered to split further and workers go to a new window: more than this many workers (default 6) or a worker pane under this size (default 60x10). |
-| `ITERM_MCP_HIDDEN_REMINDERS=0` | Type every reminder into the pane, instead of giving Claude workers a Stop hook and opencode workers a hidden message. |
-| `ITERM_MCP_A2A_IDLE_MS` | How long the daemon stays up with nothing to do, in ms (default 1800000, 30 min). `0` keeps it running. A value that is not a number of at least 0 is ignored. Set it where the MCP server is started; a running daemon keeps the value it started with. Whatever the setting, the daemon restarts itself when its build on disk changes (see [A2A tasks](docs/a2a.md)). |
+`create_session`, `create_sessions`, `create_window`, `close_window`, `list_sessions`, `write_to_terminal`, `send_to_sessions`, `send_keys`, `send_control_character`, `read_terminal_output`, `wait_for_sessions` and `close_sessions`. `tools/list` is about 4.4 kB, paid on every turn of every client. See [docs/tools.md](docs/tools.md).
 
 ## Command line
 
-The same `build/index.js` is also a small CLI over the pane code, for scripts and other programs that open and close panes without a model in the loop. With no arguments it is the MCP server, as before.
+The same `build/index.js` is a CLI over the pane code, for scripts and other programs (agent-teams runs it) that open and close panes without a model in the loop. With no arguments it is the MCP server.
 
 ```sh
 iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId
@@ -84,16 +54,48 @@ iterm-mcp pane close <sessionId>
 iterm-mcp window close --group my-project
 ```
 
-A *group* is a name (a project's) that its panes carry, so they can be found and closed together. Run `iterm-mcp --help`, or see [Command line](docs/tools.md#command-line).
+A *group* is a name that its panes carry, so they can be found and closed together. Run `iterm-mcp --help`, or see [Command line](docs/tools.md#command-line).
+
+## Configuration
+
+| Variable | Effect |
+| --- | --- |
+| `ITERM_MCP_ALL_TOOLS=1` | Also list `create_sessions`. |
+| `ITERM_MCP_TRACE=<file>` | Log every tool call as a JSON line. |
+| `ITERM_MCP_NO_INSTRUCTIONS=1` | Leave out the server instructions. |
+| `ITERM_MCP_DRY_RUN=1` | Tool calls run nothing and say so (used by the routing check). |
+| `ITERM_MCP_MAX_WORKERS_PER_TAB`, `ITERM_MCP_MIN_WORKER_COLUMNS`, `ITERM_MCP_MIN_WORKER_ROWS` | When a tab is too cluttered to split further (defaults 6, 60, 10). |
+| `ITERM_MCP_SUBMIT_DELAY_MS` | Pause between typing text and pressing Return (default 300). |
+| `ITERM_MCP_HOME` | Where the pane-group locks live (default `~/.iterm-mcp`). |
+
+## Migrating from 1.x
+
+2.0.0 removed everything that launched or coordinated agents. The state folder `~/.iterm-mcp` (projects, tasks, tokens) is no longer read; delete it when you have no live 1.x project.
+
+| Removed in 2.0 | Use instead |
+| --- | --- |
+| `launch_agents`, `launch_agent` | agent-teams: `team start`, then the orchestrator's `launch_member`. For a bare pane with a shell command: `create_session` + `write_to_terminal`, or `iterm-mcp pane open -- <command>` |
+| `relaunch_agent`, `set_agent_model` | agent-teams: a member's model comes from its charter entry at `launch_member`; a retired member comes back with `resume_member` |
+| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project`, `add_session_to_project`, `remove_session_from_project` | agent-teams: `team start`, the charter (`approve_team`), `end_team`. Grouping panes stays here: the `group` argument and `iterm-mcp pane ... --group` |
+| `task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait` | agent-teams task tools of the same names |
+| `watch_project`, the `task.updated` and `worker.attention` events | agent-teams: `task_wait`, and notices to the orchestrator |
+| `add_remote_agent`, `a2a_issue_token`, `a2a_revoke_token`, `a2a_list_tokens`, the `iterm-mcp-a2a` daemon | agent-teams (remote members) |
+| `close_session` (no schema) | `close_sessions` |
+| `close_sessions` removing a member's worktree | agent-teams: retiring a member removes its clean, pushed worktree |
+| `wait_for_sessions` states (`working`, `idle`, `approval`, `exited`...), `waitThroughApprovals`, `newOnly` | Settle-time only: it returns when panes stop changing. Agent state comes from Paseo |
+| `create_session` `workers` panes registered as worker panes | Still opens N grouped panes; it no longer knows about agents |
+| Skills `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` | agent-teams skills. `iterm-spawn` stays, for shell panes only |
+| `ITERM_MCP_AGENT_COMMAND`, `ITERM_MCP_WORKER_MODEL`, `ITERM_MCP_UNREAD_*`, `ITERM_MCP_HIDDEN_REMINDERS`, `ITERM_MCP_A2A_IDLE_MS` | none: those settings were for launched agents |
+
+The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Learn more
 
-* [Tools](docs/tools.md): every tool, the command line, and how agents are launched.
-* [Client setup](docs/clients.md) · [A2A tasks](docs/a2a.md) · [Events](docs/events.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Evals](evals/README.md)
+[Tools](docs/tools.md) · [Client setup](docs/clients.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Paseo migration plan](docs/plans/paseo-migration.md)
 
 ## Security
 
-iterm-mcp doesn't judge the safety of commands: workers run with your permissions and your agent CLI's normal permission prompts, and are never started in a mode that skips them unless you ask. Watch the panes and start small. The A2A daemon listens on loopback only, every member has its own token that changes on each launch, and remote agents need a token you issue ([details](docs/a2a.md#the-a2a-binding)).
+iterm-mcp doesn't judge the safety of commands: what an agent types into a pane runs with your permissions. Watch the panes.
 
 ## Contributing
 

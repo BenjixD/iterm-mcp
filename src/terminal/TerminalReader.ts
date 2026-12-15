@@ -1,10 +1,8 @@
-/** Reads a pane's text for read_terminal_output and the project views, one pane or many. Screen interpretation is paneState's. */
+/** Reads a pane's text for read_terminal_output, one pane or many. */
 
 import { RunAppleScript, defaultRunner, retryTransient, withSession } from './applescript.js';
 import { readPanes } from './paneReads.js';
-import { cropOpencode } from './opencodeScreen.js';
 import { tailLines } from './paneOutput.js';
-import { detectUi } from './paneState.js';
 
 export default class TerminalReader {
   static async call(linesOfOutput?: number, sessionId?: string) {
@@ -24,14 +22,12 @@ export default class TerminalReader {
   }
 
   private static format(buffer: string, linesOfOutput?: number): string {
-    // opencode's tab bar and sidebar share rows with the conversation; leave them out.
-    const text = detectUi(buffer) === 'opencode' ? cropOpencode(buffer).join('\n') : buffer;
     if (!linesOfOutput) {
-      return text;
+      return buffer;
     }
     // One line more than asked, on purpose: so the last line is not cut off
     // when a caller reads back the number of lines a command produced.
-    return tailLines(text, linesOfOutput + 1);
+    return tailLines(buffer, linesOfOutput + 1);
   }
 
   /** A pane's whole text (scrollback included), trimmed; the current pane when `sessionId` is omitted. */

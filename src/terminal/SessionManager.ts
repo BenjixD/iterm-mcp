@@ -5,7 +5,7 @@
 
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, validateSessionId, withSession } from './applescript.js';
 import { sleep } from '../shared/index.js';
-import { callerSessionId } from './caller.js';
+import { ownPaneId } from './ownPane.js';
 import { DEFAULT_LAYOUT_LIMITS, LayoutLimits, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, LayoutPlan, PaneSize, WorkerLayout, planJoin, planLayout } from './layout.js';
 import {
   SessionLocation, WorkerCell, addWorkersScript, closePaneScript, closeWindowScript, createGridScript, createWorkersScript,
@@ -18,7 +18,7 @@ const MAX_WINDOW_SIZE_CHECKS = 8;
 /** How often a close is checked, and for how long (`closeCheckMs`) before the panes still listed are reported. */
 const CLOSE_CHECK_POLL_MS = 200;
 
-/** Worker panes this process opened, so later launches join their group even when no project lists them. */
+/** Panes this process opened with `workers`, so later calls join their tab instead of splitting the original pane again. */
 const openedWorkerPanes = new Set<string>();
 
 export const MAX_ROWS = 3;
@@ -94,7 +94,7 @@ export interface SessionInfo {
 function splitTargetOf(note: string, requestedId: string | undefined): Pick<CreateSessionResult, 'splitTarget' | 'fallbackReason'> {
   if (!note.startsWith('fallback')) return { splitTarget: requestedId ? 'requested' : 'own' };
   const lookupErrors = note.slice('fallback:'.length);
-  const ownId = callerSessionId();
+  const ownId = ownPaneId();
   const fallbackReason = requestedId === undefined && !ownId
     ? 'This server is not running inside an iTerm pane (no ITERM_SESSION_ID), so the focused pane was split.'
     : `This server's own pane (${ownId}) was not found, so the focused pane was split instead.${lookupErrors ? ` Lookup errors: ${lookupErrors}` : ''}`;
@@ -138,7 +138,7 @@ export default class SessionManager {
     const columns = validateDimension('columns', options.columns ?? 1, MAX_COLUMNS);
 
     const script = createGridScript(location, rows, columns, options.profile, {
-      sessionId: explicitId ?? callerSessionId(),
+      sessionId: explicitId ?? ownPaneId(),
       strict: Boolean(explicitId),
     });
     const stdout = await this.run(script);
@@ -162,14 +162,14 @@ export default class SessionManager {
 
   /** A pane's size in characters: the given one, else this server's own, else the focused one. */
   async paneSize(sessionId?: string): Promise<{ sessionId: string; columns: number; rows: number }> {
-    const id = sessionId ? validateSessionId(sessionId) : callerSessionId();
+    const id = sessionId ? validateSessionId(sessionId) : ownPaneId();
     const stdout = await retryTransient(() => this.run(paneSizeScript(id, Boolean(sessionId))));
     const [foundId, columns, rows] = stdout.trim().split('|');
     return { sessionId: foundId, columns: Number(columns), rows: Number(rows) };
   }
 
   /**
-   * Opens `workers` panes for agent workers, grouped together, sized from the
+   * Opens `workers` panes, grouped together, sized from the
    * orchestrator pane (see planLayout). Splits in the orchestrator's tab
    * whenever it can: if the tab already holds worker panes (`workerPanes`,
    * plus the ones this process opened) the new ones join that group, else the
@@ -180,7 +180,7 @@ export default class SessionManager {
   async createWorkerPanes(options: {
     workers: number; layout?: WorkerLayout | 'auto'; sessionId?: string; addTo?: string; profile?: string;
     limits?: LayoutLimits;
-    /** Panes known to be workers (project members, launched agents). */
+    /** Other panes to treat as already opened this way. */
     workerPanes?: Iterable<string>;
   }): Promise<WorkerPanesResult> {
     const limits = options.limits ?? DEFAULT_LAYOUT_LIMITS;

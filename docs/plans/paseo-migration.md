@@ -1,3 +1,5 @@
+> **Status 2026-12-15: done.** The orchestration layer was built as [agent-teams](https://github.com/BenjixD/agent-teams); its design is `docs/design.md` there, which supersedes this plan. iterm-mcp 2.0.0 (phase 7) removed what moved. This file is kept as the history of the decision and describes 1.x in the present tense.
+
 # Migrating orchestration onto Paseo: design
 
 Status: proposal, no code changed; remote members added 2026-12-14 (section 6.5). Branch: `claude/gracious-feynman-aavuep`. Facts about Paseo, opencode and Codex were read from their source on 2026-12-12 (Paseo `3167b62`, opencode `0530f79`, Codex `90404df`); each claim cites the file.
