@@ -1735,10 +1735,8 @@ __metadata:
     jest: "npm:^29.7.0"
     ts-jest: "npm:^29.3.2"
     typescript: "npm:^5.3.3"
-    zod: "npm:^4.2.0"
   bin:
     iterm-mcp: ./build/index.js
-    iterm-mcp-a2a: ./build/a2a/daemon.js
   languageName: unknown
   linkType: soft
 
