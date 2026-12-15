@@ -1,14 +1,12 @@
 import { afterEach, describe, expect, test } from '@jest/globals';
 import { RARE_TOOLS, listTools } from '../../../src/mcp/toolSchemas.js';
 
-// The tools/list payload is sent to every client on every turn. Baseline was
-// 38,771 bytes, then 20,700 (27 tools); the default list is now about 14,500 and
-// the full list (with ITERM_MCP_ALL_TOOLS) about 18,700. If you add a tool or a parameter, keep its
-// text short; raise a budget only if the addition earns it. (create_window, close_window and the
-// group parameters added 656 bytes.)
-const BUDGET_BYTES = 14_600;
-const BUDGET_ALL_BYTES = 18_800;
-const MAX_DESCRIPTION_CHARS = 600;
+// The tools/list payload is sent to every client on every turn. 1.x paid 14,519 bytes
+// (27 tools); 2.0 is a shim, about 4,400 (11 tools) and, with ITERM_MCP_ALL_TOOLS, about 4,900.
+// If you add a tool or a parameter, keep its text short; raise a budget only if the addition earns it.
+const BUDGET_BYTES = 4_500;
+const BUDGET_ALL_BYTES = 5_000;
+const MAX_DESCRIPTION_CHARS = 300;
 
 const saved = process.env.ITERM_MCP_ALL_TOOLS;
 afterEach(() => {
@@ -54,26 +52,17 @@ describe('tools/list payload', () => {
     for (const n of RARE_TOOLS) expect(all).toContain(n);
   });
 
-  test('worker tools stay listed, since one server can serve orchestrator and workers', async () => {
-    delete process.env.ITERM_MCP_ALL_TOOLS;
-    expect(RARE_TOOLS).not.toContain('task_update');
-    expect(await names()).toContain('task_update');
-  });
-
-  test('close_session and launch_agent are folded into close_sessions and launch_agents (handlers still take them)', async () => {
-    process.env.ITERM_MCP_ALL_TOOLS = '1';
-    const all = await names();
-    expect(all).not.toContain('close_session');
-    expect(all).not.toContain('launch_agent');
-    expect(all).toContain('close_sessions');
-    expect(all).toContain('launch_agents');
-  });
-
-  test('the tools skills rely on stay in the default list', async () => {
+  test('the pane tools agent-teams and the iterm-spawn skill rely on stay in the default list', async () => {
     delete process.env.ITERM_MCP_ALL_TOOLS;
     const base = await names();
-    for (const n of ['create_session', 'create_window', 'close_window', 'launch_agents', 'wait_for_sessions', 'task_send', 'task_wait', 'task_update', 'set_agent_model', 'send_keys', 'relaunch_agent']) {
+    for (const n of ['create_session', 'create_window', 'close_window', 'close_sessions', 'list_sessions', 'write_to_terminal', 'read_terminal_output', 'send_to_sessions', 'send_keys', 'wait_for_sessions']) {
       expect(base).toContain(n);
     }
+  });
+
+  test('the orchestration tools moved to agent-teams are not listed, even with every tool listed', async () => {
+    process.env.ITERM_MCP_ALL_TOOLS = '1';
+    const all = await names();
+    expect(all.filter(n => /^(task_|a2a_|launch_|relaunch_|set_agent_|.*_project$|.*_project_|add_remote_agent|watch_project)/.test(n))).toEqual([]);
   });
 });

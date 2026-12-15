@@ -1,7 +1,7 @@
 {
   "name": "iterm-mcp",
-  "version": "1.2.6",
-  "description": "MCP server for iTerm: run commands in panes, and run teams of parallel agent workers (Claude Code, opencode) that coordinate through A2A tasks",
+  "version": "2.0.0",
+  "description": "MCP server and CLI for iTerm: open panes and windows, run commands, read output. Agent teams moved to agent-teams.",
   "homepage": "https://github.com/BenjixD/iterm-mcp#readme",
   "repository": {
     "type": "git",
@@ -15,18 +15,16 @@
   "type": "module",
   "license": "MIT",
   "bin": {
-    "iterm-mcp": "./build/index.js",
-    "iterm-mcp-a2a": "./build/a2a/daemon.js"
+    "iterm-mcp": "./build/index.js"
   },
   "engines": {
     "node": ">=20"
   },
   "files": [
-    "build",
-    "templates"
+    "build"
   ],
   "scripts": {
-    "build": "tsc && node -e \"['build/index.js','build/a2a/daemon.js'].forEach(f=>require('fs').chmodSync(f, '755'))\"",
+    "build": "tsc && node -e \"require('fs').chmodSync('build/index.js', '755')\"",
     "prepublishOnly": "yarn run build",
     "typecheck": "tsc -p test/tsconfig.json",
     "watch": "tsc --watch",
@@ -38,8 +36,7 @@
     "measure": "node scripts/measure-tokens.mjs"
   },
   "dependencies": {
-    "@modelcontextprotocol/server": "2.4.0",
-    "zod": "^4.2.0"
+    "@modelcontextprotocol/server": "2.4.0"
   },
   "devDependencies": {
     "@jest/globals": "^29.7.0",

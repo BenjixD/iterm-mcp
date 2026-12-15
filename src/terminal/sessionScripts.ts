@@ -39,7 +39,7 @@ function profileClause(profile?: string): string {
 }
 
 /** The iTerm user variable that holds a pane's group (see PaneGroups). Survives an iterm-mcp restart, goes when the pane does. */
-export const GROUP_VARIABLE = 'user.itermMcpGroup';
+const GROUP_VARIABLE = 'user.itermMcpGroup';
 
 /** Lines that leave the pane's group, "" when it has none, in `grp`. */
 const readGroupLines = (pane: string) => [
@@ -119,7 +119,6 @@ export function listSessionsScript(groups = false): string {
 end tell`;
 }
 
-export const LIST_SESSIONS_SCRIPT = listSessionsScript();
 
 /** Name of the AppleScript variable holding the pane at (row, column) of a grid. */
 const gridPane = (row: number, column: number) => `s_${row}_${column}`;

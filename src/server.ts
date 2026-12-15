@@ -2,21 +2,8 @@
 
 import { Server, type CallToolRequest, type CallToolResult } from "@modelcontextprotocol/server";
 import { serveStdio } from "@modelcontextprotocol/server/stdio";
-import { EventHub, registerEvents } from './events/index.js';
-import { withCaller } from './terminal/index.js';
-import { opencodeSessionIdOf, resolveOpencodeCaller } from './agents/index.js';
-import { packageVersion } from './projects/index.js';
-import { setUpTemplates } from './teams/index.js';
 import { listTools, runTool, SERVER_INSTRUCTIONS, text, toolError, traceToolCall } from './mcp/index.js';
-import { countSpawns, SpawnCounts } from './shared/index.js';
-
-/** Runs the call as its caller: under opencode, each call can come from a different session and pane. */
-async function asCaller<T>(request: { params: { _meta?: unknown } }, fn: () => Promise<T>): Promise<T> {
-  const agentSessionId = opencodeSessionIdOf(request.params._meta);
-  if (!agentSessionId) return fn();
-  const { pane: sessionId, source } = await resolveOpencodeCaller(agentSessionId);
-  return withCaller({ sessionId, agentSessionId, source }, fn);
-}
+import { countSpawns, packageVersion, SpawnCounts } from './shared/index.js';
 
 const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   const started = Date.now();
@@ -27,7 +14,7 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   }
   const spawns: SpawnCounts = {};
   try {
-    const result = await countSpawns(() => asCaller(request, () => runTool(request.params.name, request.params.arguments ?? {})), spawns);
+    const result = await countSpawns(() => runTool(request.params.name, request.params.arguments ?? {}), spawns);
     traceToolCall(request.params.name, request.params.arguments, started, result, undefined, spawns);
     return result;
   } catch (error) {
@@ -36,14 +23,9 @@ const callTool = async (request: CallToolRequest): Promise<CallToolResult> => {
   }
 };
 
-/** Shared by every connection of this process: one monitor and one set of open streams. */
-const eventHub = new EventHub();
-
 /**
  * One server per connection. serveStdio picks the protocol era from the
- * client's opening: Claude Code opens with initialize (2025 era), opencode
- * with server/discover (2026-07-28), which it needs for MCP events. All
- * connections share the one eventHub.
+ * client's opening (initialize, or server/discover).
  */
 function createServer(): Server {
   const server = new Server(
@@ -55,9 +37,7 @@ function createServer(): Server {
   );
   server.setRequestHandler("tools/list", listTools);
   server.setRequestHandler("tools/call", callTool);
-  registerEvents(server, eventHub);
   return server;
 }
 
-setUpTemplates();
 serveStdio(createServer, { onerror: (error) => console.error("iterm-mcp:", error.message) });

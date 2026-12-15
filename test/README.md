@@ -6,8 +6,7 @@ Jest with ts-jest, in ESM mode. `yarn test` runs everything; `yarn test:watch` a
 
 - `test/unit/<folder>/`: tests for `src/<folder>/`, one `<module>.test.ts` per module (see [docs/architecture.md](../docs/architecture.md) for the folders).
 - `test/unit/layers.test.ts`: fails when a folder imports from a higher layer.
-- `test/helpers/`: shared fakes, e.g. `paneRunner` (a fake iTerm that answers pane reads) and `fakeRemoteAgent`.
-- `test/fixtures/`: captured pane screens and team-file text the tests compare against.
+- `test/helpers/`: shared fakes, e.g. `paneRunner`, a fake iTerm that answers pane reads.
 
 ## Adding a test
 
@@ -17,4 +16,4 @@ Jest with ts-jest, in ESM mode. `yarn test` runs everything; `yarn test:watch` a
 
 ## Keeping tests fast
 
-Don't wait on real time. Use `jest.useFakeTimers()` with `await jest.advanceTimersByTimeAsync(ms)` for sleeps and polling, shrink the timing options the code takes (`pollMs`, `timeoutMs`, `quitWaitMs`), or skew `Date.now` with `jest.spyOn`. Set `ITERM_MCP_AGENT_COMMAND` in tests that launch agents, or the launcher runs a real `ps` to find the orchestrator's CLI.
+Don't wait on real time. Use `jest.useFakeTimers()` with `await jest.advanceTimersByTimeAsync(ms)` for sleeps and polling, shrink the timing options the code takes (`pollMs`, `timeoutMs`, `quitWaitMs`), or skew `Date.now` with `jest.spyOn`.
