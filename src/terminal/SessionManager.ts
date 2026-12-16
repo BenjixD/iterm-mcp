@@ -3,7 +3,7 @@
  * grids of worker panes (sized by layout.ts). Runs the scripts of sessionScripts.ts.
  */
 
-import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, validateSessionId, withSession } from './applescript.js';
+import { RunAppleScript, conciseError, defaultRunner, retryTransient, validateSessionId } from './applescript.js';
 import { sleep } from '../shared/index.js';
 import { ownPaneId } from './ownPane.js';
 import { DEFAULT_LAYOUT_LIMITS, LayoutLimits, MIN_WORKER_COLUMNS, MIN_WORKER_ROWS, LayoutPlan, PaneSize, WorkerLayout, planJoin, planLayout } from './layout.js';
@@ -395,10 +395,5 @@ export default class SessionManager {
       if (left.length === 0 || Date.now() >= deadline) return left;
       await sleep(CLOSE_CHECK_POLL_MS);
     }
-  }
-
-  /** Sets the title shown in a pane's title bar and tab. */
-  async renamePane(sessionId: string, title: string): Promise<void> {
-    await retryTransient(() => this.run(withSession(validateSessionId(sessionId), `set name to "${escapeAppleScriptLiteral(title)}"`)));
   }
 }
