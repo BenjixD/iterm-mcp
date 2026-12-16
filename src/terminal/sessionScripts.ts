@@ -119,7 +119,6 @@ export function listSessionsScript(groups = false): string {
 end tell`;
 }
 
-
 /** Name of the AppleScript variable holding the pane at (row, column) of a grid. */
 const gridPane = (row: number, column: number) => `s_${row}_${column}`;
 
