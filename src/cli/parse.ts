@@ -3,8 +3,9 @@ import { parseArgs } from 'node:util';
 import { shellWord, type WorkerLayout } from '../terminal/index.js';
 
 export const USAGE = `Usage:
-  iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--json] [-- <command...>]
+  iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--spawn] [--json] [-- <command...>]
       Opens a pane and prints its sessionId. In a group that has panes it joins their tab; else it splits --near; else it opens a window.
+      A pane titled "orchestrator" is refused unless --spawn: the orchestrator is the user's own session. Only agent-teams (team start --spawn) passes it.
   iterm-mcp pane close <sessionId> [--json]
   iterm-mcp pane list [--group <g>] [--json]
   iterm-mcp window close (--group <g> | --window <id>) [--json]
@@ -16,7 +17,7 @@ export class UsageError extends Error {}
 
 export type Command =
   | { kind: 'help' }
-  | { kind: 'pane-open'; json: boolean; title?: string; group?: string; layout?: WorkerLayout; near?: string; cwd?: string; profile?: string; command?: string }
+  | { kind: 'pane-open'; json: boolean; title?: string; group?: string; layout?: WorkerLayout; near?: string; cwd?: string; profile?: string; spawn?: boolean; command?: string }
   | { kind: 'pane-close'; json: boolean; sessionId: string }
   | { kind: 'pane-list'; json: boolean; group?: string }
   | { kind: 'window-close'; json: boolean; group?: string; windowId?: string };
@@ -26,6 +27,7 @@ export const isCliInvocation = (argv: string[]): boolean => ['pane', 'window', '
 
 const OPTIONS = {
   json: { type: 'boolean' },
+  spawn: { type: 'boolean' },
   title: { type: 'string' },
   group: { type: 'string' },
   layout: { type: 'string' },
@@ -37,7 +39,7 @@ const OPTIONS = {
 
 /** Each command's own options. */
 const ALLOWED: Record<string, string[]> = {
-  'pane open': ['json', 'title', 'group', 'layout', 'near', 'cwd', 'profile'],
+  'pane open': ['json', 'title', 'group', 'layout', 'near', 'cwd', 'profile', 'spawn'],
   'pane close': ['json'],
   'pane list': ['json', 'group'],
   'window close': ['json', 'group', 'window'],
@@ -77,6 +79,7 @@ export function parseCommand(argv: string[]): Command {
       if (layout !== undefined && layout !== 'side' && layout !== 'bottom' && layout !== 'window') throw new UsageError('--layout must be side, bottom or window');
       return {
         kind: 'pane-open', json, title: values.title, group: values.group, layout, near: values.near, cwd: values.cwd, profile: values.profile,
+        ...(values.spawn ? { spawn: true } : {}),
         ...(commandWords.length > 0 ? { command: commandWords.map(shellWord).join(' ') } : {}),
       };
     }

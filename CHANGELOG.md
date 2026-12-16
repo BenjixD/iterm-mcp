@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- `pane open` (and `PaneGroups.open`) refuses a pane titled `orchestrator` unless `--spawn` (`spawn: true`) is given. The orchestrator of an agent-teams team is the user's own session and never gets a pane; only `team start --spawn` passes the flag. Other titles are unaffected.
+
 ## 2.0.0
 
 iterm-mcp is a thin iTerm shim again. Everything that launched or coordinated agents moved to [agent-teams](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin that calls this shim for panes. Last 1.x release: `v1.2.6`.

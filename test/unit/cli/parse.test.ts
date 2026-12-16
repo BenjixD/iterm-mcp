@@ -36,6 +36,12 @@ describe('parseCommand: pane open', () => {
     });
   });
 
+  test('--spawn is for pane open only', () => {
+    expect(parseCommand(['pane', 'open', '--title', 'orchestrator', '--spawn'])).toMatchObject({ kind: 'pane-open', title: 'orchestrator', spawn: true });
+    expect(parseCommand(['pane', 'open', '--title', 'coder-1'])).not.toHaveProperty('spawn');
+    expect(() => parseCommand(['pane', 'list', '--spawn'])).toThrow(/does not take --spawn/);
+  });
+
   test('a pane with no command is allowed', () => {
     expect(parseCommand(['pane', 'open', '--group', 'p'])).toMatchObject({ kind: 'pane-open', group: 'p' });
     expect(parseCommand(['pane', 'open', '--group', 'p', '--'])).not.toHaveProperty('command');

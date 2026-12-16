@@ -45,6 +45,17 @@ describe('runCli', () => {
     expect(iterm.pane(out[0])!.typed[0]).toContain('sleep 300');
   });
 
+  test('pane open refuses a pane titled orchestrator unless --spawn, and opens nothing', async () => {
+    const refused = await cli('pane', 'open', '--title', 'orchestrator', '--group', 'proj', '--', 'opencode', '--session', 'ses_1');
+    expect(refused.status).toBe(1);
+    expect(refused.out).toEqual([]);
+    expect(refused.err.join('\n')).toContain('never opened for the orchestrator');
+    expect(iterm.windowIds()).toEqual([]);
+    const spawned = await cli('pane', 'open', '--title', 'orchestrator', '--group', 'proj', '--spawn', '--', 'opencode', '--session', 'ses_1');
+    expect(spawned.status).toBe(0);
+    expect(iterm.pane(spawned.out[0])).toMatchObject({ group: 'proj' });
+  });
+
   test('pane open --json prints one JSON object', async () => {
     const { out } = await cli('pane', 'open', '--group', 'proj', '--json');
     const pane = JSON.parse(out[0]);

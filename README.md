@@ -48,7 +48,7 @@ The agent splits your pane, runs the command there, and tells you where it is. O
 The same `build/index.js` is a CLI over the pane code, for scripts and other programs (agent-teams runs it) that open and close panes without a model in the loop. With no arguments it is the MCP server.
 
 ```sh
-iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId
+iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId; a pane titled `orchestrator` is refused without --spawn
 iterm-mcp pane list --group my-project --json
 iterm-mcp pane close <sessionId>
 iterm-mcp window close --group my-project
