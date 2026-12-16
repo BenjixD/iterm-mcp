@@ -6,7 +6,7 @@
 
 iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients, and a small command line over the same code. It does nothing but drive iTerm2: the agent (or a script) opens a pane, types into it, reads what it shows, and closes it. You watch the same panes and can type into any of them.
 
-> **Orchestration moved to agent-teams.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [agent-teams](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use `team start` there. [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
+> **Orchestration moved to agent-teams.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [agent-teams](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use agent-teams: in an opencode session, ask for a team and the session itself becomes the orchestrator (`agent-teams team adopt`; the README there has the setup). The orchestrator never gets a pane here: the pane tools refuse a pane titled `orchestrator` unless the caller passes `spawn` (only `team start --spawn` does). [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
 
 ## Requirements
 
@@ -70,7 +70,7 @@ A *group* is a name that its panes carry, so they can be found and closed togeth
 
 ## Migrating from 1.x
 
-2.0.0 removed everything that launched or coordinated agents. The state folder `~/.iterm-mcp` (projects, tasks, tokens) is no longer read; delete it when you have no live 1.x project.
+2.0.0 removed everything that launched or coordinated agents. The state folder `~/.iterm-mcp` (projects, tasks, tokens) is no longer read; delete its `projects`, `tasks` and `a2a` folders when you have no live 1.x project (`locks/`, the pane-group locks, is still used).
 
 | Removed in 2.0 | Use instead |
 | --- | --- |
@@ -91,7 +91,7 @@ The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Learn more
 
-[Tools](docs/tools.md) · [Client setup](docs/clients.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [Paseo migration plan](docs/plans/paseo-migration.md)
+[Tools](docs/tools.md) · [Client setup](docs/clients.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [agent-teams](https://github.com/BenjixD/agent-teams) (agents, teams, tasks) · [Paseo migration plan](docs/plans/paseo-migration.md) (history)
 
 ## Security
 
