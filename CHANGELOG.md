@@ -3,6 +3,7 @@
 ## Unreleased
 
 - `pane open` (and `PaneGroups.open`) refuses a pane titled `orchestrator` unless `--spawn` (`spawn: true`) is given. The orchestrator of an agent-teams team is the user's own session and never gets a pane; only `team start --spawn` passes the flag. Other titles are unaffected.
+- `pane close` is more robust: a close that errors as the pane goes (or leaves it listed while its program shuts down) is checked against the pane list and retried up to three times, and succeeds once the pane is gone. A pane that is already gone still succeeds.
 
 ## 2.0.0
 
