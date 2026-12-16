@@ -25,8 +25,8 @@ export async function withNamedLock<T>(lock: string, fn: () => Promise<T>, optio
     try {
       mkdirSync(lock);
       break;
-    } catch (e: any) {
-      if (e?.code !== 'EEXIST') throw e;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException | undefined)?.code !== 'EEXIST') throw e;
     }
     try {
       if (Date.now() - statSync(lock).mtimeMs > NAMED_LOCK_STALE_MS) {

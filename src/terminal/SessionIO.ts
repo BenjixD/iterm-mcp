@@ -1,6 +1,6 @@
 /**
- * Typing into iTerm panes (text, named keys) and reading them, for several
- * panes at once. Waiting for panes to finish is PaneWaiter's job.
+ * Typing into iTerm panes (text, named keys), for several panes at once.
+ * Reading panes and waiting for them to finish is PaneWaiter's job.
  */
 
 import { RunAppleScript, conciseError, defaultRunner, escapeAppleScriptLiteral, retryTransient, textExpression, typeAndSubmitBody, validateSessionId, withSession } from './applescript.js';
@@ -64,13 +64,11 @@ const KEY_PAUSE_SECONDS = 0.05;
  */
 export default class SessionIO {
   private run: RunAppleScript;
-  private now: () => number;
   private waiter: PaneWaiter;
 
   constructor(runner?: RunAppleScript, now: () => number = Date.now) {
-    this.run = runner || defaultRunner;
-    this.now = now;
-    this.waiter = new PaneWaiter(this.run, this.now);
+    this.run = runner ?? defaultRunner;
+    this.waiter = new PaneWaiter(this.run, now);
   }
 
   /**

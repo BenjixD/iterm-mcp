@@ -19,7 +19,7 @@ export function parseLayout(value: unknown): PaneLayout | undefined {
 }
 
 /** The options of create_session, or of one entry of create_sessions. */
-export const toCreateOptions = (args: any) => ({
+export const toCreateOptions = (args?: Args) => ({
   location: args?.location === undefined ? undefined : (String(args.location) as "current" | "window" | "tab"),
   rows: args?.rows === undefined ? undefined : Number(args.rows),
   columns: args?.columns === undefined ? undefined : Number(args.columns),

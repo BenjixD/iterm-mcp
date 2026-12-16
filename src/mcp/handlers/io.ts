@@ -26,7 +26,7 @@ export const sendControlCharacter: Handler = async (args) => {
 export const sendToSessions: Handler = async (args) => {
   const messages = Array.isArray(args.messages) ? args.messages : [];
   const results = await new SessionIO().send(
-    messages.map((m: any) => ({ sessionId: String(m?.sessionId ?? ""), text: String(m?.text ?? "") })),
+    messages.map((m: { sessionId?: unknown; text?: unknown } | null) => ({ sessionId: String(m?.sessionId ?? ""), text: String(m?.text ?? "") })),
     { collapseNewlines: args.collapseNewlines !== false }
   );
   const sent = results.filter(r => r.ok).length;

@@ -1,14 +1,10 @@
-// Optional tool-call trace (ITERM_MCP_TRACE), written as JSON lines.
+/**
+ * Opt-in tool-call trace: when ITERM_MCP_TRACE is set to a file path, every tool
+ * call is appended to it as one JSON line; `self` is the pane the server runs in.
+ */
 import { appendFileSync } from 'node:fs';
 import { ownPaneId } from '../terminal/index.js';
 import type { SpawnCounts } from '../shared/index.js';
-
-/**
- * Opt-in tool-call trace.
- *
- * When ITERM_MCP_TRACE is set to a file path, every tool call is appended to
- * it as one JSON line; `self` is the pane the server runs in.
- */
 
 export interface TraceEntry {
   ts: string;
