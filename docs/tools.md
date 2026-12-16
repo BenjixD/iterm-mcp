@@ -42,13 +42,13 @@ A group is a name that its panes carry, so they can be found and closed together
 `build/index.js` with `pane` or `window` as its first argument is a CLI over the same code; with no arguments it is the MCP server. It works outside an iTerm pane too (it ignores `$ITERM_SESSION_ID`). agent-teams calls it as `node <iterm-mcp>/build/index.js pane ...`.
 
 ```sh
-iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--json] [-- <command...>]
+iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--spawn] [--json] [-- <command...>]
 iterm-mcp pane close <sessionId> [--json]
 iterm-mcp pane list [--group <g>] [--json]
 iterm-mcp window close (--group <g> | --window <id>) [--json]
 ```
 
-`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. Exit status: 0 done, 1 failed, 2 wrong usage.
+`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. A pane titled `orchestrator` is refused unless `--spawn` (exit 1): in agent-teams the orchestrator is the user's own session, and no pane is made for it. Only `team start --spawn` passes the flag. Member panes are unaffected. Exit status: 0 done, 1 failed, 2 wrong usage.
 
 ## What the tool list leaves out
 

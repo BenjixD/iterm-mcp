@@ -57,6 +57,20 @@ describe('PaneGroups.open', () => {
     expect(iterm.windowIds()).toEqual([pane.windowId]);
   });
 
+  test.each(['orchestrator', 'Orchestrator', '  ORCHESTRATOR '])('no pane is opened for the orchestrator (title %j) unless it is spawned', async title => {
+    await expect(groups.open({ group: 'proj', title, command: 'opencode --session ses_1' })).rejects.toThrow(/never opened for the orchestrator/);
+    await expect(groups.open({ title, near: 'ABC-1' })).rejects.toThrow(/never opened for the orchestrator/);
+    expect(iterm.windowIds()).toEqual([]);
+    const pane = await groups.open({ group: 'proj', title, command: 'opencode --session ses_1', spawn: true });
+    expect(iterm.pane(pane.sessionId)?.group).toBe('proj');
+  });
+
+  test('other titles, even ones that contain the word, are plain panes', async () => {
+    for (const title of ['orchestrator-notes', 'coder-1', 'the orchestrator log']) {
+      expect((await groups.open({ group: 'proj', title })).sessionId).toBeTruthy();
+    }
+  });
+
   test('types the title, the folder and the command into the pane', async () => {
     const pane = await groups.open({ group: 'proj', title: 'Developer: coder-1', cwd: '/tmp/my repo', command: 'opencode --session ses_1' });
     const typed = iterm.pane(pane.sessionId)!.typed;
