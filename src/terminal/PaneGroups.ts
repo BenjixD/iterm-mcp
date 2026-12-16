@@ -9,12 +9,16 @@
 
 import { createHash } from 'node:crypto';
 import { join } from 'node:path';
-import { defaultHome, withNamedLock } from '../shared/index.js';
+import { defaultHome, sleep, withNamedLock } from '../shared/index.js';
 import { validateSessionId } from './applescript.js';
 import { type LayoutLimits, layoutLimitsFromEnv, type WorkerLayout } from './layout.js';
 import SessionManager, { type SessionInfo } from './SessionManager.js';
 
 const MAX_GROUP_LENGTH = 100;
+
+/** How often closePane tries, and the pause (times the attempt number) between tries. */
+const CLOSE_PANE_ATTEMPTS = 3;
+const CLOSE_PANE_RETRY_MS = 300;
 
 /** A group name: any printable text, so a project's name works as it is. */
 export function validateGroup(group: string): string {
@@ -151,15 +155,38 @@ export default class PaneGroups {
 
   /**
    * Closes a pane and checks by the pane list that it is gone. A pane that is already
-   * gone is not an error (`alreadyClosed`), so closing twice is safe.
+   * gone is not an error (`alreadyClosed`), so closing twice is safe. A close that fails,
+   * or leaves the pane listed (iTerm can take a while to drop a pane whose program is
+   * shutting down, or error as its window closes with it), is checked against the list
+   * and tried again before it is reported: what matters is that the pane is gone.
    */
   async closePane(sessionId: string): Promise<{ sessionId: string; alreadyClosed: boolean }> {
-    const [result] = await this.manager.closeSessions([sessionId]);
-    if (!result.ok) throw new Error(result.error ?? `Could not close ${sessionId}`);
-    if (result.alreadyClosed) return { sessionId, alreadyClosed: true };
-    const left = await this.manager.waitUntilGone([sessionId]);
-    if (left.length > 0) throw new Error(`Pane ${sessionId} is still open after closing`);
-    return { sessionId, alreadyClosed: false };
+    validateSessionId(sessionId);
+    let failure: unknown;
+    for (let attempt = 1; attempt <= CLOSE_PANE_ATTEMPTS; attempt++) {
+      try {
+        const [result] = await this.manager.closeSessions([sessionId]);
+        if (!result.ok) throw new Error(result.error ?? `Could not close ${sessionId}`);
+        if (result.alreadyClosed) return { sessionId, alreadyClosed: true };
+        const left = await this.manager.waitUntilGone([sessionId]);
+        if (left.length === 0) return { sessionId, alreadyClosed: false };
+        failure = new Error(`Pane ${sessionId} is still open after closing`);
+      } catch (error) {
+        failure = error;
+        if (await this.isGone(sessionId)) return { sessionId, alreadyClosed: false };
+      }
+      if (attempt < CLOSE_PANE_ATTEMPTS) await sleep(CLOSE_PANE_RETRY_MS * attempt);
+    }
+    throw failure;
+  }
+
+  /** Whether the pane is no longer listed; false when the list cannot be read. */
+  private async isGone(sessionId: string): Promise<boolean> {
+    try {
+      return !(await this.manager.listSessions()).some(s => s.sessionId === sessionId);
+    } catch {
+      return false;
+    }
   }
 
   /** Closes a window and its panes, checked by the panes (see SessionManager.closeWindow). */

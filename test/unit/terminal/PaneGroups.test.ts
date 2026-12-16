@@ -177,6 +177,56 @@ describe('PaneGroups.closePane', () => {
   test('a pane that is already gone is not an error', async () => {
     expect(await groups.closePane('GONE-1')).toEqual({ sessionId: 'GONE-1', alreadyClosed: true });
   });
+
+  /** A manager whose close script fails with `error` for the first `times` calls (the pane closes anyway when `closes`). */
+  const failingClose = (times: number, error: string, closes: boolean) => {
+    let left = times;
+    const manager = new SessionManager(async script => {
+      if (script.includes('close targetSession') && left-- > 0) {
+        if (closes) await iterm.run(script);
+        throw new Error(error);
+      }
+      return iterm.run(script);
+    });
+    manager.closeCheckMs = 0;
+    return new PaneGroups(manager);
+  };
+
+  test('an error from iTerm as the pane closes is not a failure when the pane is gone', async () => {
+    const pane = await groups.open({ group: 'proj' });
+    const flaky = failingClose(1, 'osascript: Connection is invalid. (-609)', true);
+    expect(await flaky.closePane(pane.sessionId)).toEqual({ sessionId: pane.sessionId, alreadyClosed: false });
+    expect(iterm.panes).toEqual([]);
+  });
+
+  test('a close that failed without closing the pane is tried again', async () => {
+    const pane = await groups.open({ group: 'proj' });
+    const flaky = failingClose(1, 'osascript: Connection is invalid. (-609)', false);
+    expect(await flaky.closePane(pane.sessionId)).toEqual({ sessionId: pane.sessionId, alreadyClosed: false });
+    expect(iterm.panes).toEqual([]);
+  });
+
+  test('a pane that stays listed after the close is closed again', async () => {
+    const pane = await groups.open({ group: 'proj' });
+    let ignored = false;
+    const manager = new SessionManager(async script => {
+      if (script.includes('close targetSession') && !ignored) {
+        ignored = true;
+        return '';
+      }
+      return iterm.run(script);
+    });
+    manager.closeCheckMs = 0;
+    expect(await new PaneGroups(manager).closePane(pane.sessionId)).toEqual({ sessionId: pane.sessionId, alreadyClosed: false });
+    expect(iterm.panes).toEqual([]);
+  });
+
+  test('a close that keeps failing is reported with iTerm\'s error', async () => {
+    const pane = await groups.open({ group: 'proj' });
+    const broken = failingClose(10, 'iTerm is not responding', false);
+    await expect(broken.closePane(pane.sessionId)).rejects.toThrow('iTerm is not responding');
+    expect(iterm.panes).toHaveLength(1);
+  });
 });
 
 describe('PaneGroups.closeGroup', () => {
