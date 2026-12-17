@@ -67,6 +67,14 @@ describe('parseCommand: the other commands', () => {
     expect(() => parseCommand(['pane', 'close', 'A', 'B'])).toThrow(UsageError);
   });
 
+  test('pane focus takes one session id', () => {
+    expect(parseCommand(['pane', 'focus', 'ABC-123'])).toEqual({ kind: 'pane-focus', json: false, sessionId: 'ABC-123' });
+    expect(parseCommand(['pane', 'focus', 'ABC-123', '--json'])).toEqual({ kind: 'pane-focus', json: true, sessionId: 'ABC-123' });
+    expect(() => parseCommand(['pane', 'focus'])).toThrow('pane focus takes one sessionId');
+    expect(() => parseCommand(['pane', 'focus', 'A', 'B'])).toThrow(UsageError);
+    expect(() => parseCommand(['pane', 'focus', 'A', '--group', 'g'])).toThrow('pane focus does not take --group');
+  });
+
   test('pane list, with and without a group', () => {
     expect(parseCommand(['pane', 'list', '--group', 'proj', '--json'])).toEqual({ kind: 'pane-list', json: true, group: 'proj' });
     expect(parseCommand(['pane', 'list'])).toEqual({ kind: 'pane-list', json: false, group: undefined });

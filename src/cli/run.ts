@@ -20,6 +20,10 @@ export async function runCommand(command: Exclude<Command, { kind: 'help' }>, gr
       const closed = await groups.closePane(command.sessionId);
       return command.json ? lines(JSON.stringify(closed)) : lines();
     }
+    case 'pane-focus': {
+      const focused = await groups.focusPane(command.sessionId);
+      return command.json ? lines(JSON.stringify(focused)) : lines();
+    }
     case 'pane-list': {
       const panes = (await groups.list(command.group)).map(({ isCurrent: _current, tty: _tty, ...pane }) => pane);
       return command.json

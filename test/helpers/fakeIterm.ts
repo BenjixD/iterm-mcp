@@ -25,6 +25,8 @@ export class FakeIterm {
   panes: FakePane[] = [];
   scripts: string[] = [];
   stuck = false;
+  /** The panes that were focused, in order. */
+  focused: string[] = [];
   private nextWindow = 100;
   private nextPane = 1;
 
@@ -48,6 +50,11 @@ export class FakeIterm {
     const closeWindow = script.match(/close window id (\d+)/)?.[1];
     if (closeWindow) {
       if (!this.stuck) this.panes = this.panes.filter(p => p.windowId !== closeWindow);
+      return '';
+    }
+    if (script.includes('select targetSession')) {
+      if (!target) throw missing();
+      this.focused.push(target.sessionId);
       return '';
     }
     if (script.includes('close targetSession')) {

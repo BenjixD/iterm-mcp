@@ -7,6 +7,8 @@ export const USAGE = `Usage:
       Opens a pane and prints its sessionId. In a group that has panes it joins their tab; else it splits --near; else it opens a window.
       A pane titled "orchestrator" is refused unless --spawn: the orchestrator is the user's own session. Only agent-teams (team start --spawn) passes it.
   iterm-mcp pane close <sessionId> [--json]
+  iterm-mcp pane focus <sessionId> [--json]
+      Brings the pane's window and tab to the front and selects it. Exit 1 if no pane has that id.
   iterm-mcp pane list [--group <g>] [--json]
   iterm-mcp window close (--group <g> | --window <id>) [--json]
       With --group: closes the group's panes, and their window when only they are in it.
@@ -19,6 +21,7 @@ export type Command =
   | { kind: 'help' }
   | { kind: 'pane-open'; json: boolean; title?: string; group?: string; layout?: WorkerLayout; near?: string; cwd?: string; profile?: string; spawn?: boolean; command?: string }
   | { kind: 'pane-close'; json: boolean; sessionId: string }
+  | { kind: 'pane-focus'; json: boolean; sessionId: string }
   | { kind: 'pane-list'; json: boolean; group?: string }
   | { kind: 'window-close'; json: boolean; group?: string; windowId?: string };
 
@@ -41,6 +44,7 @@ const OPTIONS = {
 const ALLOWED: Record<string, string[]> = {
   'pane open': ['json', 'title', 'group', 'layout', 'near', 'cwd', 'profile', 'spawn'],
   'pane close': ['json'],
+  'pane focus': ['json'],
   'pane list': ['json', 'group'],
   'window close': ['json', 'group', 'window'],
 };
@@ -86,6 +90,9 @@ export function parseCommand(argv: string[]): Command {
     case 'pane close':
       if (positionals.length !== 1 || commandWords.length > 0) throw new UsageError('pane close takes one sessionId');
       return { kind: 'pane-close', json, sessionId: positionals[0] };
+    case 'pane focus':
+      if (positionals.length !== 1 || commandWords.length > 0) throw new UsageError('pane focus takes one sessionId');
+      return { kind: 'pane-focus', json, sessionId: positionals[0] };
     case 'pane list':
       noPositionals();
       return { kind: 'pane-list', json, group: values.group };

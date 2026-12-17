@@ -1,5 +1,6 @@
 import { jest, describe, expect, test } from '@jest/globals';
-import { isTransientItermError, retryTransient, textExpression, withSession } from '../../../src/terminal/applescript.js';
+import { findSessionLines, isTransientItermError, retryTransient, textExpression, withSession } from '../../../src/terminal/applescript.js';
+import { focusPaneScript } from '../../../src/terminal/sessionScripts.js';
 
 describe('withSession and retryTransient', () => {
   test('withSession without id targets the current session', () => {
@@ -74,5 +75,26 @@ describe('textExpression', () => {
     expect(textExpression('a\x00b')).toBe('"ab"');
     expect(textExpression('a\tb\rc\x1bd\ne\x00f')).toBe('("a\\tb" & (ASCII character 13) & "c" & (ASCII character 27) & "d" & return & "ef")');
     expect(textExpression('a\tb\rc\x1bd')).not.toMatch(/\\u|[\x00-\x1F\x7F]/);
+  });
+});
+
+describe('focusPaneScript', () => {
+  test('activates iTerm, then selects the window, the tab and the pane that hold the session, after a not-found check', () => {
+    const script = focusPaneScript('ABC-123');
+    const order = ['if (item si of sessionIds) is "ABC-123" then', 'error "iTerm session not found: ABC-123"', 'activate', 'select targetWindow', 'select targetTab', 'select targetSession'];
+    const at = order.map(part => script.indexOf(part));
+    expect(at.every(i => i >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(script).toContain('set targetTab to tab ti of w');
+    expect(script).not.toContain('contents of');
+  });
+
+  test('rejects an id that is not a plain session id', () => {
+    expect(() => focusPaneScript('x" & do shell script "rm')).toThrow('Invalid session id');
+  });
+
+  test('the lookup only keeps a tab when asked to', () => {
+    expect(findSessionLines('ABC').join('\n')).not.toContain('targetTab');
+    expect(findSessionLines('ABC', 'targetSession', 'targetWindow', 'targetTab').join('\n')).toContain('set targetTab to tab ti of w');
   });
 });

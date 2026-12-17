@@ -330,6 +330,22 @@ end tell`;
 
 
 /**
+ * Brings the window and the tab that hold the pane to the front and selects the pane: iTerm itself is activated, the window
+ * raised, the tab selected, then the pane (the one that gets the keyboard if the tab is split).
+ */
+export function focusPaneScript(sessionId: string): string {
+  return `${LOOKUP_DETAIL_HANDLER}
+tell application "iTerm2"
+  ${findSessionLines(sessionId, 'targetSession', 'targetWindow', 'targetTab').join('\n  ')}
+  ${notFoundLine(sessionId)}
+  activate
+  select targetWindow
+  select targetTab
+  select targetSession
+end tell`;
+}
+
+/**
  * Puts a new pane to use: sets its group variable, and its title (a shell has none until
  * a program sets one, so with a command the title goes in front of it as an escape
  * sequence), then types `commandLine` (one line for the pane's shell) and presses Return.

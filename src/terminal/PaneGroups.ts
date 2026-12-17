@@ -180,6 +180,13 @@ export default class PaneGroups {
     throw failure;
   }
 
+  /** Brings a pane's window and tab to the front and selects it. A pane that is not open is an error: there is nothing to focus. */
+  async focusPane(sessionId: string): Promise<{ sessionId: string }> {
+    validateSessionId(sessionId);
+    await this.manager.focusSession(sessionId);
+    return { sessionId };
+  }
+
   /** Whether the pane is no longer listed; false when the list cannot be read. */
   private async isGone(sessionId: string): Promise<boolean> {
     try {

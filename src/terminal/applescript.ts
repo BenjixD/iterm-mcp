@@ -49,11 +49,12 @@ export function validateSessionId(sessionId: string): string {
  * `contents of <list item>` fails with -1700 instead of reading the item.
  * Read list items by index instead.
  */
-export function findSessionLines(sessionId: string, sessionVar = 'targetSession', windowVar = 'targetWindow'): string[] {
+export function findSessionLines(sessionId: string, sessionVar = 'targetSession', windowVar = 'targetWindow', tabVar?: string): string[] {
   const id = validateSessionId(sessionId);
   return [
     `set ${sessionVar} to missing value`,
     `set ${windowVar} to missing value`,
+    ...(tabVar ? [`set ${tabVar} to missing value`] : []),
     `set lookupErrors to ""`,
     `set winIds to (get id of windows)`,
     `repeat with wi from 1 to (count of winIds)`,
@@ -66,6 +67,7 @@ export function findSessionLines(sessionId: string, sessionVar = 'targetSession'
     `        if (item si of sessionIds) is "${id}" then`,
     `          set ${sessionVar} to session si of tab ti of w`,
     `          set ${windowVar} to w`,
+    ...(tabVar ? [`          set ${tabVar} to tab ti of w`] : []),
     `          exit repeat`,
     `        end if`,
     `      end repeat`,
