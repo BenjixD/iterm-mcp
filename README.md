@@ -51,6 +51,7 @@ The same `build/index.js` is a CLI over the pane code, for scripts and other pro
 iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId; a pane titled `orchestrator` is refused without --spawn
 iterm-mcp pane list --group my-project --json
 iterm-mcp pane close <sessionId>
+iterm-mcp pane focus <sessionId>                         # brings its window and tab to the front; exit 1 if no such pane
 iterm-mcp window close --group my-project
 ```
 

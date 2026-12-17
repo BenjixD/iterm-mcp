@@ -90,6 +90,22 @@ describe('runCli', () => {
     expect((await cli('pane', 'close', a, '--json')).out).toEqual([JSON.stringify({ sessionId: a, alreadyClosed: true })]);
   });
 
+  test('pane focus brings one pane forward, quietly or as json', async () => {
+    const a = (await cli('pane', 'open', '--group', 'proj')).out[0];
+    const b = (await cli('pane', 'open', '--group', 'proj')).out[0];
+    expect(await cli('pane', 'focus', a)).toEqual({ status: 0, out: [], err: [] });
+    expect((await cli('pane', 'focus', b, '--json')).out).toEqual([JSON.stringify({ sessionId: b })]);
+    expect(iterm.focused).toEqual([a, b]);
+  });
+
+  test('pane focus on a pane that is not open fails with a message and status 1; no id is a usage error', async () => {
+    const missing = await cli('pane', 'focus', 'GONE-1');
+    expect(missing.status).toBe(1);
+    expect(missing.out).toEqual([]);
+    expect(missing.err).toEqual(['iterm-mcp: iTerm session not found: GONE-1']);
+    expect((await cli('pane', 'focus')).status).toBe(2);
+  });
+
   test('window close --group closes the group\'s window and nothing else', async () => {
     const mine = iterm.addPane('7');
     await cli('pane', 'open', '--group', 'proj');

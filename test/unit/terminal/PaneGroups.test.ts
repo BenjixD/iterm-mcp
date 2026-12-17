@@ -166,6 +166,20 @@ describe('PaneGroups.list', () => {
   });
 });
 
+describe('PaneGroups.focusPane', () => {
+  test('focuses the pane it is given and no other', async () => {
+    const a = await groups.open({ group: 'proj' });
+    await groups.open({ group: 'proj' });
+    expect(await groups.focusPane(a.sessionId)).toEqual({ sessionId: a.sessionId });
+    expect(iterm.focused).toEqual([a.sessionId]);
+  });
+
+  test('a pane that is not open is an error, unlike close: there is nothing to focus', async () => {
+    await expect(groups.focusPane('GONE-1')).rejects.toThrow('iTerm session not found: GONE-1');
+    expect(iterm.focused).toEqual([]);
+  });
+});
+
 describe('PaneGroups.closePane', () => {
   test('closes a pane and leaves the others', async () => {
     const a = await groups.open({ group: 'proj' });

@@ -210,6 +210,19 @@ describe('SessionManager.listSessions / closeSession', () => {
   });
 });
 
+describe('SessionManager.focusSession', () => {
+  test('runs the focus script for the id, and rejects unsafe ids and a missing session', async () => {
+    const runner = jest.fn<RunAppleScript>().mockResolvedValue('');
+    const manager = new SessionManager(runner);
+    await manager.focusSession('ABC-123');
+    expect(runner.mock.calls[0][0]).toContain('select targetSession');
+    expect(runner.mock.calls[0][0]).toContain('"ABC-123"');
+    await expect(manager.focusSession('x" & do shell script "rm')).rejects.toThrow('Invalid session id');
+    runner.mockRejectedValueOnce(new Error('iTerm session not found: GONE'));
+    await expect(manager.focusSession('GONE')).rejects.toThrow('iTerm session not found: GONE');
+  });
+});
+
 describe('SessionManager batch operations', () => {
   test('closeSessions closes concurrently, de-duplicates, and reports failures', async () => {
     let inFlight = 0;

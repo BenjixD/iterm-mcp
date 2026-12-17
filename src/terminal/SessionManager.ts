@@ -8,7 +8,7 @@ import { sleep } from '../shared/index.js';
 import { ownPaneId } from './ownPane.js';
 import WorkerPanes, { WorkerPanesOptions, WorkerPanesResult, forgetWorkerPane } from './WorkerPanes.js';
 import {
-  SessionLocation, closePaneScript, closeWindowScript, createGridScript, listSessionsScript, outputLines, paneSizeScript, startPaneScript,
+  SessionLocation, closePaneScript, closeWindowScript, focusPaneScript, createGridScript, listSessionsScript, outputLines, paneSizeScript, startPaneScript,
 } from './sessionScripts.js';
 
 /** How often a close is checked, and for how long (`closeCheckMs`) before the panes still listed are reported. */
@@ -221,6 +221,12 @@ export default class SessionManager {
     const script = closePaneScript(validateSessionId(sessionId));
     await retryTransient(() => this.run(script));
     forgetWorkerPane(sessionId);
+  }
+
+  /** Brings the pane's window and tab to the front and selects it. Throws "iTerm session not found: <id>" when no pane has that id. */
+  async focusSession(sessionId: string): Promise<void> {
+    const script = focusPaneScript(validateSessionId(sessionId));
+    await retryTransient(() => this.run(script));
   }
 
   /** Opens a window with one pane; returns the window's id and the pane's. */
