@@ -145,7 +145,19 @@ function submitDelayMs(): number {
  */
 export function isTransientItermError(error: unknown): boolean {
   const message = String((error as Error)?.message ?? error);
-  return /-1719|-1728|Invalid index/i.test(message);
+  return !isItermNotRunning(message) && /-1719|-1728|Invalid index/i.test(message);
+}
+
+export const ITERM_NOT_RUNNING = 'iTerm is not running: open iTerm and try again';
+
+/**
+ * Whether a failed osascript failed because iTerm is not running. AppleScript finds "iTerm2" only while the app runs (a copy
+ * named iTerm.app is not found by that name when closed), so the script fails to resolve it: with `Can't get application
+ * "iTerm2" (-1728)`, or, when the whole script cannot compile without iTerm's terminology, a `syntax error (-2741)`.
+ */
+export function isItermNotRunning(error: unknown): boolean {
+  const message = String((error as Error)?.message ?? error);
+  return /Can.t get application "iTerm2"/.test(message) || (/syntax error:[^\n]*\(-2741\)/.test(message) && message.includes('tell application "iTerm2"'));
 }
 
 const MAX_ERROR_LENGTH = 400;
@@ -153,6 +165,7 @@ const MAX_ERROR_LENGTH = 400;
 /** An osascript failure's message holds the whole script; keep only what follows "execution error:". */
 export function conciseError(error: unknown): string {
   const message = String((error as Error)?.message ?? error);
+  if (isItermNotRunning(message)) return ITERM_NOT_RUNNING;
   const match = message.match(/execution error: ([\s\S]*?)(?:\s*\(-?\d+\))?\s*$/);
   if (match) return match[1].trim();
   return message.length > MAX_ERROR_LENGTH ? `${message.slice(0, MAX_ERROR_LENGTH)}…` : message;
