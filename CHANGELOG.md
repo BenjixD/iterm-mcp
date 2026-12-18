@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- With iTerm closed, every command and tool now fails with `iTerm is not running: open iTerm and try again` and is not retried. Before, the error was the first 400 characters of the AppleScript (a `syntax error (-2741)` or `Can't get application "iTerm2" (-1728)`, which hide the cause) and the call was retried three times. AppleScript finds "iTerm2" only while the app runs, so a closed iTerm is never launched by these commands.
 - `pane focus <sessionId> [--json]` (and `PaneGroups.focusPane`, `SessionManager.focusSession`) brings the window and tab that hold a pane to the front and selects the pane, with AppleScript `select`. A pane that is not open is an error (`iTerm session not found`, exit 1). CLI only, no MCP tool.
 - `pane open` (and `PaneGroups.open`) refuses a pane titled `orchestrator` unless `--spawn` (`spawn: true`) is given. The orchestrator of an agent-teams team is the user's own session and never gets a pane; only `team start --spawn` passes the flag. Other titles are unaffected.
 - `pane close` is more robust: a close that errors as the pane goes (or leaves it listed while its program shuts down) is checked against the pane list and retried up to three times, and succeeds once the pane is gone. A pane that is already gone still succeeds.

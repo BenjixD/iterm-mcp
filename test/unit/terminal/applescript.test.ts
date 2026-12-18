@@ -1,5 +1,5 @@
 import { jest, describe, expect, test } from '@jest/globals';
-import { findSessionLines, isTransientItermError, retryTransient, textExpression, withSession } from '../../../src/terminal/applescript.js';
+import { conciseError, findSessionLines, isItermNotRunning, isTransientItermError, ITERM_NOT_RUNNING, retryTransient, textExpression, withSession } from '../../../src/terminal/applescript.js';
 import { focusPaneScript } from '../../../src/terminal/sessionScripts.js';
 
 describe('withSession and retryTransient', () => {
@@ -96,5 +96,30 @@ describe('focusPaneScript', () => {
   test('the lookup only keeps a tab when asked to', () => {
     expect(findSessionLines('ABC').join('\n')).not.toContain('targetTab');
     expect(findSessionLines('ABC', 'targetSession', 'targetWindow', 'targetTab').join('\n')).toContain('set targetTab to tab ti of w');
+  });
+});
+
+describe('iTerm not running', () => {
+  // What osascript says today when iTerm is closed: the long scripts fail to compile, the short ones fail to find the app.
+  const compileFailure = new Error('Command failed: /usr/bin/osascript -e tell application "iTerm2"\n  set sep to (ASCII character 9)\n  set currentId to id of current session of current window\nend tell\n122:129: syntax error: Expected end of line but found identifier. (-2741)\n');
+  const notFound = new Error('Command failed: /usr/bin/osascript -e tell application "iTerm2" to get id of windows\n0:2: execution error: Can\u2019t get application "iTerm2". (-1728)\n');
+
+  test('both failures are named as iTerm not running, and are not retried', async () => {
+    for (const error of [compileFailure, notFound]) {
+      expect(isItermNotRunning(error)).toBe(true);
+      expect(conciseError(error)).toBe(ITERM_NOT_RUNNING);
+      expect(isTransientItermError(error)).toBe(false);
+      const failing = jest.fn<() => Promise<string>>().mockRejectedValue(error);
+      await expect(retryTransient(failing, 3, 1)).rejects.toBe(error);
+      expect(failing).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  test('other failures keep their message, and a window that moved is still retried', () => {
+    const other = new Error('Command failed: /usr/bin/osascript -e tell application "Finder"\n1:2: syntax error: Expected end of line. (-2741)\n');
+    expect(isItermNotRunning(other)).toBe(false);
+    expect(isItermNotRunning(new Error('execution error: Can\u2019t get window 3. (-1728)'))).toBe(false);
+    expect(isTransientItermError(new Error('execution error: Can\u2019t get window 3. (-1728)'))).toBe(true);
+    expect(conciseError(new Error('execution error: iTerm session not found: X (-2700)'))).toBe('iTerm session not found: X');
   });
 });
