@@ -49,7 +49,7 @@ iterm-mcp pane list [--group <g>] [--json]
 iterm-mcp window close (--group <g> | --window <id>) [--json]
 ```
 
-`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. A pane titled `orchestrator` is refused unless `--spawn` (exit 1): in A-team the orchestrator is the user's own session, and no pane is made for it. Only `team start --spawn` passes the flag. Member panes are unaffected. Exit status: 0 done, 1 failed, 2 wrong usage.
+`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. A pane titled `orchestrator` is refused unless `--spawn` (exit 1): in A-team the orchestrator is the user's own session, and no pane is made for it. Only `ateam team start --spawn` passes the flag. Member panes are unaffected. Exit status: 0 done, 1 failed, 2 wrong usage.
 
 `pane focus` activates iTerm and brings the pane's window and tab to the front and selects the pane (AppleScript `select`, `focusPaneScript`). It prints nothing, or `{"sessionId":...}` with `--json`. A pane that is not open is an error, unlike `pane close`: it prints `iterm-mcp: iTerm session not found: <id>` on stderr and exits 1. It is a CLI command only, with no MCP tool: it moves the user's focus, which is for a person's click (A-team's sidebar), not for a model to call. Tried by hand on windows in the current space; minimized and hotkey windows are not tested.
 

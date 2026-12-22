@@ -1,6 +1,6 @@
 ---
 name: iterm-spawn
-description: Open a plain shell pane in iTerm for a dev server, log tail or other long-running command the user can watch. Shell panes only. An agent worker (Claude Code or opencode doing a task) is not started here; it goes to A-team (`team start`).
+description: Open a plain shell pane in iTerm for a dev server, log tail or other long-running command the user can watch. Shell panes only. An agent worker (Claude Code or opencode doing a task) is not started here; it goes to A-team (`ateam team start`).
 argument-hint: "[command] [directory]"
 allowed-tools: mcp__iterm-mcp__create_session mcp__iterm-mcp__list_sessions mcp__iterm-mcp__write_to_terminal mcp__iterm-mcp__send_control_character mcp__iterm-mcp__read_terminal_output mcp__iterm-mcp__wait_for_sessions mcp__iterm-mcp__close_sessions
 ---
@@ -12,7 +12,7 @@ In opencode with Code Mode, call tools inside `execute` as
 
 For a pane that runs a command: a dev server, a log tail, a watcher. Not for an
 agent worker: if the user wants another session, helper or agent to do a task,
-use A-team (`team start`) instead. Don't start an agent CLI in a pane here.
+use A-team (`ateam team start`) instead. Don't start an agent CLI in a pane here.
 
 1. **Work out the command and directory** from `$ARGUMENTS` and the
    conversation (ask if the directory is unclear).

@@ -6,7 +6,7 @@
 
 iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients, and a small command line over the same code. It does nothing but drive iTerm2: the agent (or a script) opens a pane, types into it, reads what it shows, and closes it. You watch the same panes and can type into any of them.
 
-> **Orchestration moved to A-team.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [A-team](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use A-team: in an opencode session, ask for a team and the session itself becomes the orchestrator (`A-team team adopt`; the README there has the setup). The orchestrator never gets a pane here: the pane tools refuse a pane titled `orchestrator` unless the caller passes `spawn` (only `team start --spawn` does). [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
+> **Orchestration moved to A-team.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [A-team](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use A-team: in an opencode session, ask for a team and the session itself becomes the orchestrator (`ateam team adopt`; the README there has the setup). The orchestrator never gets a pane here: the pane tools refuse a pane titled `orchestrator` unless the caller passes `spawn` (only `ateam team start --spawn` does). [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
 
 ## Requirements
 
@@ -75,9 +75,9 @@ A *group* is a name that its panes carry, so they can be found and closed togeth
 
 | Removed in 2.0 | Use instead |
 | --- | --- |
-| `launch_agents`, `launch_agent` | A-team: `team start`, then the orchestrator's `launch_member`. For a bare pane with a shell command: `create_session` + `write_to_terminal`, or `iterm-mcp pane open -- <command>` |
+| `launch_agents`, `launch_agent` | A-team: `ateam team start`, then the orchestrator's `launch_member`. For a bare pane with a shell command: `create_session` + `write_to_terminal`, or `iterm-mcp pane open -- <command>` |
 | `relaunch_agent`, `set_agent_model` | A-team: a member's model comes from its charter entry at `launch_member`; a retired member comes back with `resume_member` |
-| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project`, `add_session_to_project`, `remove_session_from_project` | A-team: `team start`, the charter (`approve_team`), `end_team`. Grouping panes stays here: the `group` argument and `iterm-mcp pane ... --group` |
+| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project`, `add_session_to_project`, `remove_session_from_project` | A-team: `ateam team start`, the charter (`approve_team`), `end_team`. Grouping panes stays here: the `group` argument and `iterm-mcp pane ... --group` |
 | `task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait` | A-team task tools of the same names |
 | `watch_project`, the `task.updated` and `worker.attention` events | A-team: `task_wait`, and notices to the orchestrator |
 | `add_remote_agent`, `a2a_issue_token`, `a2a_revoke_token`, `a2a_list_tokens`, the `iterm-mcp-a2a` daemon | A-team (remote members) |

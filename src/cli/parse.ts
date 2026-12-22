@@ -5,7 +5,7 @@ import { shellWord, type WorkerLayout } from '../terminal/index.js';
 export const USAGE = `Usage:
   iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--spawn] [--json] [-- <command...>]
       Opens a pane and prints its sessionId. In a group that has panes it joins their tab; else it splits --near; else it opens a window.
-      A pane titled "orchestrator" is refused unless --spawn: the orchestrator is the user's own session. Only A-team (team start --spawn) passes it.
+      A pane titled "orchestrator" is refused unless --spawn: the orchestrator is the user's own session. Only A-team (ateam team start --spawn) passes it.
   iterm-mcp pane close <sessionId> [--json]
   iterm-mcp pane focus <sessionId> [--json]
       Brings the pane's window and tab to the front and selects it. Exit 1 if no pane has that id.
