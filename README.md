@@ -6,7 +6,7 @@
 
 iterm-mcp is an [MCP](https://modelcontextprotocol.io) server for Claude Code, opencode and other MCP clients, and a small command line over the same code. It does nothing but drive iTerm2: the agent (or a script) opens a pane, types into it, reads what it shows, and closes it. You watch the same panes and can type into any of them.
 
-> **Orchestration moved to agent-teams.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [agent-teams](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use agent-teams: in an opencode session, ask for a team and the session itself becomes the orchestrator (`agent-teams team adopt`; the README there has the setup). The orchestrator never gets a pane here: the pane tools refuse a pane titled `orchestrator` unless the caller passes `spawn` (only `team start --spawn` does). [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
+> **Orchestration moved to A-team.** Up to 1.x, iterm-mcp also launched worker agents, ran A2A tasks between them and managed projects and teams. That layer now lives in [A-team](https://github.com/BenjixD/agent-teams), a [Paseo](https://github.com/getpaseo/paseo) plugin, which calls this shim to give every worker a pane. For agent workers, teams and tasks use A-team: in an opencode session, ask for a team and the session itself becomes the orchestrator (`A-team team adopt`; the README there has the setup). The orchestrator never gets a pane here: the pane tools refuse a pane titled `orchestrator` unless the caller passes `spawn` (only `team start --spawn` does). [Migrating from 1.x](#migrating-from-1x) says what replaced each removed tool.
 
 ## Requirements
 
@@ -45,7 +45,7 @@ The agent splits your pane, runs the command there, and tells you where it is. O
 
 ## Command line
 
-The same `build/index.js` is a CLI over the pane code, for scripts and other programs (agent-teams runs it) that open and close panes without a model in the loop. With no arguments it is the MCP server.
+The same `build/index.js` is a CLI over the pane code, for scripts and other programs (A-team runs it) that open and close panes without a model in the loop. With no arguments it is the MCP server.
 
 ```sh
 iterm-mcp pane open --title coder-1 --group my-project -- opencode --session ses_123   # prints the new pane's sessionId; a pane titled `orchestrator` is refused without --spawn
@@ -75,24 +75,24 @@ A *group* is a name that its panes carry, so they can be found and closed togeth
 
 | Removed in 2.0 | Use instead |
 | --- | --- |
-| `launch_agents`, `launch_agent` | agent-teams: `team start`, then the orchestrator's `launch_member`. For a bare pane with a shell command: `create_session` + `write_to_terminal`, or `iterm-mcp pane open -- <command>` |
-| `relaunch_agent`, `set_agent_model` | agent-teams: a member's model comes from its charter entry at `launch_member`; a retired member comes back with `resume_member` |
-| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project`, `add_session_to_project`, `remove_session_from_project` | agent-teams: `team start`, the charter (`approve_team`), `end_team`. Grouping panes stays here: the `group` argument and `iterm-mcp pane ... --group` |
-| `task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait` | agent-teams task tools of the same names |
-| `watch_project`, the `task.updated` and `worker.attention` events | agent-teams: `task_wait`, and notices to the orchestrator |
-| `add_remote_agent`, `a2a_issue_token`, `a2a_revoke_token`, `a2a_list_tokens`, the `iterm-mcp-a2a` daemon | agent-teams (remote members) |
+| `launch_agents`, `launch_agent` | A-team: `team start`, then the orchestrator's `launch_member`. For a bare pane with a shell command: `create_session` + `write_to_terminal`, or `iterm-mcp pane open -- <command>` |
+| `relaunch_agent`, `set_agent_model` | A-team: a member's model comes from its charter entry at `launch_member`; a retired member comes back with `resume_member` |
+| `create_project`, `set_project_context`, `list_projects`, `get_project`, `delete_project`, `add_session_to_project`, `remove_session_from_project` | A-team: `team start`, the charter (`approve_team`), `end_team`. Grouping panes stays here: the `group` argument and `iterm-mcp pane ... --group` |
+| `task_send`, `task_get`, `task_list`, `task_update`, `task_reply`, `task_cancel`, `task_wait` | A-team task tools of the same names |
+| `watch_project`, the `task.updated` and `worker.attention` events | A-team: `task_wait`, and notices to the orchestrator |
+| `add_remote_agent`, `a2a_issue_token`, `a2a_revoke_token`, `a2a_list_tokens`, the `iterm-mcp-a2a` daemon | A-team (remote members) |
 | `close_session` (no schema) | `close_sessions` |
-| `close_sessions` removing a member's worktree | agent-teams: retiring a member removes its clean, pushed worktree |
+| `close_sessions` removing a member's worktree | A-team: retiring a member removes its clean, pushed worktree |
 | `wait_for_sessions` states (`working`, `idle`, `approval`, `exited`...), `waitThroughApprovals`, `newOnly` | Settle-time only: it returns when panes stop changing. Agent state comes from Paseo |
 | `create_session` `workers` panes registered as worker panes | Still opens N grouped panes; it no longer knows about agents |
-| Skills `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` | agent-teams skills. `iterm-spawn` stays, for shell panes only |
+| Skills `iterm-fanout`, `iterm-project-status`, `iterm-project-teardown` | A-team skills. `iterm-spawn` stays, for shell panes only |
 | `ITERM_MCP_AGENT_COMMAND`, `ITERM_MCP_WORKER_MODEL`, `ITERM_MCP_UNREAD_*`, `ITERM_MCP_HIDDEN_REMINDERS`, `ITERM_MCP_A2A_IDLE_MS` | none: those settings were for launched agents |
 
 The full list is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Learn more
 
-[Tools](docs/tools.md) · [Client setup](docs/clients.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [agent-teams](https://github.com/BenjixD/agent-teams) (agents, teams, tasks) · [Paseo migration plan](docs/plans/paseo-migration.md) (history)
+[Tools](docs/tools.md) · [Client setup](docs/clients.md) · [Architecture](docs/architecture.md) · [Development](docs/development.md) · [A-team](https://github.com/BenjixD/agent-teams) (agents, teams, tasks) · [Paseo migration plan](docs/plans/paseo-migration.md) (history)
 
 ## Security
 

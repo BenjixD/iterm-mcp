@@ -17,7 +17,7 @@ Before committing, build, typecheck and test must pass. The tests include a laye
 
 ## Routing check
 
-`evals/routing/` is the shim's small routing eval: do models open a pane for a dev server (`dev-server`) and keep read-only questions out of panes (the negative controls)? It runs the prompts headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open) and needs a Mac with the CLIs installed: `node evals/routing/run.mjs --cli claude --repeat 3`. `--target <worktree>` tests another build. The prompts name files that 2.0 deleted, so the sandbox is a clone of iterm-mcp at tag `v1.2.6`. The worker scenarios and the guess-game eval moved to agent-teams.
+`evals/routing/` is the shim's small routing eval: do models open a pane for a dev server (`dev-server`) and keep read-only questions out of panes (the negative controls)? It runs the prompts headless in Claude Code and opencode with `ITERM_MCP_DRY_RUN=1` (no panes open) and needs a Mac with the CLIs installed: `node evals/routing/run.mjs --cli claude --repeat 3`. `--target <worktree>` tests another build. The prompts name files that 2.0 deleted, so the sandbox is a clone of iterm-mcp at tag `v1.2.6`. The worker scenarios and the guess-game eval moved to A-team.
 
 ## Environment variables
 

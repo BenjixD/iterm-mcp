@@ -10,9 +10,9 @@
 // decisive step: an iterm skill or tool ("pane"), a subagent, a question to the
 // user ("ask"), or a final answer with none of those ("inline").
 //
-// scenarios.json is the shim's subset of agent-teams' routing eval: dev-server
+// scenarios.json is the shim's subset of A-team's routing eval: dev-server
 // (expects a pane) and the negative controls (expect subagent or inline). The
-// worker scenarios moved to agent-teams.
+// worker scenarios moved to A-team.
 //
 // Usage: node evals/routing/run.mjs [--cli claude,opencode] [--only id,id] [--repeat 1]
 //          [--model <model>] [--tag <label>] [--concurrency 4]

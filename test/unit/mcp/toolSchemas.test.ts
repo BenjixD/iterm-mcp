@@ -52,7 +52,7 @@ describe('tools/list payload', () => {
     for (const n of RARE_TOOLS) expect(all).toContain(n);
   });
 
-  test('the pane tools agent-teams and the iterm-spawn skill rely on stay in the default list', async () => {
+  test('the pane tools A-team and the iterm-spawn skill rely on stay in the default list', async () => {
     delete process.env.ITERM_MCP_ALL_TOOLS;
     const base = await names();
     for (const n of ['create_session', 'create_window', 'close_window', 'close_sessions', 'list_sessions', 'write_to_terminal', 'read_terminal_output', 'send_to_sessions', 'send_keys', 'wait_for_sessions']) {
@@ -60,7 +60,7 @@ describe('tools/list payload', () => {
     }
   });
 
-  test('the orchestration tools moved to agent-teams are not listed, even with every tool listed', async () => {
+  test('the orchestration tools moved to A-team are not listed, even with every tool listed', async () => {
     process.env.ITERM_MCP_ALL_TOOLS = '1';
     const all = await names();
     expect(all.filter(n => /^(task_|a2a_|launch_|relaunch_|set_agent_|.*_project$|.*_project_|add_remote_agent|watch_project)/.test(n))).toEqual([]);

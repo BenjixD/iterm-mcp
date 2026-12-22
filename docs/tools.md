@@ -2,7 +2,7 @@
 
 Every tool the server offers. Parameters and exact behavior are in the schemas in [`src/mcp/toolSchemas.ts`](../src/mcp/toolSchemas.ts); this page says what each group is for. Without `sessionId`, pane tools act on the pane the server runs in (`$ITERM_SESSION_ID`), else the frontmost window's active pane. Terms: a *pane* is one iTerm split, called a *session* by iTerm and in tool names; its `sessionId` is the bare iTerm id (no `w0t1p0:` prefix).
 
-Agent workers, teams and tasks are not here: they moved to agent-teams (see the [README](../README.md#migrating-from-1x)).
+Agent workers, teams and tasks are not here: they moved to A-team (see the [README](../README.md#migrating-from-1x)).
 
 ## Terminal
 
@@ -39,7 +39,7 @@ A group is a name that its panes carry, so they can be found and closed together
 
 ## Command line
 
-`build/index.js` with `pane` or `window` as its first argument is a CLI over the same code; with no arguments it is the MCP server. It works outside an iTerm pane too (it ignores `$ITERM_SESSION_ID`). agent-teams calls it as `node <iterm-mcp>/build/index.js pane ...`.
+`build/index.js` with `pane` or `window` as its first argument is a CLI over the same code; with no arguments it is the MCP server. It works outside an iTerm pane too (it ignores `$ITERM_SESSION_ID`). A-team calls it as `node <iterm-mcp>/build/index.js pane ...`.
 
 ```sh
 iterm-mcp pane open [--title <t>] [--group <g>] [--layout side|bottom|window] [--near <sessionId>] [--cwd <dir>] [--profile <p>] [--spawn] [--json] [-- <command...>]
@@ -49,9 +49,9 @@ iterm-mcp pane list [--group <g>] [--json]
 iterm-mcp window close (--group <g> | --window <id>) [--json]
 ```
 
-`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. A pane titled `orchestrator` is refused unless `--spawn` (exit 1): in agent-teams the orchestrator is the user's own session, and no pane is made for it. Only `team start --spawn` passes the flag. Member panes are unaffected. Exit status: 0 done, 1 failed, 2 wrong usage.
+`pane open` prints the new pane's `sessionId`. In a group that has panes it joins their tab; else it splits `--near`; else it opens a window. A pane titled `orchestrator` is refused unless `--spawn` (exit 1): in A-team the orchestrator is the user's own session, and no pane is made for it. Only `team start --spawn` passes the flag. Member panes are unaffected. Exit status: 0 done, 1 failed, 2 wrong usage.
 
-`pane focus` activates iTerm and brings the pane's window and tab to the front and selects the pane (AppleScript `select`, `focusPaneScript`). It prints nothing, or `{"sessionId":...}` with `--json`. A pane that is not open is an error, unlike `pane close`: it prints `iterm-mcp: iTerm session not found: <id>` on stderr and exits 1. It is a CLI command only, with no MCP tool: it moves the user's focus, which is for a person's click (agent-teams' sidebar), not for a model to call. Tried by hand on windows in the current space; minimized and hotkey windows are not tested.
+`pane focus` activates iTerm and brings the pane's window and tab to the front and selects the pane (AppleScript `select`, `focusPaneScript`). It prints nothing, or `{"sessionId":...}` with `--json`. A pane that is not open is an error, unlike `pane close`: it prints `iterm-mcp: iTerm session not found: <id>` on stderr and exits 1. It is a CLI command only, with no MCP tool: it moves the user's focus, which is for a person's click (A-team's sidebar), not for a model to call. Tried by hand on windows in the current space; minimized and hotkey windows are not tested.
 
 ## What the tool list leaves out
 

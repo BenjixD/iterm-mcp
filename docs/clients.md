@@ -39,7 +39,7 @@ Outside iTerm there is no calling pane, so `create_session` splits the focused o
 
 | Skill | What it does |
 | --- | --- |
-| `iterm-spawn` | Opens a shell pane beside you for a dev server or logs. Agent workers are not started here: they go to agent-teams (`team adopt` from an opencode session, `team start --spawn` for Claude Code and Codex). |
+| `iterm-spawn` | Opens a shell pane beside you for a dev server or logs. Agent workers are not started here: they go to A-team (`team adopt` from an opencode session, `team start --spawn` for Claude Code and Codex). |
 
 ## Permissions
 

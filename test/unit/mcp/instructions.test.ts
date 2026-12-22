@@ -2,11 +2,11 @@ import { describe, expect, test } from '@jest/globals';
 import { SERVER_INSTRUCTIONS } from '../../../src/mcp/instructions.js';
 
 describe('server instructions', () => {
-  test('describe the shim and point agent work to agent-teams in one line', () => {
+  test('describe the shim and point agent work to A-team in one line', () => {
     expect(SERVER_INSTRUCTIONS).toMatch(/panes/);
-    expect(SERVER_INSTRUCTIONS).toMatch(/agent-teams/);
+    expect(SERVER_INSTRUCTIONS).toMatch(/A-team/);
     expect(SERVER_INSTRUCTIONS).toMatch(/team start/);
-    expect(SERVER_INSTRUCTIONS.split('\n').filter(line => /agent-teams/.test(line))).toHaveLength(1);
+    expect(SERVER_INSTRUCTIONS.split('\n').filter(line => /A-team/.test(line))).toHaveLength(1);
   });
 
   test('have no task or worker guidance: those tools are gone', () => {

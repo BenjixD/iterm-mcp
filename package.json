@@ -1,7 +1,7 @@
 {
   "name": "iterm-mcp",
   "version": "2.0.0",
-  "description": "MCP server and CLI for iTerm: open panes and windows, run commands, read output. Agent teams moved to agent-teams.",
+  "description": "MCP server and CLI for iTerm: open panes and windows, run commands, read output. Agent teams moved to A-team.",
   "homepage": "https://github.com/BenjixD/iterm-mcp#readme",
   "repository": {
     "type": "git",
