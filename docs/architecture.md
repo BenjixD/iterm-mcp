@@ -1,6 +1,6 @@
 # Architecture
 
-iterm-mcp is an MCP server and a command line that drive iTerm2 through AppleScript. It knows panes, windows and groups of panes, and nothing about agents, projects or tasks: those live in [A-team](https://github.com/BenjixD/agent-teams), which calls this shim. About 2,800 lines of TypeScript.
+iterm-mcp is an MCP server and a command line that drive iTerm2 through AppleScript. It knows panes, windows and groups of panes, and nothing about agents, projects or tasks: those live in [A-team](https://github.com/BenjixD/ateam), which calls this shim. About 2,800 lines of TypeScript.
 
 ## Terms
 
