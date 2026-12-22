@@ -43,11 +43,11 @@ export interface OpenPaneOptions {
   near?: string;
   profile?: string;
   limits?: LayoutLimits;
-  /** Only agent-teams' `team start --spawn` sets this. A pane titled `orchestrator` is refused without it: the orchestrator is the user's own session, never a pane made for it. */
+  /** Only A-team's `ateam team start --spawn` sets this. A pane titled `orchestrator` is refused without it: the orchestrator is the user's own session, never a pane made for it. */
   spawn?: boolean;
 }
 
-/** The title agent-teams gives the orchestrator (its label). */
+/** The title A-team gives the orchestrator (its label). */
 const ORCHESTRATOR_TITLE = 'orchestrator';
 
 export interface OpenedPane {
@@ -111,7 +111,7 @@ export default class PaneGroups {
    */
   async open(options: OpenPaneOptions): Promise<OpenedPane> {
     if (!options.spawn && options.title?.trim().toLowerCase() === ORCHESTRATOR_TITLE) {
-      throw new Error(`a pane is never opened for the orchestrator: it is the user's own session. Only a spawned team (agent-teams \`team start --spawn\`) passes spawn / --spawn.`);
+      throw new Error(`a pane is never opened for the orchestrator: it is the user's own session. Only a spawned team (A-team \`ateam team start --spawn\`) passes spawn / --spawn.`);
     }
     const group = options.group === undefined ? undefined : validateGroup(options.group);
     const near = options.near ? validateSessionId(options.near) : undefined;

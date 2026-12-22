@@ -17,7 +17,7 @@ describe('tool dispatch', () => {
     expect([...handlers.keys()].filter(n => !listed.includes(n))).toEqual([]);
   });
 
-  test('the tools that moved to agent-teams are gone', async () => {
+  test('the tools that moved to A-team are gone', async () => {
     process.env.ITERM_MCP_ALL_TOOLS = '1';
     const listed = (await listTools()).tools.map(t => t.name);
     const removed = ['launch_agents', 'launch_agent', 'relaunch_agent', 'set_agent_model', 'watch_project', 'add_remote_agent', 'create_project', 'close_session',
